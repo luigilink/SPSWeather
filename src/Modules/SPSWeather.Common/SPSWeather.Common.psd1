@@ -42,6 +42,7 @@
         'Get-SPSVersion'
         'Get-SPSWeatherEventLogSetting'
         'Get-SPSWeatherHistory'
+        'Get-SPSWeatherIisDriftSetting'
         'Get-SPSWeatherLimitSetting'
         'Get-SPSWeatherRunSetting'
         'Get-SPSWeatherTaskArgument'
