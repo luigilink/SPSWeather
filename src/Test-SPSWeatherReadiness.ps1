@@ -183,6 +183,23 @@ if ($null -ne $cfg) {
         }
     }
 
+    # EventLog (optional): the event IDs to watch, the IDs to leave out, the window and the threshold of the event log check. A value that
+    # cannot be used is a WARN, never a FAIL: the run ignores it and says so (Event ID 2001).
+    if ($cfg.Contains('EventLog')) {
+        if (Get-Command -Name Get-SPSWeatherEventLogSetting -ErrorAction SilentlyContinue) {
+            $eventLogCheck = Get-SPSWeatherEventLogSetting -Config $cfg
+            if (@($eventLogCheck.Messages).Count -gt 0) {
+                foreach ($eventLogMessage in @($eventLogCheck.Messages)) { Add-CheckResult -Section 'Config' -Name "Key 'EventLog'" -Status 'WARN' -Detail $eventLogMessage }
+            }
+            else {
+                Add-CheckResult -Section 'Config' -Name "Key 'EventLog'" -Status 'PASS' -Detail "$(@($eventLogCheck.Alert).Count) alert ID(s), $(@($eventLogCheck.Warning).Count) warning ID(s), $(@($eventLogCheck.Exclude).Count) excluded ID(s), the last $($eventLogCheck.LookbackHours) hour(s)"
+            }
+        }
+        else {
+            Add-CheckResult -Section 'Config' -Name "Key 'EventLog'" -Status 'SKIP' -Detail 'SPSWeather.Common is not loaded'
+        }
+    }
+
     # Limits (optional): the thresholds, the checks turned off and the exceptions of the supported-limit checks. A value that cannot be
     # used is a WARN, never a FAIL: the run keeps the default of that check and says so (Event ID 2001).
     if ($cfg.Contains('Limits')) {
