@@ -301,7 +301,7 @@ Describe 'Get-SPSIisDriftStatus' {
             $global:IisStatusTest = @{ Fact = $Fact; Sites = $Sites; FactThrows = [bool]$FactThrows; Unreachable = @($Unreachable); JudgeThrows = [bool]$JudgeThrows; FactCalls = 0; SiteCalls = New-Object -TypeName System.Collections.ArrayList }
             $global:IisStatusSetting = $Setting
             $global:IisStatusServers = $Servers
-            InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
                 param($Cred)
                 Mock Get-SPSServerFqdn { "$Server.contoso.com" }
                 Mock Get-SPSIisDriftFact { $global:IisStatusTest.FactCalls++; if ($global:IisStatusTest.FactThrows) { throw 'no CredSSP' }; $global:IisStatusTest.Fact }
@@ -318,6 +318,10 @@ Describe 'Get-SPSIisDriftStatus' {
                 if ($null -ne $global:IisStatusSetting) { $arguments.Setting = $global:IisStatusSetting }
                 @(Get-SPSIisDriftStatus @arguments)
             }
+            # One row is not an array on Windows PowerShell 5.1: hand back a real array, like Get-Rows of the judge
+            $list = @()
+            if ($null -ne $found) { $list = @($found) }
+            , $list
         }
         function script:New-Fact {
             param($Server = @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'WFE2'; Web = $true; Admin = $false }))
