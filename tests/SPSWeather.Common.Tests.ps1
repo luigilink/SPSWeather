@@ -57,6 +57,7 @@ Describe 'SPSWeather.Common module' {
             'Get-SPSContentDBStatus'
             'Get-SPSFailedTimerJob'
             'Get-SPSHealthStatusFromCA'
+            'Get-SPSIisDriftStatus'
             'Get-SPSInstalledProductVersion'
             'Get-SPSLimitStatus'
             'Get-SPSScheduledTaskSmtpCheck'
