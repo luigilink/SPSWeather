@@ -282,6 +282,44 @@ $Extra
             (Get-CheckLine -Lines $eventAbsent -Key 'EventLog') | Should -BeNullOrEmpty
         }
     }
+
+    Context 'IisDrift' {
+        BeforeAll {
+            $script:driftOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    IisDrift = @{ Disabled = @('PoolMismatch'); Exceptions = @(@{ Check = 'UnknownBinding'; Site = 'SharePoint'; Binding = '*:8081:probe.contoso.com'; Reason = 'monitoring' }) }"
+            $script:driftEmpty = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    IisDrift = @{}"
+            $script:driftBad = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    IisDrift = @{ Disabled = @('NoSuchCheck'); Exceptions = @(@{ Check = 'MissingSite' }); Foo = 1 }"
+            $script:driftNotATable = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    IisDrift = 'yes'"
+            $script:driftAbsent = Invoke-Readiness -Extra "    SMTPEnabled = `$false"
+        }
+
+        It 'reports a valid block with the checks that are off and the exceptions' {
+            $line = Get-CheckLine -Lines $driftOk -Key 'IisDrift'
+            $line | Should -Match '^\[ OK \]'
+            $line | Should -Match '1 check\(s\) turned off, 1 exception\(s\)'
+        }
+
+        It 'accepts an empty block, which is the check with its defaults' {
+            (Get-CheckLine -Lines $driftEmpty -Key 'IisDrift') | Should -Match '^\[ OK \].*0 check\(s\) turned off, 0 exception\(s\)'
+        }
+
+        It 'warns, never fails, for a value that cannot be used, and says which one' {
+            $lines = @($driftBad | Where-Object { $_ -match "Key 'IisDrift'" })
+            $lines.Count | Should -BeGreaterThan 0
+            foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+            ($lines -join "`n") | Should -Match 'NoSuchCheck'
+            ($lines -join "`n") | Should -Match 'Exceptions\[1\]'
+            ($lines -join "`n") | Should -Match 'Foo'
+            ($driftBad -join "`n") | Should -Not -Match "\[FAIL\]\s+Key 'IisDrift'"
+        }
+
+        It 'warns, never fails, when the block is not a table' {
+            (Get-CheckLine -Lines $driftNotATable -Key 'IisDrift') | Should -Match '^\[WARN\]'
+        }
+
+        It 'says nothing when no block is configured' {
+            (Get-CheckLine -Lines $driftAbsent -Key 'IisDrift') | Should -BeNullOrEmpty
+        }
+    }
 }
 
 Describe 'Readiness script cockpit page (Dashboard.Cockpit)' {

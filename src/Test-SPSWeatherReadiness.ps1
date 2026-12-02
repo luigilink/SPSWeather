@@ -200,6 +200,23 @@ if ($null -ne $cfg) {
         }
     }
 
+    # IisDrift (optional): the checks of the IIS drift check that are turned off and its exceptions. A value that cannot be used is a WARN,
+    # never a FAIL: the run ignores it and says so (Event ID 2001).
+    if ($cfg.Contains('IisDrift')) {
+        if (Get-Command -Name Get-SPSWeatherIisDriftSetting -ErrorAction SilentlyContinue) {
+            $iisDriftCheck = Get-SPSWeatherIisDriftSetting -Config $cfg
+            if (@($iisDriftCheck.Messages).Count -gt 0) {
+                foreach ($iisDriftMessage in @($iisDriftCheck.Messages)) { Add-CheckResult -Section 'Config' -Name "Key 'IisDrift'" -Status 'WARN' -Detail $iisDriftMessage }
+            }
+            else {
+                Add-CheckResult -Section 'Config' -Name "Key 'IisDrift'" -Status 'PASS' -Detail "$(@($iisDriftCheck.Disabled).Count) check(s) turned off, $(@($iisDriftCheck.Exceptions).Count) exception(s)"
+            }
+        }
+        else {
+            Add-CheckResult -Section 'Config' -Name "Key 'IisDrift'" -Status 'SKIP' -Detail 'SPSWeather.Common is not loaded'
+        }
+    }
+
     # Limits (optional): the thresholds, the checks turned off and the exceptions of the supported-limit checks. A value that cannot be
     # used is a WARN, never a FAIL: the run keeps the default of that check and says so (Event ID 2001).
     if ($cfg.Contains('Limits')) {
