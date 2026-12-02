@@ -135,6 +135,7 @@
     Section_IISApplicationPoolStatus = 'IIS - Application Pools'
     Section_IISWorkerProcessStatus   = 'IIS - Worker Processes'
     Section_IISWebSiteCertStatus     = 'IIS - SSL Certificates'
+    Section_IISDriftStatus           = 'IIS - Drift from SharePoint'
     Section_SYSEventViewerAppErrors  = 'System - Event Log Errors'
     Section_SYSDiskUsageStatus       = 'System - Disk Usage'
     Section_SYSLastRebootStatus      = 'System - Last Reboot'
