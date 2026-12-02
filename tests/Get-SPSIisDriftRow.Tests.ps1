@@ -242,6 +242,94 @@ Describe 'Get-SPSIisDriftRow: ambiguous bindings' {
     }
 }
 
+Describe 'Get-SPSIisDriftRow: addresses that overlap, and IPv6' {
+    BeforeAll {
+        function script:Get-Wild {
+            param([string]$ManagedIp, [string]$OtherIp, [string]$OtherHost = '')
+            $want = New-Want -Bindings @((New-Bind -Ip $ManagedIp -HostName 'intranet.contoso.com'))
+            $managed = New-Site -Bindings @((New-Bind -Ip $ManagedIp -HostName 'intranet.contoso.com'))
+            $other = New-Site -Name 'Default Web Site' -Id 1 -Pool 'DefaultAppPool' -Bindings @((New-Bind -Ip $OtherIp -HostName $OtherHost -Thumbprint 'DDDD'))
+            Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($managed, $other)))
+        }
+    }
+
+    It 'AmbiguousBinding: an address of * and a specific address overlap, whichever site has the *' -ForEach @(
+        @{ Name = 'a site that answers one address, a SharePoint site on all of them'; Managed = ''; Other = '10.0.0.10' }
+        @{ Name = 'a site that answers all the addresses, a SharePoint site on one'; Managed = '10.0.0.10'; Other = '*' }
+        @{ Name = 'a site on the same address'; Managed = '10.0.0.10'; Other = '10.0.0.10' }
+    ) {
+        $rows = Get-Wild -ManagedIp $Managed -OtherIp $Other
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'AmbiguousBinding'
+        $rows[0].Site | Should -Be 'Default Web Site'
+        Get-Severity -Row $rows[0] | Should -Be 'warn'
+    }
+
+    It 'does not call two different specific addresses ambiguous' {
+        (Get-Wild -ManagedIp '10.0.0.10' -OtherIp '10.0.0.11').Count | Should -Be 0
+    }
+
+    It 'reads an IPv6 address whole: the host header is what follows its port, never a part of the address' {
+        $rows = Get-Wild -ManagedIp '[::1]' -OtherIp '[::1]'
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'AmbiguousBinding'
+        $rows[0].Detail | Should -Match 'https \[::1\]:443:'
+    }
+
+    It 'tells an IPv6 binding with a host header from one without, and two IPv6 addresses from each other' {
+        (Get-Wild -ManagedIp '[::1]' -OtherIp '[::1]' -OtherHost 'www.contoso.com').Count | Should -Be 0
+        (Get-Wild -ManagedIp '[::1]' -OtherIp '[2001:db8::2]').Count | Should -Be 0
+        (Get-Wild -ManagedIp '' -OtherIp '[2001:db8::2]').Count | Should -Be 1
+    }
+}
+
+Describe 'Get-SPSIisDriftRow: one row for each check, server and site' {
+    BeforeAll {
+        function script:Get-DuplicateRows {
+            param($Setting = $null)
+            $managed = New-Site
+            $default = New-Site -Name 'Default Web Site' -Id 1 -Pool 'DefaultAppPool' -Bindings @((New-Bind -Ip '*' -HostName 'intranet.contoso.com' -Thumbprint 'DDDD'), (New-Bind -Ip '*' -HostName '' -Thumbprint 'DDDD'))
+            Get-Rows -Servers @((New-Srv -Sites @($managed, $default))) -Setting $Setting
+        }
+    }
+
+    It 'gives one failure, with the two sets of bindings, to a site that is ambiguous for two reasons' {
+        $rows = Get-DuplicateRows
+        $mine = @($rows | Where-Object -FilterScript { $_.Site -eq 'Default Web Site' })
+        $mine.Count | Should -Be 1
+        $mine[0].Check | Should -Be 'AmbiguousBinding'
+        $mine[0].IsInfo | Should -BeFalse
+        $mine[0].Detail | Should -Match 'https \*:443:intranet\.contoso\.com'
+        $mine[0].Detail | Should -Match 'https \*:443:(?!intranet)'
+        $mine[0].Detail | Should -Match 'does not manage'
+        Get-Severity -Row $mine[0] | Should -Be 'fail'
+    }
+
+    It 'keeps the SharePoint site, which has only the first reason, as its own row' {
+        $rows = Get-DuplicateRows
+        $theirs = @($rows | Where-Object -FilterScript { $_.Site -eq 'SharePoint - Intranet' })
+        $theirs.Count | Should -Be 1
+        $theirs[0].Check | Should -Be 'AmbiguousBinding'
+    }
+
+    It 'applies the exceptions first, then keeps the highest severity that is left, with the bindings that are left' {
+        $setting = Get-Setting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'AmbiguousBinding'; Binding = '*:443:intranet.contoso.com' }) } }
+        $rows = Get-DuplicateRows -Setting $setting
+        $mine = @($rows | Where-Object -FilterScript { $_.Site -eq 'Default Web Site' })
+        $mine.Count | Should -Be 1
+        $mine[0].IsInfo | Should -BeTrue
+        Get-Severity -Row $mine[0] | Should -Be 'warn'
+        $mine[0].Detail | Should -Not -Match 'intranet\.contoso\.com'
+        $mine[0].Detail | Should -Match 'https \*:443:'
+        @($rows | Where-Object -FilterScript { $_.Site -eq 'SharePoint - Intranet' }).Count | Should -Be 0
+    }
+
+    It 'does not merge rows of two checks, two servers or two sites' {
+        $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1' -Sites @((New-Site -Pool 'Other'))), (New-Srv -Name 'SRVWFE2' -Sites @((New-Site -Pool 'Other'))))
+        @($rows).Count | Should -Be 2
+    }
+}
+
 Describe 'Get-SPSIisDriftRow: the certificate between servers' {
     It 'ServerDifference: is a warning, for the server that differs, when a binding has another certificate on one server' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2'), (New-Srv -Name 'SRVWFE3' -Sites @((New-Site -Bindings @((New-Bind -Thumbprint 'BBBB'))))))

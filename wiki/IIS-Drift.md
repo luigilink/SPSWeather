@@ -37,7 +37,7 @@ does not look at the **name of the role**: the *Custom* role can host anything, 
 | no | no | nothing to report |
 | no | yes | **Warning** (`UnexpectedSite`): a leftover of an old topology, or a manual addition |
 
-The servers are compared **with each other** only when they are expected to host the site. A server whose IIS cannot be read is shown as
+The servers are compared **with each other** only when they are expected to host the site. A server whose IIS cannot be read (an error of the read counts as much as a server that does not answer) is shown as
 `Unreachable` (a failure) when it is expected to host a site, and is not judged otherwise.
 
 ## The checks
@@ -49,14 +49,14 @@ The servers are compared **with each other** only when they are expected to host
 | `UnknownBinding` | Warning | The site of IIS has a binding that SharePoint does not know: a manual addition. The row lists them. |
 | `PoolMismatch` | Warning | The site does not use the application pool of its web application (compared without regard to case). |
 | `UnexpectedSite` | Warning | The server should not host the site, and IIS has it. |
-| `AmbiguousBinding` | **Failure**, or Warning | Two **started** sites of a server have the same binding (failure, one row for each site, the SharePoint Web Services site included). Or a site that SharePoint does not manage has **no host header** on a port that a SharePoint site uses with one (warning): IIS picks the site, and therefore the `w3wp.exe` process, **before** SharePoint applies the alternate access mappings, so a request for a name that SharePoint does not bind can reach the wrong site. |
+| `AmbiguousBinding` | **Failure**, or Warning | Two **started** sites of a server have the same binding (failure, one row for each site, the SharePoint Web Services site included). Or a site that SharePoint does not manage has **no host header** on a port that a SharePoint site uses with one (warning; the address `*` overlaps any other address, and an IPv6 address is read whole): IIS picks the site, and therefore the `w3wp.exe` process, **before** SharePoint applies the alternate access mappings, so a request for a name that SharePoint does not bind can reach the wrong site. |
 | `ServerDifference` | Warning | A binding of a SharePoint site has a **different certificate** on a server than on the others. The row names the thumbprint of the server and the one that the others use. When no certificate is the most used, every server is reported, since none can be told to be right. |
 
 Changing a certificate is **not** a drift by itself, and adding and assigning an SSL certificate is the one manual change that SharePoint
 tolerates: only a certificate that **differs between the servers** is reported here (the expiry is the job of the *IIS site certificates* check).
 The certificate of the **SharePoint Web Services** site is never compared: it is not described by SharePoint, and it is not the same on each server.
 
-One row is one **check, server and site**, whatever the number of bindings, and its `Detail` lists them.
+One row is one **check, server and site**, whatever the number of bindings, and its `Detail` lists them. A site that is ambiguous for two reasons (a binding that another started site also has, and no host header on a port that a SharePoint site uses with one) is **one** row, with both in its `Detail` and the highest severity that is left once the exceptions are applied.
 
 ## What to do
 
@@ -106,7 +106,7 @@ Exceptions = @(
 - A **`Binding`** is written `address:port:host`, as IIS writes it, with `*` or nothing for all the addresses (`*:8081:` and `:8081:` are the same).
   The protocol is not part of it. A `Binding` takes **only that binding** out of a row, and the row is dropped when none is left. It only applies to
   the checks that list bindings: `MissingBinding`, `UnknownBinding`, `AmbiguousBinding` and `ServerDifference`.
-- An exception with only a `Site` or a `Server` drops the rows of that check for that site, or that server.
+- An exception with only a `Site` or a `Server` drops the rows of that check for that site, or that server. A `Server` is its short name: `srv1` and `srv1.contoso.com` are the same, and a value with nothing before the first dot (`.contoso.com`) is refused.
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
 - A value that cannot be used (a name that is not a check, a binding that is not `address:port:host`, a text that is not text) is reported
   (transcript, Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and **ignored**; a run is never stopped by it.

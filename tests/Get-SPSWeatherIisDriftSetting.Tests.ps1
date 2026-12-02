@@ -107,6 +107,8 @@ Describe 'Get-SPSWeatherIisDriftSetting: Exceptions' {
         @{ Name = 'blank parts'; Exception = @{ Check = 'MissingSite'; Site = '  '; Server = '' }; Message = 'no Site, Server or Binding' }
         @{ Name = 'a site that is not text'; Exception = @{ Check = 'MissingSite'; Site = 5 }; Message = 'Site must be text' }
         @{ Name = 'a server that is not text'; Exception = @{ Check = 'MissingSite'; Server = @('a') }; Message = 'Server must be text' }
+        @{ Name = 'a server that is only a domain'; Exception = @{ Check = 'MissingSite'; Server = '.contoso.com' }; Message = 'Server must be a server name' }
+        @{ Name = 'a server that is only a dot'; Exception = @{ Check = 'MissingSite'; Server = '.' }; Message = 'Server must be a server name' }
         @{ Name = 'a binding that is not an IIS binding'; Exception = @{ Check = 'UnknownBinding'; Binding = '8081' }; Message = 'address:port:host' }
         @{ Name = 'a port out of range'; Exception = @{ Check = 'UnknownBinding'; Binding = '*:70000:' }; Message = 'port from 1 to 65535' }
         @{ Name = 'a port of 0'; Exception = @{ Check = 'UnknownBinding'; Binding = '*:0:' }; Message = 'port from 1 to 65535' }

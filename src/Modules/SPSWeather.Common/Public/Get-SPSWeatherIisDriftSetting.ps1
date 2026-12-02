@@ -125,6 +125,12 @@
                 }
                 if (-not $valid) { continue }
 
+                # A server is matched by its short name: '.contoso.com' has none, and would lift the restriction instead of narrowing it
+                if ($text['Server'].Length -gt 0 -and ($text['Server'] -split '\.')[0].Length -eq 0) {
+                    [void]$messages.Add("$label.Server must be a server name, as text, with something before the first dot (got '$($text['Server'])'); the exception is ignored.")
+                    continue
+                }
+
                 $binding = ''
                 if ($text['Binding'].Length -gt 0) {
                     $match = [regex]::Match($text['Binding'], '^(?<ip>.*):(?<port>\d{1,5}):(?<host>[^:]*)$')

@@ -86,14 +86,15 @@
         $port = 0
         if (-not [int]::TryParse("$(Get-Fact -Object $Binding -Name 'Port')", [ref]$port) -or $port -lt 1) { return $null }
         $key = Get-SPSIisBindingKey -Ip "$(Get-Fact -Object $Binding -Name 'Ip')" -Port $port -HostName "$(Get-Fact -Object $Binding -Name 'Host')"
-        $parts = $key.Split(':')
+        # Read from the right: an IPv6 address has colons, a port is digits and a host header never has a colon
+        $parts = [regex]::Match($key, '^(?<ip>.*):(?<port>\d+):(?<host>[^:]*)$')
         [PSCustomObject]@{
             Protocol   = $protocol
             Key        = $key
             Text       = "$protocol $key"
-            Address    = $parts[0]
+            Address    = $parts.Groups['ip'].Value
             Port       = $port
-            HostHeader = $parts[2]
+            HostHeader = $parts.Groups['host'].Value
             Thumbprint = "$(Get-Fact -Object $Binding -Name 'Thumbprint')".Trim().ToUpperInvariant()
             Note       = ''
         }
@@ -111,6 +112,8 @@
         return , $list
     }
     function Test-SameName { param($Left, $Right) return ("$Left".Trim() -ieq "$Right".Trim()) }
+    # * answers every address: it overlaps any other address
+    function Test-AddressOverlap { param($Left, $Right) return ($Left -eq '*' -or $Right -eq '*' -or $Left -eq $Right) }
 
     $wants = New-Object -TypeName System.Collections.ArrayList
     foreach ($item in @($Expected)) {
@@ -214,7 +217,7 @@
             foreach ($binding in @($site.Bindings | Where-Object -FilterScript { $_.HostHeader.Length -eq 0 })) {
                 $owner = $null
                 foreach ($candidate in $managed) {
-                    if (@($candidate.Bindings | Where-Object -FilterScript { $_.HostHeader.Length -gt 0 -and $_.Protocol -eq $binding.Protocol -and $_.Port -eq $binding.Port -and $_.Address -eq $binding.Address }).Count -gt 0) { $owner = $candidate; break }
+                    if (@($candidate.Bindings | Where-Object -FilterScript { $_.HostHeader.Length -gt 0 -and $_.Protocol -eq $binding.Protocol -and $_.Port -eq $binding.Port -and (Test-AddressOverlap -Left $_.Address -Right $binding.Address) }).Count -gt 0) { $owner = $candidate; break }
                 }
                 if ($null -ne $owner) { [void]$wild.Add((Copy-Binding -Binding $binding -Note "the SharePoint site '$($owner.Name)' uses this port with a host header")) }
             }
@@ -292,21 +295,31 @@
         }
     }
 
-    $rows = New-Object -TypeName System.Collections.ArrayList
+    # What is left after the exceptions is one row for each check, server and site, which is how the cockpit tells an item from
+    # another: a site that is ambiguous for two reasons keeps both in its Detail, with the highest severity that is left
+    $merged = [ordered]@{}
     foreach ($finding in $kept) {
         $detail = $finding.Lead
         if ($finding.HasBinding) {
             $shown = @($finding.Binding | ForEach-Object -Process { if ($_.Note) { "$($_.Text) ($($_.Note))" } else { $_.Text } })
             $detail = "$($finding.Lead): $($shown -join '; ')"
         }
+        $identity = "$($finding.Check)|$($finding.Server)|$($finding.Site)"
+        if (-not $merged.Contains($identity)) { $merged[$identity] = New-Object -TypeName System.Collections.ArrayList }
+        [void]$merged[$identity].Add([PSCustomObject]@{ Finding = $finding; Detail = $detail })
+    }
+    $rows = New-Object -TypeName System.Collections.ArrayList
+    foreach ($group in $merged.Values) {
+        $ordered = @($group | Sort-Object -Property @{ Expression = { if ($_.Finding.Severity -eq 'fail') { 0 } else { 1 } } })
+        $lead = $ordered[0].Finding
         [void]$rows.Add([PSCustomObject][ordered]@{
                 Farm           = $Farm
-                Server         = $finding.Server
-                Check          = $finding.Check
-                Site           = $finding.Site
-                Detail         = $detail
-                Recommendation = (Get-Recommendation -Finding $finding)
-                IsInfo         = ($finding.Severity -ne 'fail')
+                Server         = $lead.Server
+                Check          = $lead.Check
+                Site           = $lead.Site
+                Detail         = (@($ordered | ForEach-Object -Process { $_.Detail }) -join ' | ')
+                Recommendation = (Get-Recommendation -Finding $lead)
+                IsInfo         = ($lead.Severity -ne 'fail')
             })
     }
     return @($rows | Sort-Object -Property @{ Expression = { if ($_.IsInfo) { 1 } else { 0 } } }, @{ Expression = { $_.Server } }, @{ Expression = { $_.Site } }, @{ Expression = { $_.Check } })
