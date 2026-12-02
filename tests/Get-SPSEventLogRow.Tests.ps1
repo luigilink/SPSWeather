@@ -40,7 +40,7 @@ BeforeAll {
         if ($null -ne $found) { $list = @($found) }
         , $list
     }
-    $script:columns = @('Farm', 'Server', 'ID', 'Severity', 'Name', 'Count', 'Detail', 'LastSeen')
+    $script:columns = @('Farm', 'Server', 'ID', 'Severity', 'Name', 'Count', 'Detail', 'LastSeen', 'FindingKey')
 }
 
 AfterAll {
@@ -187,6 +187,14 @@ Describe 'Get-SPSEventLogRow' {
             )
             $rows[0].Count | Should -Be 3
             $rows[0].LastSeen | Should -Be '2026-12-02 05:45'
+        }
+
+        It 'gives the row the key of its finding, which does not change with the count or the numbers' {
+            $s = Get-Setting -Config @{ EventLog = @{ Alert = @(8313) } }
+            $a = (Get-Rows -Setting $s -Events @((New-Endpoint -Active 3 -Failed 1)))[0]
+            $b = (Get-Rows -Setting $s -Events @((New-Endpoint -Active 1 -Failed 3), (New-Endpoint -Process 'w3wp')))[0]
+            $a.FindingKey | Should -Be 'srvapp2.contoso.com|ProfileService.svc'
+            $b.FindingKey | Should -Be $a.FindingKey
         }
 
         It 'fills the row' {

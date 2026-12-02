@@ -15,7 +15,7 @@ $script:SPSWeatherIdentityColumns = @{
     IISApplicationPoolStatus = @('Server', 'ApplicationPool')
     IISWorkerProcessStatus   = @('Server', 'ApplicationPool')
     IISWebSiteCertStatus     = @('Server', 'WebSiteName')
-    SYSEventViewerAppErrors  = @('Server', 'ID', 'Name')
+    SYSEventViewerAppErrors  = @('Server', 'ID', 'Name', 'FindingKey')
     SYSDiskUsageStatus       = @('Server', 'DriveLetter')
     SYSLastRebootStatus      = @('Server')
     SYSDOTNETVersion         = @('Server')
@@ -88,7 +88,8 @@ function Get-SPSWeatherItemIdentity {
             foreach ($column in $columns) {
                 $value = _prop $Row $column
                 if ($value) {
-                    [void]$parts.Add($value)
+                    # The key of a finding names the item for the cockpit, never for the reader
+                    if ($column -ne 'FindingKey') { [void]$parts.Add($value) }
                     # The role at the end of the name, 'AG / SQL1 (PRIMARY)', changes with a failover
                     if ($Section -eq 'SQLAvailabilityStatus' -and $column -eq 'Name' -and (_prop $Row 'Type') -eq 'AvailabilityGroup') {
                         $value = $value -replace '\s*\([^()]*\)$', ''
@@ -113,7 +114,12 @@ function Get-SPSWeatherItemIdentity {
 
     $detailParts = New-Object -TypeName System.Collections.ArrayList
     if ($null -ne $Row) {
-        if ($null -ne $Row.PSObject.Properties['severity']) {
+        # A row of the EventLog block has a Severity too, but it is not a Health Analyzer row: what it reports is its Detail
+        if ($Section -eq 'SYSEventViewerAppErrors' -and $null -ne $Row.PSObject.Properties['FindingKey']) {
+            $value = _prop $Row 'Detail'
+            if ($value) { [void]$detailParts.Add($value) }
+        }
+        elseif ($null -ne $Row.PSObject.Properties['severity']) {
             foreach ($column in @('severity', 'category')) {
                 $value = _prop $Row $column
                 if ($value) { [void]$detailParts.Add($value) }

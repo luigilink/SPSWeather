@@ -227,7 +227,7 @@ Describe 'Get-SYSEvtAppErrors with the EventLog block' {
     It 'has the same columns in every row, the Unreachable row too' {
         Set-Log -Events @((New-LogEvent -Id 1000))
         $setting = Get-Setting -Config @{ EventLog = @{ Alert = @(1000) } }
-        $expected = @('Farm', 'Server', 'ID', 'Severity', 'Name', 'Count', 'Detail', 'LastSeen')
+        $expected = @('Farm', 'Server', 'ID', 'Severity', 'Name', 'Count', 'Detail', 'LastSeen', 'FindingKey')
         foreach ($row in @(Invoke-Collector -Setting $setting)) { @($row.PSObject.Properties.Name) | Should -Be $expected }
         Set-Log -Events @()
         foreach ($row in @(Invoke-Collector -Setting $setting)) { @($row.PSObject.Properties.Name) | Should -Be $expected }

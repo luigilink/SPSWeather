@@ -11,7 +11,8 @@
 
         An ID of Alert is an alert (Severity Error) from AlertFromCount events in the row, otherwise a warning; an ID of Warning is
         always a warning. The rows are sorted by severity, then by count, then by ID. Every row has the same columns, because the
-        report takes them from the first row. Nothing to report gives one row that says so; TruncatedAt, the number of events the
+        report takes them from the first row (FindingKey, the last one, is the stable name of the finding: the cockpit follows an item
+        by it, and the report does not show it). Nothing to report gives one row that says so; TruncatedAt, the number of events the
         read stopped at, adds a row that says that the count may be higher, which is information and never an alert.
 
         .PARAMETER Farm
@@ -65,8 +66,8 @@
         return $false
     }
     function Format-Row {
-        param($Id, $Severity, $Name, $Count, $Detail, $LastSeen, $FarmName, $ServerName)
-        [PSCustomObject][ordered]@{ Farm = $FarmName; Server = $ServerName; ID = $Id; Severity = $Severity; Name = $Name; Count = $Count; Detail = $Detail; LastSeen = $LastSeen }
+        param($Id, $Severity, $Name, $Count, $Detail, $LastSeen, $FarmName, $ServerName, $FindingKey = '')
+        [PSCustomObject][ordered]@{ Farm = $FarmName; Server = $ServerName; ID = $Id; Severity = $Severity; Name = $Name; Count = $Count; Detail = $Detail; LastSeen = $LastSeen; FindingKey = $FindingKey }
     }
     $minimum = [datetime]::MinValue
 
@@ -94,7 +95,7 @@
             if ($null -ne $latest.Detail.Active -and $null -ne $latest.Detail.Failed) { $text += " (active $($latest.Detail.Active), failed $($latest.Detail.Failed))" }
         }
         $lastSeen = if ($latest.Time -gt $minimum) { $latest.Time.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { '' }
-        [void]$rows.Add((Format-Row -Id ([int]$items[0].Event.Id) -Severity $severity -Name "$($items[0].Event.Provider)" -Count $count -Detail $text -LastSeen $lastSeen -FarmName $Farm -ServerName $Server))
+        [void]$rows.Add((Format-Row -Id ([int]$items[0].Event.Id) -Severity $severity -Name "$($items[0].Event.Provider)" -Count $count -Detail $text -LastSeen $lastSeen -FarmName $Farm -ServerName $Server -FindingKey $items[0].Detail.Key))
     }
 
     $sorted = @($rows | Sort-Object -Property @{ Expression = { if ($_.Severity -eq 'Error') { 0 } else { 1 } } }, @{ Expression = { $_.Count }; Descending = $true }, @{ Expression = { $_.ID } }, @{ Expression = { $_.Detail } })

@@ -521,6 +521,9 @@
   function settingValue(name, v) {
     // A limit (Limits.<Check>.Warning or Failure) is a plain number, in the unit of the check, with the decimals it was given; null is no threshold
     if (name.indexOf('Limits.') === 0) return v === null || v === undefined ? '\u2014' : n2(v);
+    // The settings of the event log: the window is in hours, the others are counts
+    if (name === 'EventLog.LookbackHours') return t('CockpitHoursShort', n0(v));
+    if (name.indexOf('EventLog.') === 0) return n0(v);
     if (name === 'SQLDiskFreeThresholdPercent') return pct(v, 0);
     if (name === 'EmailMaxItemsPerArea') return n0(v);
     return dayCount(v);

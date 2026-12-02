@@ -148,7 +148,7 @@
         }
         catch {
             $unreachable = [ordered]@{ Farm = $Farm; Server = $spServer; ID = 'Non Applicable'; Severity = 'Error'; Name = 'Unreachable'; Count = '0' }
-            if ($listed) { $unreachable['Detail'] = ''; $unreachable['LastSeen'] = '' }
+            if ($listed) { $unreachable['Detail'] = ''; $unreachable['LastSeen'] = ''; $unreachable['FindingKey'] = '' }
             $unreachable['IsInfo'] = $false
             [void]$tbSYSEventViewerAppErrors.Add([PSCustomObject]$unreachable)
         }

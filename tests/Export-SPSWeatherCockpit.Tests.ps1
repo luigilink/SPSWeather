@@ -379,7 +379,7 @@ console.log(JSON.stringify(out));
             $result.changes14 | Should -BeTrue
         }
 
-        It 'shows the thresholds of the limit checks as plain numbers, with a dash for no threshold, and the checks that are turned off' -Skip:(-not $node) {
+        It 'shows the thresholds of the limit checks as plain numbers, with a dash for no threshold, the checks that are turned off, and the settings of the event log' -Skip:(-not $node) {
             $harness = Join-Path -Path $TestDrive -ChildPath 'cockpit-limits.js'
             [System.IO.File]::WriteAllText($harness, @'
 const fs = require('fs');
@@ -396,7 +396,10 @@ const thresholds = {
   'Limits.ManagedPaths.Warning': { value: 15, source: 'default' },
   'Limits.ManagedPaths.Failure': { value: 20, source: 'default' },
   'Limits.ApplicationPoolsPerServer.Failure': { value: null, source: 'default' },
-  'Limits.Exceptions': { value: 2, source: 'config' }
+  'Limits.Exceptions': { value: 2, source: 'config' },
+  'EventLog.LookbackHours': { value: 24, source: 'default' },
+  'EventLog.AlertFromCount': { value: 3, source: 'config' },
+  'EventLog.AlertIds': { value: 2, source: 'config' }
 };
 const d = JSON.parse(block('spsw-data'));
 const n = 14;
@@ -424,6 +427,12 @@ console.log(JSON.stringify({ error: text['en-US'].includes(' ERROR ') || text['f
             $result.text | Should -Match 'Limits\.Exceptions 2 '
             $result.text | Should -Match 'Limits\.ManagedPaths\b'
             $result.text | Should -Match 'SQLDiskFreeThresholdPercent 15 ?%'
+            $result.text | Should -Match 'EventLog\.LookbackHours 24 h' -Because 'the window of the event log is in hours, not in days'
+            $result.text | Should -Not -Match 'EventLog\.LookbackHours 24 d'
+            $result.french | Should -Match 'EventLog\.LookbackHours 24 h'
+            $result.text | Should -Match 'EventLog\.AlertFromCount 3 '
+            $result.text | Should -Match 'EventLog\.AlertIds 2 '
+            $result.text | Should -Not -Match 'EventLog\.AlertFromCount 3 d'
         }
 
         It 'renders every tab in every language, period and theme without an error, and escapes the hostile names' -Skip:(-not $node) {
