@@ -62,7 +62,7 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | IIS site certificates | TLS certificate validity/expiry per IIS site | _(always)_ |
 | Last reboot | Last reboot time of each server | _(always)_ |
 | .NET version | Installed .NET Framework version | _(always)_ |
-| Application event errors | Recent errors in the Windows Application event log | `EvtViewerStatus` |
+| Application event errors | Recent errors in the Windows Application event log, or the event IDs that you choose, with what each event reports (see [Event log](Event-Log)) | `EvtViewerStatus` |
 | Disk usage | Drive size and free space | _(always)_ |
 
 ## SQL Server checks

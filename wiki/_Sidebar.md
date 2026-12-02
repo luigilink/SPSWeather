@@ -7,6 +7,7 @@
 - [📖 Usage](Usage)
 - [🩺 Health Checks](Health-Checks)
 - [📏 Limits](Limits)
+- [📜 Event log](Event-Log)
 - [📊 Dashboard](Dashboard)
 - [🗂 Cockpit data](Cockpit-Data)
 - [🧭 Cockpit page](Cockpit-Page)

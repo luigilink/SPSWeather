@@ -55,6 +55,7 @@ Copy `Config\CONTOSO-PROD.example.psd1` and edit it:
 | `CredentialKey` | Name of the entry in `secrets.psd1` that holds the service credential. |
 | `ExclusionRules` | Checks to skip (see below). |
 | `Limits` | Optional. The thresholds of the [supported limit](Limits) checks (`ContentDatabaseSize`, `SiteCountPerDatabase`, `ContentDatabasesPerFarm`, `WebApplicationsPerFarm`, `ManagedPaths`, `DistributedCacheSize`, `ApplicationPoolsPerServer`), the checks to turn off (`Disabled`) and the exceptions for one object (`Exceptions`). Active by default; a farm below every threshold adds nothing to the report. A value that cannot be used is reported (Event ID 2001) and the default is used. |
+| `EventLog` | Optional. The event IDs to watch as alerts (`Alert`) or as warnings (`Warning`), the IDs to leave out (`Exclude`), the window (`LookbackHours`, 24 by default) and the number of events from which an alert is an alert (`AlertFromCount`, 1 by default). It only applies when `EvtViewerStatus` is **not** in `ExclusionRules`. Without it the check works as before. A value that cannot be used is reported (Event ID 2001) and ignored. See [Event log](Event-Log). |
 | `Dashboard` | `@{ OutputPath; Url; Cockpit }` — where the per-farm dashboard HTML is written, the public IIS base used for the email CTA, and `Cockpit`, an optional boolean (default `$false`): `$true` also writes the multi-farm [Cockpit page](Cockpit-Page) `<App>-<Env>-cockpit.html` next to the dashboards (see [Dashboard](Dashboard)). A value that is not a boolean is reported (transcript, Event ID 2001, readiness `[WARN]`) and the page is not produced. |
 | `Farms` | One entry per trusted farm: `Name`, the short `Server` name, and an optional `SqlServers` array (the cliconfg alias(es) or SQL server name(s) the farm uses, for alias resolution and declared-vs-discovered validation). |
 
@@ -64,7 +65,7 @@ Use `ExclusionRules` to skip checks. Authorized values:
 
 `None`, `APIHttpStatus`, `SPSiteHttpStatus`, `EvtViewerStatus`, `IISW3WPStatus`, `HealthStatus`, `WSPStatus`, `FailedTimerJob`, `TimerServiceStatus`, `SQLInstanceStatus`, `SQLDatabaseStatus`, `SQLDiskStatus`, `SQLAvailabilityStatus`, `SQLAliasStatus`, `LimitStatus` (all the [supported limit](Limits) checks).
 
-The default sample excludes `SPSiteHttpStatus`, `EvtViewerStatus`, `IISW3WPStatus` and `WSPStatus`.
+The default sample excludes `SPSiteHttpStatus`, `EvtViewerStatus`, `IISW3WPStatus` and `WSPStatus`. To use the [event log](Event-Log) check, remove `EvtViewerStatus`.
 
 ### Farms
 
