@@ -47,6 +47,9 @@
         -ScriptBlock {
         $params = $args[0]
         try {
+            # The cmdlets of SharePoint report many failures as non-terminating errors: every read stops on the first, so that an incomplete read
+            # is an Error and never a farm with no server that hosts a site
+            $ErrorActionPreference = 'Stop'
             $webServiceId = $null
             $adminServiceId = $null
             try {
@@ -56,10 +59,10 @@
             catch { $webServiceId = $null; $adminServiceId = $null }
 
             $servers = New-Object -TypeName System.Collections.ArrayList
-            foreach ($spServer in @(Get-SPServer | Where-Object -FilterScript { $_.Role -ne 'Invalid' })) {
+            foreach ($spServer in @(Get-SPServer -ErrorAction Stop | Where-Object -FilterScript { $_.Role -ne 'Invalid' })) {
                 $web = $false
                 $admin = $false
-                foreach ($instance in @(Get-SPServiceInstance -Server $spServer | Where-Object -FilterScript { $null -ne $_ -and $_.GetType().Name -eq 'SPWebServiceInstance' -and "$($_.Status)" -eq 'Online' })) {
+                foreach ($instance in @(Get-SPServiceInstance -Server $spServer -ErrorAction Stop | Where-Object -FilterScript { $null -ne $_ -and $_.GetType().Name -eq 'SPWebServiceInstance' -and "$($_.Status)" -eq 'Online' })) {
                     $isAdmin = $false
                     $isWeb = $false
                     if ($null -ne $adminServiceId -and $null -ne $instance.Service) {
@@ -81,7 +84,7 @@
             }
 
             $expected = New-Object -TypeName System.Collections.ArrayList
-            foreach ($webApplication in @(Get-SPWebApplication -IncludeCentralAdministration)) {
+            foreach ($webApplication in @(Get-SPWebApplication -IncludeCentralAdministration -ErrorAction Stop)) {
                 $isAdministration = [System.Boolean]$webApplication.IsAdministrationWebApplication
                 $pool = ''
                 try { $pool = "$($webApplication.ApplicationPool.Name)" } catch { $pool = '' }
@@ -123,5 +126,12 @@
             }
         }
     }
-    return $result
+    # Invoke-Command hands back the error of the remote side as an output, it does not throw: only the facts count
+    $answer = @($result | Where-Object -FilterScript { $null -ne $_ -and $_ -isnot [System.Management.Automation.ErrorRecord] -and $null -ne $_.PSObject.Properties['Expected'] })[0]
+    if ($null -eq $answer) {
+        $remoteError = @($result | Where-Object -FilterScript { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object -Process { $_.Exception.Message })[0]
+        if (-not $remoteError) { $remoteError = 'no answer from the farm' }
+        return [PSCustomObject]@{ Farm = "$Farm"; Expected = @(); Server = @(); Error = "$remoteError" }
+    }
+    return $answer
 }

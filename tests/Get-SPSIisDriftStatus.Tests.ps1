@@ -15,20 +15,28 @@ BeforeAll {
         Add-Type -TypeDefinition 'public class SPSWeatherTestOtherInstance { public string TypeName; public string Status; public object Service; }'
     }
 
-    function global:Get-SPServer { $global:IisTest.Servers }
+    function global:Get-SPServer { [CmdletBinding()] param() $global:IisTest.Servers }
+    # Like the real cmdlets, a failure is a non-terminating error unless the caller says otherwise: it follows the ErrorActionPreference of the caller
     function global:Get-SPServiceInstance {
+        [CmdletBinding()]
         param($Server)
         if ($global:IisTest.InstancesThrow) { throw 'denied' }
+        if ($global:IisTest.InstancesWriteError) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('access denied reading the service instances'), 'FakeFailure', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)); return }
         $list = $global:IisTest.Instances[$Server.Name]
         if ($null -ne $list) { $list }
     }
     function global:Get-SPWebApplication {
+        [CmdletBinding()]
         param([switch]$IncludeCentralAdministration)
         if ($global:IisTest.FarmThrows) { throw 'the farm is not reachable' }
+        if ($global:IisTest.WebApplicationsWriteError) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('access denied reading the web applications'), 'FakeFailure', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)); return }
         $global:IisTest.WebApplications
     }
     function global:Get-Website {
+        [CmdletBinding()]
+        param()
         if ($global:IisTest.SitesThrow) { throw 'IIS is not available' }
+        if ($global:IisTest.SitesWriteError) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('the IIS configuration cannot be read'), 'FakeFailure', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)); return }
         $global:IisTest.Sites
     }
 
@@ -50,8 +58,8 @@ BeforeAll {
     }
     function script:New-SecureBinding { param([string]$HostHeader = 'intranet.contoso.com', [int]$Port = 443) [PSCustomObject]@{ HostHeader = $HostHeader; Port = $Port; UseServerNameIndication = $true } }
     function script:Set-Farm {
-        param($Servers = @(), $Instances = @{}, $WebApplications = @(), [switch]$FarmThrows, [switch]$InstancesThrow)
-        $global:IisTest = @{ Servers = $Servers; Instances = $Instances; WebApplications = $WebApplications; FarmThrows = [bool]$FarmThrows; InstancesThrow = [bool]$InstancesThrow; Sites = @(); SitesThrow = $false }
+        param($Servers = @(), $Instances = @{}, $WebApplications = @(), [switch]$FarmThrows, [switch]$InstancesThrow, [switch]$InstancesWriteError, [switch]$WebApplicationsWriteError)
+        $global:IisTest = @{ Servers = $Servers; Instances = $Instances; WebApplications = $WebApplications; FarmThrows = [bool]$FarmThrows; InstancesThrow = [bool]$InstancesThrow; InstancesWriteError = [bool]$InstancesWriteError; WebApplicationsWriteError = [bool]$WebApplicationsWriteError; Sites = @(); SitesThrow = $false; SitesWriteError = $false }
     }
     function script:Invoke-DriftFact {
         InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
@@ -68,8 +76,8 @@ BeforeAll {
         [PSCustomObject]@{ Name = $Name; Id = $Id; State = $State; applicationPool = $Pool; Bindings = [PSCustomObject]@{ Collection = @($Bindings) } }
     }
     function script:Invoke-SiteFact {
-        param($Sites = @(), [switch]$Throw)
-        $global:IisTest = @{ Sites = $Sites; SitesThrow = [bool]$Throw }
+        param($Sites = @(), [switch]$Throw, [switch]$WriteError)
+        $global:IisTest = @{ Sites = $Sites; SitesThrow = [bool]$Throw; SitesWriteError = [bool]$WriteError }
         InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
             param($Cred)
             Mock Invoke-SPSCommand { & $ScriptBlock @($Arguments) }
@@ -172,6 +180,70 @@ Describe 'Get-SPSIisDriftFact: a failure' {
         $fact.Error | Should -Match $Message
         @($fact.Expected).Count | Should -Be 0
         @($fact.Server).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-SPSIisDriftFact: an error that does not stop the read' {
+    # The cmdlets of SharePoint report many failures as non-terminating errors: the read must not take what is left for the whole farm
+    It 'is returned as an Error when a read fails without stopping (<Name>)' -ForEach @(
+        @{ Name = 'the service instances'; WriteInstances = $true; WriteWebApplications = $false; Message = 'service instances' }
+        @{ Name = 'the web applications'; WriteInstances = $false; WriteWebApplications = $true; Message = 'web applications' }
+    ) {
+        Set-Farm -Servers @((New-SpServer -Name 'WFE1')) -Instances @{ WFE1 = @((New-Instance)) } -WebApplications @((New-WebApp)) -InstancesWriteError:$WriteInstances -WebApplicationsWriteError:$WriteWebApplications
+        $fact = Invoke-DriftFact
+        $fact.Error | Should -Match $Message
+        @($fact.Expected).Count | Should -Be 0
+        @($fact.Server).Count | Should -Be 0
+    }
+
+    It 'turns a transport that hands back an error record, or nothing, into an Error, never into facts' -ForEach @(
+        @{ Name = 'an error record'; Answer = { [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('The WS-Management service cannot process the request'), 'RemoteError', [System.Management.Automation.ErrorCategory]::NotSpecified, $null) } }
+        @{ Name = 'nothing'; Answer = { $null } }
+        @{ Name = 'an object that is not the facts'; Answer = { [PSCustomObject]@{ Something = 1 } } }
+    ) {
+        $global:IisTestAnswer = $Answer
+        $fact = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock Invoke-SPSCommand { & $global:IisTestAnswer }
+            Get-SPSIisDriftFact -Server 'APP1.contoso.com' -InstallAccount $Cred -Farm 'CONTENT'
+        }
+        Remove-Variable -Name IisTestAnswer -Scope Global -ErrorAction SilentlyContinue
+        $fact.Error | Should -Not -BeNullOrEmpty
+        @($fact.Expected).Count | Should -Be 0
+        @($fact.Server).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-SPSIisSiteFact: an error that does not stop the read' {
+    # Proved on Windows PowerShell 5.1: Invoke-Command returns an error record of the remote side as output and does not throw, even when
+    # the remote block sets ErrorActionPreference to Stop. Without a check here, a server whose IIS could not be read had no site.
+    It 'throws when Get-Website fails without stopping, so that the server is not read as one without a site' {
+        { Invoke-SiteFact -WriteError } | Should -Throw '*cannot be read*'
+    }
+
+    It 'throws when the transport hands back an error record, nothing, or something that is not the sites (<Name>)' -ForEach @(
+        @{ Name = 'an error record'; Answer = { [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('The term Get-Website is not recognized'), 'CommandNotFound', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $null) }; Message = '*Get-Website*' }
+        @{ Name = 'nothing'; Answer = { $null }; Message = '*no answer*' }
+        @{ Name = 'an object that is not the sites'; Answer = { [PSCustomObject]@{ Something = 1 } }; Message = '*no answer*' }
+        @{ Name = 'an Error text from the remote side'; Answer = { [PSCustomObject]@{ Sites = @(); Error = 'IIS is not installed' } }; Message = '*IIS is not installed*' }
+    ) {
+        $global:IisTestAnswer = $Answer
+        try {
+            {
+                InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+                    param($Cred)
+                    Mock Invoke-SPSCommand { & $global:IisTestAnswer }
+                    Get-SPSIisSiteFact -Server 'WFE1.contoso.com' -InstallAccount $Cred
+                }
+            } | Should -Throw $Message
+        }
+        finally { Remove-Variable -Name IisTestAnswer -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'keeps the sites of a read that worked, with an empty Error' {
+        $fact = Invoke-SiteFact -Sites @((New-IisSite))
+        @($fact.Sites).Count | Should -Be 1
+        $fact.Error | Should -Be ''
     }
 }
 
