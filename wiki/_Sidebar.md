@@ -8,6 +8,7 @@
 - [🩺 Health Checks](Health-Checks)
 - [📏 Limits](Limits)
 - [📜 Event log](Event-Log)
+- [🔀 IIS drift](IIS-Drift)
 - [📊 Dashboard](Dashboard)
 - [🗂 Cockpit data](Cockpit-Data)
 - [🧭 Cockpit page](Cockpit-Page)
