@@ -114,6 +114,35 @@
         Exceptions                = @()
     }
 
+    # EventLog (optional): the Windows event IDs to watch in the Application log of each server,
+    # as alerts or as warnings, with what each event reports. It only applies when EvtViewerStatus
+    # is NOT in ExclusionRules (the sample above turns the check off: remove it to use this block).
+    # Without Alert and Warning the check keeps its behaviour of before (every Error event of the
+    # window, one row for each ID, minus Exclude). With one of them, only the listed IDs are
+    # reported, whatever the level of the event. The values below are the defaults.
+    #   LookbackHours  : the window, a whole number of hours from 1 to 168.
+    #   AlertFromCount : the number of events of one kind from which an ID of Alert is an alert;
+    #                    below it, it is a warning. A whole number of 1 or more.
+    #   Alert, Warning : the IDs to report as an alert / as a warning.
+    #   Exclude        : the IDs never reported.
+    # An entry is an ID, or @{ Id = 1000; Provider = 'Contoso-Provider' } for an ID that several
+    # providers use. An ID in two lists follows the order Exclude, Alert, Warning. A value that
+    # cannot be used is reported and ignored. See the wiki page Event log. For example, to watch
+    # the failure of an endpoint of a service application (event 8313) and not to report one or
+    # two events after a restart as an alert:
+    #   EventLog = @{
+    #       LookbackHours  = 24
+    #       AlertFromCount = 3
+    #       Alert          = @(8313)
+    #   }
+    EventLog                    = @{
+        LookbackHours  = 24
+        AlertFromCount = 1
+        Alert          = @()
+        Warning        = @()
+        Exclude        = @()
+    }
+
     # Dashboard : where the per-farm dashboard HTML is written and how the email CTA
     # links to it. Provision the hosting target once with New-SPSDashboardSite.ps1.
     #   OutputPath : folder (local or UNC share) that receives

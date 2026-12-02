@@ -187,6 +187,13 @@
                 $label = _first $row @('Name', 'Title', 'Server', 'DatabaseName')
                 $detail = _first $row @('Status', 'Recommendation', 'Message')
             }
+            # A row of the EventLog block (it has FindingKey) names the event ID and says what the event reports and how many times; a row
+            # of before, and the Unreachable row, keep the server and the provider
+            if ($sk -eq 'SYSEventViewerAppErrors' -and $row.PSObject.Properties['FindingKey'] -and "$($row.ID)" -match '^\d+$') {
+                $label = "$($row.Server) / $($row.ID)"
+                $times = if ("$($row.Count)" -eq '1') { _t 'EventTimesOne' $row.Count } else { _t 'EventTimesMany' $row.Count }
+                $detail = (@("$($row.Detail)", $times) | Where-Object { $_ }) -join ' · '
+            }
             if (-not $label) { $label = $sk }
             if ($sk -eq 'SYSDiskUsageStatus') {
                 $statusText = _first $row @('Status')

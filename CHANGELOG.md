@@ -5,6 +5,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Event log: name the event IDs that matter, as alerts or as warnings, with what each event reports.** The check of the Application event
+  log reported every Error event of the last 24 hours as a failure, one line for each ID, with nothing to say what the event was about, so the
+  sample configuration turns it off. A new optional `EventLog` block of the configuration lists the IDs to watch (`Alert`, `Warning`), the IDs to
+  leave out (`Exclude`), the window (`LookbackHours`, 24 by default, up to 168) and `AlertFromCount`, the number of events of one kind from which
+  an ID of `Alert` is an alert instead of a warning (1 by default, so a lone event after a restart can be a warning). When `Alert` or `Warning` is
+  given, only the listed IDs are reported, **whatever the level of the event**; an ID in two lists follows the order Exclude, Alert, Warning and
+  the run says so (Event ID 2001). **Without the block nothing changes**: the same read, the same rows. The check is still turned off by
+  `EvtViewerStatus` in `ExclusionRules`, which the sample configuration has, and the run and the readiness check warn when IDs are listed next
+  to it. Each server is asked only for the listed IDs, with a limit of 500 events, and the events are judged on the machine that runs the script,
+  so no threshold reaches a server. A row says what the event reports: for the event 8313 (*EndpointFailure*) the process, the service and the
+  server of the endpoint that failed, with the active and failed endpoints, read from the insertion strings of the event (not from its message,
+  which follows the language of the server); for any other event the first line of its message. The dashboard shows two new columns, `Detail` and
+  `LastSeen`, for these rows; the short alert email names the server and the ID, says what the event reports and how many times (en-US, fr-FR);
+  the cockpit follows a finding from one run to the next (two services that fail on one server stay two items) and shows the window in hours. The
+  run journal records the window, the threshold and the number of IDs of each list, never an ID. New public function
+  `Get-SPSWeatherEventLogSetting`; `Get-SYSEvtAppErrors` takes the setting; `Test-SPSWeatherReadiness.ps1` reports each problem of the block as a
+  `[WARN]`; new wiki page *Event log* (#151).
+
 ## [3.6.0] - 2026-11-27
 
 ### Added

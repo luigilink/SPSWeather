@@ -40,6 +40,7 @@
         'Get-SPSTimerServiceStatus'
         'Get-SPSUpgradeStatus'
         'Get-SPSVersion'
+        'Get-SPSWeatherEventLogSetting'
         'Get-SPSWeatherHistory'
         'Get-SPSWeatherLimitSetting'
         'Get-SPSWeatherRunSetting'

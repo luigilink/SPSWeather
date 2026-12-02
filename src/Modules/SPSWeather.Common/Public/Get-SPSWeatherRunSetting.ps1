@@ -21,6 +21,11 @@
         turned off join the excluded names (Limits.<Check>), so that the run journal and the Settings tab of the cockpit show them.
         Without it the record is exactly the one of 3.5.0.
 
+        .PARAMETER EventLogSetting
+        The result of Get-SPSWeatherEventLogSetting. Its window, its threshold and the number of IDs of each list join the thresholds of
+        the record (EventLog.LookbackHours, EventLog.AlertFromCount, EventLog.AlertIds, EventLog.WarningIds, EventLog.ExcludedIds), never an
+        ID or a provider. Without it the record has none of them.
+
         .EXAMPLE
         $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile
     #>
@@ -40,7 +45,11 @@
 
         [Parameter()]
         [AllowNull()]
-        $LimitSetting
+        $LimitSetting,
+
+        [Parameter()]
+        [AllowNull()]
+        $EventLogSetting
     )
 
     $definitions = @(
@@ -111,6 +120,10 @@
         $exceptionCount = [int]$LimitSetting.Record.exceptions
         $thresholds['Limits.Exceptions'] = [ordered]@{ value = $exceptionCount; source = $(if ($exceptionCount -gt 0) { 'config' } else { 'default' }) }
         foreach ($off in @($LimitSetting.Record.disabled)) { [void]$names.Add("$off") }
+    }
+
+    if ($null -ne $EventLogSetting -and $null -ne $EventLogSetting.Record) {
+        foreach ($property in $EventLogSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
     }
 
     return [PSCustomObject]@{

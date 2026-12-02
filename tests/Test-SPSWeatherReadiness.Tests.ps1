@@ -237,6 +237,51 @@ $Extra
             (Get-CheckLine -Lines $limitsAbsent -Key 'Limits') | Should -BeNullOrEmpty
         }
     }
+
+    Context 'EventLog' {
+        BeforeAll {
+            $script:eventOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    EventLog = @{ LookbackHours = 12; AlertFromCount = 3; Alert = @(8313, 6398); Warning = @(1000); Exclude = @(1026) }"
+            $script:eventEmpty = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    EventLog = @{}"
+            $script:eventBad = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    EventLog = @{ LookbackHours = 'lots'; Alert = @(8313, 'abc'); Foo = 1 }"
+            $script:eventNotATable = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    EventLog = 'yes'"
+            $script:eventOff = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    ExclusionRules = @('EvtViewerStatus')`n    EventLog = @{ Alert = @(8313) }"
+            $script:eventAbsent = Invoke-Readiness -Extra "    SMTPEnabled = `$false"
+        }
+
+        It 'reports a valid block with what it watches' {
+            $line = Get-CheckLine -Lines $eventOk -Key 'EventLog'
+            $line | Should -Match '^\[ OK \]'
+            $line | Should -Match '2 alert ID\(s\), 1 warning ID\(s\), 1 excluded ID\(s\), the last 12 hour\(s\)'
+        }
+
+        It 'accepts an empty block, which is the check as it was' {
+            (Get-CheckLine -Lines $eventEmpty -Key 'EventLog') | Should -Match '^\[ OK \].*0 alert ID\(s\), 0 warning ID\(s\), 0 excluded ID\(s\), the last 24 hour\(s\)'
+        }
+
+        It 'warns, never fails, for a value that cannot be used, and says which one' {
+            $lines = @($eventBad | Where-Object { $_ -match "Key 'EventLog'" })
+            $lines.Count | Should -BeGreaterThan 0
+            foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+            ($lines -join "`n") | Should -Match 'LookbackHours'
+            ($lines -join "`n") | Should -Match 'Alert\[2\]'
+            ($lines -join "`n") | Should -Match 'Foo'
+            ($eventBad -join "`n") | Should -Not -Match "\[FAIL\]\s+Key 'EventLog'"
+        }
+
+        It 'warns, never fails, when the block is not a table' {
+            (Get-CheckLine -Lines $eventNotATable -Key 'EventLog') | Should -Match '^\[WARN\]'
+        }
+
+        It 'warns when IDs are listed but the check is turned off by EvtViewerStatus' {
+            $line = Get-CheckLine -Lines $eventOff -Key 'EventLog'
+            $line | Should -Match '^\[WARN\]'
+            $line | Should -Match 'EvtViewerStatus'
+        }
+
+        It 'says nothing when no block is configured' {
+            (Get-CheckLine -Lines $eventAbsent -Key 'EventLog') | Should -BeNullOrEmpty
+        }
+    }
 }
 
 Describe 'Readiness script cockpit page (Dashboard.Cockpit)' {
