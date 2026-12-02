@@ -10,7 +10,8 @@
         events come back as compact facts (the ID, the provider, the level, the time, the insertion strings and the first line of the
         message) and are judged here by Get-SPSEventLogRow, so that no threshold reaches the servers.
 
-        A server that cannot be reached gives an Unreachable row and never stops the run.
+        A server that cannot be reached, or whose log cannot be read, gives an Unreachable row and never stops the run; only a log in which
+        nothing was found is an empty result (Mode Listed). Without the block the read is the one of before.
 
         .PARAMETER Server
         FQDN of the farm entry point.
@@ -91,7 +92,14 @@
                     -Server $remoteServer `
                     -ScriptBlock {
                     $cfgIds = [int[]]@($args[0]); $cfgHours = [int]$args[1]; $cfgLimit = [int]$args[2]
-                    $found = @(Get-WinEvent -FilterHashTable @{LogName = 'Application'; Id = $cfgIds; StartTime = ((Get-Date).AddHours(-$cfgHours)) } -MaxEvents $cfgLimit -ErrorAction SilentlyContinue)
+                    # Only 'nothing found' is an empty result: a log that cannot be read must not look like a healthy one, so any other
+                    # error stops the read and the server is reported as Unreachable
+                    try {
+                        $found = @(Get-WinEvent -FilterHashTable @{LogName = 'Application'; Id = $cfgIds; StartTime = ((Get-Date).AddHours(-$cfgHours)) } -MaxEvents $cfgLimit -ErrorAction Stop)
+                    }
+                    catch {
+                        if ("$($_.FullyQualifiedErrorId)" -like 'NoMatchingEventsFound*') { $found = @() } else { throw }
+                    }
                     $facts = New-Object -TypeName System.Collections.ArrayList
                     foreach ($evt in $found) {
                         $strings = @($evt.Properties | Select-Object -First 12 | ForEach-Object -Process {

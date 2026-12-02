@@ -9,10 +9,20 @@ BeforeAll {
     $script:cred = [System.Management.Automation.PSCredential]::new('CONTOSO\svc', (ConvertTo-SecureString 'p' -AsPlainText -Force))
     $script:spf = 'Microsoft-SharePoint Products-SharePoint Foundation'
 
+    # Like the real cmdlet: an error is non-terminating, so it follows -ErrorAction. Nothing found is the error NoMatchingEventsFound
     function global:Get-WinEvent {
-        param($FilterHashTable, $MaxEvents, $ErrorAction)
+        [CmdletBinding()]
+        param($FilterHashTable, $MaxEvents)
         [void]$global:EvtTest.Calls.Add(@{ Filter = $FilterHashTable; MaxEvents = $MaxEvents })
         if ($global:EvtTest.Throw) { throw 'the log is not available' }
+        if ($global:EvtTest.ReadError) {
+            $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('Access to the log is denied.'), 'UnauthorizedAccess,Microsoft.PowerShell.Commands.GetWinEventCommand', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null))
+            return
+        }
+        if (@($global:EvtTest.Events).Count -eq 0) {
+            $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('No events were found that match the specified selection criteria.'), 'NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $null))
+            return
+        }
         $global:EvtTest.Events
     }
     function script:New-LogEvent {
@@ -24,8 +34,8 @@ BeforeAll {
         New-LogEvent -Id 8313 -Provider $script:spf -Strings @('EndpointFailure', $Process, '5700', 'DefaultDomain', '1', 'urn:schemas-microsoft-com:sharepoint:service:2222#authority=https://srvapp1.contoso.com:32844/Topology/topology.svc', '3', '1', $Url) -Message "A failure was reported when trying to invoke a service application: EndpointFailure`r`nProcess Name: $Process"
     }
     function script:Set-Log {
-        param($Events = @(), [switch]$Throw)
-        $global:EvtTest = @{ Events = @($Events); Throw = [bool]$Throw; Calls = New-Object -TypeName System.Collections.ArrayList; Remote = $null; ScriptBlock = $null; Arguments = $null }
+        param($Events = @(), [switch]$Throw, [switch]$ReadError)
+        $global:EvtTest = @{ Events = @($Events); Throw = [bool]$Throw; ReadError = [bool]$ReadError; Calls = New-Object -TypeName System.Collections.ArrayList; Remote = $null; ScriptBlock = $null; Arguments = $null }
     }
     function script:Invoke-Collector {
         param($Setting = $null, [string[]]$Servers = @('localhost'), [switch]$Unreachable)
@@ -291,10 +301,36 @@ Describe 'What reaches the servers' {
         @($global:EvtTest.Arguments | ForEach-Object -Process { $_ }) | Should -Not -Contain 7
     }
 
-    It 'gives the Unreachable row when the log cannot be read' {
-        Set-Log -Events @() -Throw
+    It 'gives the Unreachable row when the log cannot be read, and not the row that says nothing was found' -ForEach @(
+        @{ Name = 'a terminating error'; Make = { Set-Log -Events @() -Throw } }
+        @{ Name = 'an error that is not terminating'; Make = { Set-Log -Events @() -ReadError } }
+    ) {
+        & $Make
         $rows = @(Invoke-Collector -Setting (Get-Setting -Config @{ EventLog = @{ Alert = @(1000) } }))
         $rows.Count | Should -Be 1
-        $rows[0].ID | Should -Be 'Non Applicable'
+        $rows[0].Name | Should -Be 'Unreachable'
+        $rows[0].IsInfo | Should -BeFalse
+        $rows[0].Name | Should -Not -Match 'No watched event'
+    }
+
+    It 'takes the error of nothing found for an empty log, whatever the other settings' {
+        Set-Log -Events @()
+        $rows = @(Invoke-Collector -Setting (Get-Setting -Config @{ EventLog = @{ Alert = @(1000); Warning = @(2000); LookbackHours = 6 } }))
+        $rows.Count | Should -Be 1
+        $rows[0].Name | Should -Be 'No watched event found the last 6h'
+    }
+
+    It 'reads a server that has events as before, with the error action that stops on the others' {
+        Set-Log -Events @((New-LogEvent -Id 1000), (New-LogEvent -Id 1000))
+        $rows = @(Invoke-Collector -Setting (Get-Setting -Config @{ EventLog = @{ Alert = @(1000) } }))
+        $rows.Count | Should -Be 1
+        $rows[0].Count | Should -Be 2
+    }
+
+    It 'keeps the read of before when there is no block: nothing found stays quiet, as it was' {
+        Set-Log -Events @()
+        $rows = @(Invoke-Collector)
+        $rows.Count | Should -Be 1
+        $rows[0].Name | Should -Be 'No error found the last 24h'
     }
 }

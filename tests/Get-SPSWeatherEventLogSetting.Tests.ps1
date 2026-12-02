@@ -202,6 +202,54 @@ Describe 'Get-SPSWeatherEventLogSetting' {
         }
     }
 
+    Context 'numbers that are too large' {
+        It 'ignores <Name> for the window and for the threshold, with a message, and never throws' -ForEach @(
+            @{ Name = '1e20'; Value = 1e20 }
+            @{ Name = '-1e20'; Value = -1e20 }
+            @{ Name = '1e300'; Value = 1e300 }
+            @{ Name = 'the largest double'; Value = [double]::MaxValue }
+            @{ Name = 'the largest decimal'; Value = [decimal]::MaxValue }
+            @{ Name = '9.3e18, just above the largest whole number'; Value = 9.3e18 }
+            @{ Name = 'infinity'; Value = [double]::PositiveInfinity }
+            @{ Name = 'not a number'; Value = [double]::NaN }
+            @{ Name = 'a text of 20 digits'; Value = '99999999999999999999' }
+        ) {
+            foreach ($setting in 'LookbackHours', 'AlertFromCount') {
+                $s = $null
+                { $script:s = Get-Setting -Config @{ EventLog = @{ $setting = $Value } } } | Should -Not -Throw
+                $script:s.Mode | Should -Be 'All'
+                @($script:s.Messages).Count | Should -Be 1
+                $script:s.Messages[0] | Should -Match "EventLog\.$setting"
+            }
+        }
+
+        It 'ignores <Name> in a list, as a plain entry and as the Id of a table, with one message' -ForEach @(
+            @{ Name = '1e20'; Value = 1e20 }, @{ Name = 'the largest double'; Value = [double]::MaxValue }, @{ Name = '9.3e18'; Value = 9.3e18 }
+        ) {
+            foreach ($entry in @($Value), @(@{ Id = $Value; Provider = 'Contoso-Provider' })) {
+                $s = $null
+                { $script:s = Get-Setting -Config @{ EventLog = @{ Alert = $entry } } } | Should -Not -Throw
+                @($script:s.Alert).Count | Should -Be 0
+                @($script:s.Messages).Count | Should -Be 1
+            }
+        }
+
+        It 'does not throw when the caller stops on every error' {
+            $previous = $ErrorActionPreference
+            $ErrorActionPreference = 'Stop'
+            try { { Get-Setting -Config @{ EventLog = @{ LookbackHours = 1e20; AlertFromCount = 1e20; Alert = @(1e20) } } } | Should -Not -Throw }
+            finally { $ErrorActionPreference = $previous }
+        }
+
+        It 'still accepts a whole number written as a decimal, and the edges of the ranges' {
+            (Get-Setting -Config @{ EventLog = @{ LookbackHours = 24.0 } }).LookbackHours | Should -Be 24
+            (Get-Setting -Config @{ EventLog = @{ LookbackHours = 168.0 } }).LookbackHours | Should -Be 168
+            (Get-Setting -Config @{ EventLog = @{ LookbackHours = 169.0 } }).LookbackHours | Should -Be 24
+            (Get-Setting -Config @{ EventLog = @{ AlertFromCount = [double][int]::MaxValue } }).AlertFromCount | Should -Be ([int]::MaxValue)
+            (Get-Setting -Config @{ EventLog = @{ AlertFromCount = ([double][int]::MaxValue + 1) } }).AlertFromCount | Should -Be 1
+        }
+    }
+
     Context 'the check turned off' {
         It 'says so when IDs are listed but EvtViewerStatus is in ExclusionRules, which turns the whole check off' -ForEach @('Alert', 'Warning') {
             $s = Get-Setting -Config @{ ExclusionRules = @('SPSiteHttpStatus', 'EvtViewerStatus'); EventLog = @{ $_ = @(8313) } }

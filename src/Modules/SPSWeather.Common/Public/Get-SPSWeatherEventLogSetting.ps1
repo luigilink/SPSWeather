@@ -55,7 +55,8 @@
         }
         elseif ($Raw -is [System.Double] -or $Raw -is [System.Single] -or $Raw -is [System.Decimal]) {
             $double = [double]$Raw
-            if ([double]::IsNaN($double) -or [double]::IsInfinity($double) -or $double -ne [math]::Floor($double)) { return $null }
+            # The range is checked before the cast: a value such as 1e20 does not fit in a long, and the cast would throw
+            if ([double]::IsNaN($double) -or [double]::IsInfinity($double) -or $double -lt $Minimum -or $double -gt $Maximum -or $double -ne [math]::Floor($double)) { return $null }
             $number = [long]$double
         }
         else { return $null }
