@@ -202,6 +202,34 @@ Describe 'Get-SPSWeatherEventLogSetting' {
         }
     }
 
+    Context 'the check turned off' {
+        It 'says so when IDs are listed but EvtViewerStatus is in ExclusionRules, which turns the whole check off' -ForEach @('Alert', 'Warning') {
+            $s = Get-Setting -Config @{ ExclusionRules = @('SPSiteHttpStatus', 'EvtViewerStatus'); EventLog = @{ $_ = @(8313) } }
+            @($s.Messages).Count | Should -Be 1
+            $s.Messages[0] | Should -Match 'EvtViewerStatus'
+            $s.Messages[0] | Should -Match 'ExclusionRules'
+            $s.Mode | Should -Be 'Listed'
+        }
+
+        It 'says nothing when nothing is listed, or when the check is not turned off (<Name>)' -ForEach @(
+            @{ Name = 'only IDs to leave out'; Config = @{ ExclusionRules = @('EvtViewerStatus'); EventLog = @{ Exclude = @(1026) } } }
+            @{ Name = 'no block'; Config = @{ ExclusionRules = @('EvtViewerStatus') } }
+            @{ Name = 'another exclusion'; Config = @{ ExclusionRules = @('IISW3WPStatus'); EventLog = @{ Alert = @(8313) } } }
+            @{ Name = 'None'; Config = @{ ExclusionRules = @('None'); EventLog = @{ Alert = @(8313) } } }
+            @{ Name = 'no exclusion rules'; Config = @{ EventLog = @{ Alert = @(8313) } } }
+            @{ Name = 'a null list of exclusions'; Config = @{ ExclusionRules = $null; EventLog = @{ Alert = @(8313) } } }
+            @{ Name = 'another case, which the entry script does not turn off'; Config = @{ ExclusionRules = @('evtviewerstatus'); EventLog = @{ Alert = @(8313) } } }
+        ) {
+            @((Get-Setting -Config $Config).Messages).Count | Should -Be 0
+        }
+
+        It 'never throws on a strange ExclusionRules' -ForEach @(
+            @{ Rules = 'EvtViewerStatus' }, @{ Rules = 5 }, @{ Rules = @{ a = 1 } }, @{ Rules = $true }
+        ) {
+            { Get-Setting -Config @{ ExclusionRules = $Rules; EventLog = @{ Alert = @(8313) } } } | Should -Not -Throw
+        }
+    }
+
     Context 'an ID in several lists' {
         It 'leaves the ID out of Alert when it is also in Exclude, and says so' {
             $s = Get-Setting -Config @{ EventLog = @{ Alert = @(8313, 6398); Exclude = @(8313) } }

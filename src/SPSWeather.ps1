@@ -267,9 +267,11 @@ else {
         $spFarms = $envCfg.Farms
         # Thresholds: the values used here are the ones recorded in the run journal
         $limitSetting = Get-SPSWeatherLimitSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting
+        $eventLogSetting = Get-SPSWeatherEventLogSetting -Config $envCfg
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
+        foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
         $sqlDiskThreshold = $runSetting.Value.SQLDiskFreeThresholdPercent
@@ -300,6 +302,9 @@ else {
         }
         foreach ($limitMessage in $limitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather limits configuration: $limitMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($eventLogMessage in $eventLogSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather event log configuration: $eventLogMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($cockpitMessage in $cockpitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather cockpit configuration: $cockpitMessage" -EntryType 'Warning' -EventID 2001
@@ -461,7 +466,8 @@ else {
                     $tbSYSEventViewerAppErrors += Get-SYSEvtAppErrors -Server $spTargetServer `
                         -InstallAccount $ADM `
                         -Farm "$($spFarm.Name)" `
-                        -Servers $spServers
+                        -Servers $spServers `
+                        -Setting $eventLogSetting
                 }
 
                 # Get Disk Usage for each SPServer

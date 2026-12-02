@@ -449,6 +449,78 @@ Describe 'Entry script cockpit page (Dashboard.Cockpit)' {
     }
 }
 
+Describe 'Entry script event log' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the EventLog block once, before the run setting that records it, and shows the messages in the transcript' {
+        $event = $entrySource.IndexOf('$eventLogSetting = Get-SPSWeatherEventLogSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('$runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting')
+        $event | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $event
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherEventLogSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$eventLogMessage in \$eventLogSetting\.Messages\) \{ Write-Warning -Message \$eventLogMessage \}'
+    }
+
+    It 'records the messages of the EventLog block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$eventLogMessage in \$eventLogSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather event log configuration: \$eventLogMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    Context 'the block that reads the event log' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''EvtViewerStatus''\)\)\) \{.*?-Setting \$eventLogSetting\s*\r?\n\s*\})')
+            $script:eventBlock = $match.Groups[1].Value
+            function script:Invoke-EventBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $spServers = @('APP1', 'WFE1'); $eventLogSetting = 'setting'
+                    $tbSYSEventViewerAppErrors = @('already')
+                    function Write-Output { param($InputObject) }
+                    function Get-SYSEvtAppErrors {
+                        param($Server, $InstallAccount, $Farm, $Servers, $Setting)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Servers = @($Servers); Setting = $Setting })
+                        [PSCustomObject]@{ Server = 'APP1'; ID = 8313 }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbSYSEventViewerAppErrors
+                } $Exclusions $eventBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls) }
+            }
+        }
+
+        It 'finds the block' {
+            $eventBlock | Should -Match 'Get-SYSEvtAppErrors -Server \$spTargetServer'
+        }
+
+        It 'calls the collector once for the farm, with its servers and the resolved setting, and adds the rows to the table' {
+            $r = Invoke-EventBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            $r.Calls[0].Servers | Should -Be @('APP1', 'WFE1')
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].ID | Should -Be 8313
+        }
+
+        It 'does not read the event log when EvtViewerStatus is excluded' {
+            $r = Invoke-EventBlock -Exclusions @('EvtViewerStatus')
+            $r.Calls.Count | Should -Be 0
+            $r.Rows.Count | Should -Be 1
+        }
+    }
+
+    It 'hands the setting to the collector, and keeps the exclusion that turns the whole check off' {
+        $entrySource | Should -Match '(?s)if \(-not\(\$ExclusionRules\.Contains\(''EvtViewerStatus''\)\)\) \{.*?Get-SYSEvtAppErrors -Server \$spTargetServer `\s*-InstallAccount \$ADM `\s*-Farm "\$\(\$spFarm\.Name\)" `\s*-Servers \$spServers `\s*-Setting \$eventLogSetting'
+    }
+
+}
+
 Describe 'Entry script supported limits' {
     BeforeAll {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent

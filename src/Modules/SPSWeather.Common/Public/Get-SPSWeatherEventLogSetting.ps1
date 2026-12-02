@@ -11,6 +11,8 @@
         and AlertFromCount the number of events of one kind from which an ID of Alert is reported as an alert instead of a warning
         (1 by default).
 
+        EvtViewerStatus in ExclusionRules turns the whole check off, and Messages says so when IDs are listed next to it.
+
         Without Alert and Warning the check keeps its behaviour of before (Mode All: the Error events, one row for each ID, minus
         Exclude). With one of them it reports only the listed IDs, whatever their level (Mode Listed). An ID that is in two lists is
         reported in Messages and the order Exclude, Alert, Warning decides. A bad value is reported in Messages and ignored: it never
@@ -198,6 +200,17 @@
                 [void]$messages.Add("EventLog.Warning: the event ID $(Get-ShownEntry -Entry $entry) is also in Alert, which wins; it is left out of Warning.")
                 [void]$warning.Remove($entry)
             }
+        }
+    }
+
+    # The sample configuration turns the check off with EvtViewerStatus: IDs that are listed next to it would never be read
+    if ($listed) {
+        $turnedOff = $false
+        if ($Config -is [System.Collections.IDictionary] -and $Config.Contains('ExclusionRules') -and $null -ne $Config['ExclusionRules']) {
+            try { $turnedOff = [bool]$Config['ExclusionRules'].Contains('EvtViewerStatus') } catch { $turnedOff = $false }
+        }
+        if ($turnedOff) {
+            [void]$messages.Add('EventLog lists event IDs to watch, but EvtViewerStatus is in ExclusionRules, which turns the event log check off: nothing is read or reported. Remove EvtViewerStatus from ExclusionRules.')
         }
     }
 
