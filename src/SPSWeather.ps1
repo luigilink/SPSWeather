@@ -167,6 +167,7 @@ $tbIISWorkerProcessStatus = @()
 $tbIISSiteCertStatus = @()
 $tbIISDriftStatus = @()
 $tbOfficeOnlineStatus = @()
+$tbKerberosSpnStatus = @()
 $tbSYSEventViewerAppErrors = @()
 $tbSYSLastRebootStatus = @()
 $tbSYSDOTNETVersion = @()
@@ -272,12 +273,14 @@ else {
         $eventLogSetting = Get-SPSWeatherEventLogSetting -Config $envCfg
         $iisDriftSetting = Get-SPSWeatherIisDriftSetting -Config $envCfg
         $officeOnlineSetting = Get-SPSWeatherOfficeOnlineSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting
+        $kerberosSpnSetting = Get-SPSWeatherKerberosSpnSetting -Config $envCfg
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
         foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
         foreach ($iisDriftMessage in $iisDriftSetting.Messages) { Write-Warning -Message $iisDriftMessage }
         foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) { Write-Warning -Message $officeOnlineMessage }
+        foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) { Write-Warning -Message $kerberosSpnMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
         $sqlDiskThreshold = $runSetting.Value.SQLDiskFreeThresholdPercent
@@ -317,6 +320,9 @@ else {
         }
         foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather Office Online Server configuration: $officeOnlineMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather Kerberos SPN configuration: $kerberosSpnMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($cockpitMessage in $cockpitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather cockpit configuration: $cockpitMessage" -EntryType 'Warning' -EventID 2001
@@ -478,6 +484,15 @@ else {
                         -Setting $officeOnlineSetting
                 }
 
+                # The SPNs of the web applications that use Kerberos: registered on the account of the application pool, and on no other (read-only)
+                if (-not($ExclusionRules.Contains('KerberosSpnStatus'))) {
+                    Write-Output 'Checking the SPNs of the Kerberos web applications'
+                    $tbKerberosSpnStatus += Get-SPSKerberosSpnStatus -Server $spTargetServer `
+                        -InstallAccount $ADM `
+                        -Farm "$($spFarm.Name)" `
+                        -Setting $kerberosSpnSetting
+                }
+
                 # Get Last Reboot Status
                 Write-Output 'Getting Last Reboot Status for Each SharePoint Server'
                 $tbSYSLastRebootStatus += Get-SYSLastRebootStatus -Server $spTargetServer `
@@ -575,6 +590,7 @@ else {
             IISWebSiteCertStatus     = $tbIISSiteCertStatus
             IISDriftStatus           = $tbIISDriftStatus
             OfficeOnlineStatus       = $tbOfficeOnlineStatus
+            KerberosSpnStatus        = $tbKerberosSpnStatus
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
             SYSLastRebootStatus      = $tbSYSLastRebootStatus
