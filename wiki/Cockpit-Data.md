@@ -49,13 +49,14 @@ Each record of the journal says which thresholds the run really used, so that "w
   settings of the [event log](Event-Log) check: `EventLog.LookbackHours`, `EventLog.AlertFromCount` and the number of IDs of each list
   (`EventLog.AlertIds`, `EventLog.WarningIds`, `EventLog.ExcludedIds`), never an ID, and the number of exceptions of the [IIS drift](IIS-Drift)
   check (`IisDrift.Exceptions`), never a site, a server or a binding, and the number of exceptions of the [Office Online Server](Office-Online) check
-  (`OfficeOnline.Exceptions`), never a server or a target.
+  (`OfficeOnline.Exceptions`), never a server or a target, and the number of exceptions and of queries of the [Kerberos SPNs](Kerberos-Spn) check
+  (`KerberosSpn.Exceptions`, `KerberosSpn.MaxQueries`), never an SPN, a web application or an account.
 - `exclusionRules`: the exclusions that the run really applies. They are asked the same question as the entry script does
   (`Contains('Name')`), so a list matches exact names and a single string matches as a substring; a typo or a path typed there
   excludes nothing and is not recorded. The limit checks that are turned off with `Limits.Disabled` are listed as `Limits.<Check>`;
   the number of valid exceptions of the `Limits` block is recorded as `Limits.Exceptions`, and the name of an object never is. The checks of
   the [IIS drift](IIS-Drift) check that are turned off with `IisDrift.Disabled` are listed as `IisDrift.<Check>`, and the ones of the [Office Online Server](Office-Online) check that are turned off with
-  `OfficeOnline.Disabled` as `OfficeOnline.<Check>`.
+  `OfficeOnline.Disabled` as `OfficeOnline.<Check>`, and the ones of the [Kerberos SPNs](Kerberos-Spn) check as `KerberosSpn.<Check>`.
 
 Nothing else of the configuration is recorded: no server, address, credential key, URL or path. The list of keys is fixed in
 `Get-SPSWeatherRunSetting`, which is also the only place that resolves these thresholds.

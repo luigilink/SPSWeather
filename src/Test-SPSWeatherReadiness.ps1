@@ -234,6 +234,23 @@ if ($null -ne $cfg) {
         }
     }
 
+    # KerberosSpn (optional): the checks of the Kerberos SPN check that are turned off, its exceptions and its number of directory queries.
+    # A value that cannot be used is a WARN, never a FAIL: the run ignores it and says so (Event ID 2001).
+    if ($cfg.Contains('KerberosSpn')) {
+        if (Get-Command -Name Get-SPSWeatherKerberosSpnSetting -ErrorAction SilentlyContinue) {
+            $kerberosSpnCheck = Get-SPSWeatherKerberosSpnSetting -Config $cfg
+            if (@($kerberosSpnCheck.Messages).Count -gt 0) {
+                foreach ($kerberosSpnMessage in @($kerberosSpnCheck.Messages)) { Add-CheckResult -Section 'Config' -Name "Key 'KerberosSpn'" -Status 'WARN' -Detail $kerberosSpnMessage }
+            }
+            else {
+                Add-CheckResult -Section 'Config' -Name "Key 'KerberosSpn'" -Status 'PASS' -Detail "$(@($kerberosSpnCheck.Disabled).Count) check(s) turned off, $(@($kerberosSpnCheck.Exceptions).Count) exception(s), $($kerberosSpnCheck.MaxQueries) queries"
+            }
+        }
+        else {
+            Add-CheckResult -Section 'Config' -Name "Key 'KerberosSpn'" -Status 'SKIP' -Detail 'SPSWeather.Common is not loaded'
+        }
+    }
+
     # Limits (optional): the thresholds, the checks turned off and the exceptions of the supported-limit checks. A value that cannot be
     # used is a WARN, never a FAIL: the run keeps the default of that check and says so (Event ID 2001).
     if ($cfg.Contains('Limits')) {

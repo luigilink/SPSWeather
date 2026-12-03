@@ -73,7 +73,7 @@ Describe 'Documentation of the Office Online Server check' {
 
     It 'documents OfficeOnlineStatus where the other exclusions are listed' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $example | Should -Match 'IISDriftStatus, OfficeOnlineStatus\.'
+        $example | Should -Match 'IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus\.'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '`OfficeOnlineStatus`'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw) | Should -Match '`OfficeOnlineStatus`'
         $wiki | Should -Match '`OfficeOnlineStatus`'

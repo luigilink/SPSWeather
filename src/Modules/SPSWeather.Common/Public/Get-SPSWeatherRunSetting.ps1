@@ -36,6 +36,11 @@
         never a server, a web application or an Office Online Server), and the checks that are turned off join the excluded names
         (OfficeOnline.<Check>). Without it the record has none of them.
 
+        .PARAMETER KerberosSpnSetting
+        The result of Get-SPSWeatherKerberosSpnSetting. The number of its exceptions and of the directory queries join the thresholds of the
+        record (KerberosSpn.Exceptions, KerberosSpn.MaxQueries, never an SPN, a web application or an account), and the checks that are turned
+        off join the excluded names (KerberosSpn.<Check>). Without it the record has none of them.
+
         .EXAMPLE
         $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile
     #>
@@ -67,7 +72,11 @@
 
         [Parameter()]
         [AllowNull()]
-        $OfficeOnlineSetting
+        $OfficeOnlineSetting,
+
+        [Parameter()]
+        [AllowNull()]
+        $KerberosSpnSetting
     )
 
     $definitions = @(
@@ -82,7 +91,7 @@
     $knownExclusions = @(
         'None', 'APIHttpStatus', 'SPSiteHttpStatus', 'EvtViewerStatus', 'IISW3WPStatus', 'HealthStatus', 'WSPStatus',
         'FailedTimerJob', 'TimerServiceStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus',
-        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus'
+        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus'
     )
 
     $messages = New-Object -TypeName System.Collections.ArrayList
@@ -153,6 +162,11 @@
     if ($null -ne $OfficeOnlineSetting -and $null -ne $OfficeOnlineSetting.Record) {
         foreach ($property in $OfficeOnlineSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
         foreach ($off in @($OfficeOnlineSetting.Record.disabled)) { [void]$names.Add("$off") }
+    }
+
+    if ($null -ne $KerberosSpnSetting -and $null -ne $KerberosSpnSetting.Record) {
+        foreach ($property in $KerberosSpnSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
+        foreach ($off in @($KerberosSpnSetting.Record.disabled)) { [void]$names.Add("$off") }
     }
 
     return [PSCustomObject]@{
