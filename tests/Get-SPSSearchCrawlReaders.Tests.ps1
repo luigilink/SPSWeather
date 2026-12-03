@@ -11,6 +11,8 @@ BeforeAll {
     # The reader tells the Search service application by its .NET type name
     if (-not ('SearchServiceApplication' -as [type])) { Add-Type -TypeDefinition 'public class SearchServiceApplication { public string Name; }' }
     if (-not ('OtherServiceApplication' -as [type])) { Add-Type -TypeDefinition 'public class OtherServiceApplication { public string Name; }' }
+    # A start address of SharePoint is an object, not a string or a Uri: its text is the address
+    if (-not ('FakeStartAddress' -as [type])) { Add-Type -TypeDefinition 'public class FakeStartAddress { public string Value; public override string ToString() { return Value; } }' }
 
     function global:Get-SPServiceApplication {
         [CmdletBinding()]
@@ -92,6 +94,18 @@ Describe 'Get-SPSSearchCrawlFact: what it reads' {
         @($fact.Sources[1].StartAddresses) | Should -Be @('sps3s://sharepoint.contoso.com', 'https://x.contoso.com')
         @($fact.WebApplicationUrls | Sort-Object) | Should -Be @('https://intranet.contoso.com', 'https://sharepoint.contoso.com', 'https://sharepoint.contoso.com/')
         $fact.Truncated | Should -BeFalse
+    }
+
+    It 'reads a start address that is an object of SharePoint, by its text, and a schedule that is an object, as there being one' {
+        $schedule = [PSCustomObject]@{ DaysInterval = 1; Description = 'Every 15 minute(s) from 6:00 AM for 16 hour(s) every day'; NextRunTime = [datetime]'2026-12-03T15:15:00' }
+        $addresses = @((New-Object -TypeName FakeStartAddress -Property @{ Value = 'sps3s://sharepoint.contoso.com/' }))
+        Set-Farm -Sources @((New-RawSource -Name 'SharePoint Profiles' -Continuous $false -Incremental $schedule -Full $schedule -Start $addresses -Completed ([datetime]'2026-12-03T14:57:20')))
+        $fact = Invoke-Fact
+        $fact.Error | Should -BeNullOrEmpty
+        @($fact.Sources[0].StartAddresses) | Should -Be @('sps3s://sharepoint.contoso.com/')
+        $fact.Sources[0].IncrementalSchedule | Should -BeTrue
+        $fact.Sources[0].FullSchedule | Should -BeTrue
+        $fact.Sources[0].ContinuousCrawl | Should -BeFalse
     }
 
     It 'asks the content sources once' {

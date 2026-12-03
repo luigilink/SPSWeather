@@ -42,6 +42,11 @@ AfterAll {
 }
 
 Describe 'Get-SPSSearchCrawlRow: a farm that is compliant' {
+    It 'gives no row for the lab farm as it was read: continuous crawl on the sites source, an incremental and a full schedule on the People source' {
+        $sites = New-Source -Name 'Local SharePoint sites' -Continuous $true -Completed ([datetime]'2026-09-28T13:04:02') -Start @('https://sharepoint.contoso.com/')
+        $people = New-Source -Name 'SharePoint Profiles' -Incremental $true -Completed ([datetime]'2026-12-03T14:57:20') -Start @('sps3s://sharepoint.contoso.com/')
+        @(Get-Rows -Fact (New-Fact -Sources @($sites, $people))).Count | Should -Be 0
+    }
     It 'gives no row for a source with continuous crawl that is not stale, so that the run does not change' {
         @(Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true))).Count | Should -Be 0
     }

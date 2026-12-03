@@ -31,8 +31,8 @@ All the properties of a content source are named in **one place** of the code (`
 |---|---|---|
 | Type, state and end of the last crawl | `Type`, `CrawlState`, `CrawlCompleted` | Yes (read on the lab farm) |
 | Continuous crawl | `EnableContinuousCrawls` | Yes (read on the lab farm) |
-| Incremental and full crawl schedules | `IncrementalCrawlSchedule`, `FullCrawlSchedule` | **No**: not read yet with the account of the scheduled task |
-| Start addresses | `StartAddresses` | **No**: not read yet with the account of the scheduled task |
+| Incremental and full crawl schedules | `IncrementalCrawlSchedule`, `FullCrawlSchedule` | Yes (read on the lab farm: a schedule is an object, `$null` when there is none) |
+| Start addresses | `StartAddresses` | Yes (read on the lab farm: a collection of `StartAddress` objects, whose text is the address) |
 
 A content source is the **People source** when it has start addresses and **all** of them are `sps3://` or `sps3s://`. A content source **holds the
 URLs of a web application** when one of its start addresses is on the URL of a web application of the farm (the same URL, or under it, without regard
@@ -54,8 +54,8 @@ to case), in any zone.
   crawl, resuming, completing, pausing, stopping) means that a crawl is running or about to change. A source with no readable state is not judged.
 - **A source with continuous crawl is not judged for `StaleCrawl`.** The end of its last crawl does not follow the continuous crawl: on the lab farm the
   source *Local SharePoint sites* has continuous crawl enabled and still shows the end of its last full or incremental crawl, which is old. The date says
-  nothing about the continuous crawl, which SPSWeather has no property to read. A continuous crawl that has stopped is therefore **not** detected by
-  this check.
+  nothing about the continuous crawl. The content source has a `ContinuousCrawlStatus` property, but its values have not been read on a farm, so SPSWeather
+  does not use it yet: a continuous crawl that has stopped is therefore **not** detected by this check.
 - **Several sources are legitimate** for another type of content, another crawl schedule or priority, or a different amount of content. Continuous crawls
   need no separate source for the schedule or the priority. If the sources have the same schedule and priority, merge their start addresses.
 - A content source whose **start addresses could not be read** is left out of the count of `TooManyContentSources` and cannot hold a web application URL:

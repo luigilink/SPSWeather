@@ -42,10 +42,11 @@ Describe 'Documentation of the Search crawl settings check' {
         (Get-SPSWeatherSearchCrawlSetting -Config @{ SearchCrawl = @{ MaxContentSourcesPerType = 101 } }).Messages.Count | Should -Be 1
     }
 
-    It 'says what it never does, what is not read yet, and that a continuous crawl that stopped is not detected' {
+    It 'says what it never does, which properties were read on a farm, and that a continuous crawl that stopped is not detected' {
         $wiki | Should -Match 'never changes a content source'
         $wiki | Should -Match 'SPSWeather never starts a crawl'
-        $wiki | Should -Match '\*\*No\*\*: not read yet'
+        $wiki | Should -Match '`ContinuousCrawlStatus` property, but its values have not been read'
+        $wiki | Should -Not -Match '\*\*No\*\*: not read yet'
         $wiki | Should -Match 'continuous crawl that has stopped is therefore \*\*not\*\* detected'
         $wiki | Should -Match '`NotChecked`'
     }
