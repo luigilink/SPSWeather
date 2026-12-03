@@ -131,6 +131,5 @@ Exceptions = @(
 
 ## What it does not check yet
 
-The check does not read the Office Online Server farm itself (its health, its certificate, its servers), whether a **Kerberos** web application has its
-service principal names, nor how old a proof key is. The renewal of a key on the Office Online Server side has not been exercised on a farm: the
+The check does not read the Office Online Server farm itself (its health, its certificate, its servers), nor how old a proof key is. The renewal of a key on the Office Online Server side has not been exercised on a farm: the
 comparison of the two keys is what the check does, and a SharePoint that still holds the previous key says so in the row.

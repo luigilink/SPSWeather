@@ -63,6 +63,7 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | IIS site certificates | TLS certificate validity/expiry per IIS site | _(always)_ |
 | IIS drift | Manual changes in IIS: the sites, bindings and pools against what SharePoint expects (MinRole aware), and the certificate of a binding between the servers (see [IIS drift](IIS-Drift)) | `IISDriftStatus` |
 | Office Online Server | The link between SharePoint and Office Online Server: the discovery that each Office Online Server publishes, read from the web servers, the proof key that SharePoint holds against the one published, the WOPI zone, `AllowOAuthOverHttp` and the web applications in classic mode authentication (see [Office Online Server](Office-Online)) | `OfficeOnlineStatus` |
+| Kerberos SPNs | The SPNs of the web applications that use Kerberos: the name that each serves, registered on the account of its application pool, and on no other, read from the global catalog (see [Kerberos SPNs](Kerberos-Spn)) | `KerberosSpnStatus` |
 | Last reboot | Last reboot time of each server | _(always)_ |
 | .NET version | Installed .NET Framework version | _(always)_ |
 | Application event errors | Recent errors in the Windows Application event log, or the event IDs that you choose, with what each event reports (see [Event log](Event-Log)) | `EvtViewerStatus` |

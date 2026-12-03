@@ -786,6 +786,82 @@ Describe 'Entry script Office Online Server' {
     }
 }
 
+Describe 'Entry script Kerberos SPNs' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the KerberosSpn block once, before the run setting that records it, and shows the messages in the transcript' {
+        $setting = $entrySource.IndexOf('$kerberosSpnSetting = Get-SPSWeatherKerberosSpnSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('-OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting')
+        $setting | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $setting
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherKerberosSpnSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$kerberosSpnMessage in \$kerberosSpnSetting\.Messages\) \{ Write-Warning -Message \$kerberosSpnMessage \}'
+    }
+
+    It 'records the messages of the KerberosSpn block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$kerberosSpnMessage in \$kerberosSpnSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather Kerberos SPN configuration: \$kerberosSpnMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    It 'adds the section to the report, with its table started empty' {
+        $entrySource | Should -Match '\$tbKerberosSpnStatus = @\(\)'
+        $entrySource | Should -Match 'KerberosSpnStatus\s+= \$tbKerberosSpnStatus'
+    }
+
+    Context 'the block that checks the SPNs of the Kerberos web applications' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''KerberosSpnStatus''\)\)\) \{.*?-Setting \$kerberosSpnSetting\s*\r?\n\s*\})')
+            $script:spnBlock = $match.Groups[1].Value
+            function script:Invoke-SpnBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $kerberosSpnSetting = 'setting'
+                    $tbKerberosSpnStatus = @('already')
+                    function Write-Output { param($InputObject) }
+                    function Get-SPSKerberosSpnStatus {
+                        param($Server, $InstallAccount, $Farm, $Setting)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Setting = $Setting })
+                        [PSCustomObject]@{ Check = 'SpnMissing' }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbKerberosSpnStatus
+                } $Exclusions $spnBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls) }
+            }
+        }
+
+        It 'finds the block, in the part of the run that has the servers of the farm' {
+            $spnBlock | Should -Match 'Get-SPSKerberosSpnStatus -Server \$spTargetServer'
+            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
+            $inside | Should -BeGreaterThan 0
+            $entrySource.IndexOf($spnBlock) | Should -BeGreaterThan $inside
+            $entrySource.IndexOf($spnBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+        }
+
+        It 'calls the collector once for the farm, with the resolved setting, and adds the rows to the table' {
+            $r = Invoke-SpnBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].Check | Should -Be 'SpnMissing'
+        }
+
+        It 'does nothing when KerberosSpnStatus is excluded, and is not turned off by the other exclusions' {
+            $off = Invoke-SpnBlock -Exclusions @('KerberosSpnStatus')
+            $off.Calls.Count | Should -Be 0
+            $off.Rows.Count | Should -Be 1
+            (Invoke-SpnBlock -Exclusions @('LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus')).Calls.Count | Should -Be 1
+        }
+    }
+}
+
 Describe 'Entry script Search crawl settings' {
     BeforeAll {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
@@ -794,7 +870,7 @@ Describe 'Entry script Search crawl settings' {
 
     It 'resolves the SearchCrawl block once, before the run setting that records it, and shows the messages in the transcript' {
         $setting = $entrySource.IndexOf('$searchCrawlSetting = Get-SPSWeatherSearchCrawlSetting -Config $envCfg')
-        $run = $entrySource.IndexOf('-OfficeOnlineSetting $officeOnlineSetting -SearchCrawlSetting $searchCrawlSetting')
+        $run = $entrySource.IndexOf('-KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting')
         $setting | Should -BeGreaterThan 0
         $run | Should -BeGreaterThan $setting
         ([regex]::Matches($entrySource, 'Get-SPSWeatherSearchCrawlSetting')).Count | Should -Be 1

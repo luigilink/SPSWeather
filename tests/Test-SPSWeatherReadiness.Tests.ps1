@@ -399,6 +399,45 @@ $Extra
             (Get-CheckLine -Lines $crawlAbsent -Key 'SearchCrawl') | Should -BeNullOrEmpty
         }
     }
+
+    Context 'KerberosSpn' {
+        BeforeAll {
+            $script:spnOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    KerberosSpn = @{ Disabled = @('SpnMissing'); MaxQueries = 50; Exceptions = @(@{ Check = 'SpnDuplicate'; WebApplication = 'Legacy'; Reason = 'planned' }) }"
+            $script:spnEmpty = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    KerberosSpn = @{}"
+            $script:spnBad = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    KerberosSpn = @{ Disabled = @('NoSuchCheck'); MaxQueries = 5; Exceptions = @(@{ Check = 'SpnMissing' }); Foo = 1 }"
+            $script:spnNotATable = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    KerberosSpn = 'yes'"
+            $script:spnAbsent = Invoke-Readiness -Extra "    SMTPEnabled = `$false"
+        }
+
+        It 'reports a valid block with the checks that are off, the exceptions and the queries' {
+            $line = Get-CheckLine -Lines $spnOk -Key 'KerberosSpn'
+            $line | Should -Match '^\[ OK \]'
+            $line | Should -Match '1 check\(s\) turned off, 1 exception\(s\), 50 queries'
+        }
+
+        It 'accepts an empty block, which is the check with its defaults' {
+            (Get-CheckLine -Lines $spnEmpty -Key 'KerberosSpn') | Should -Match '^\[ OK \].*0 check\(s\) turned off, 0 exception\(s\), 200 queries'
+        }
+
+        It 'warns, never fails, for a value that cannot be used, and says which one' {
+            $lines = @($spnBad | Where-Object { $_ -match "Key 'KerberosSpn'" })
+            $lines.Count | Should -BeGreaterThan 0
+            foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+            ($lines -join "`n") | Should -Match 'NoSuchCheck'
+            ($lines -join "`n") | Should -Match 'MaxQueries'
+            ($lines -join "`n") | Should -Match 'Exceptions\[1\]'
+            ($lines -join "`n") | Should -Match 'Foo'
+            ($spnBad -join "`n") | Should -Not -Match "\[FAIL\]\s+Key 'KerberosSpn'"
+        }
+
+        It 'warns, never fails, when the block is not a table' {
+            (Get-CheckLine -Lines $spnNotATable -Key 'KerberosSpn') | Should -Match '^\[WARN\]'
+        }
+
+        It 'says nothing when no block is configured' {
+            (Get-CheckLine -Lines $spnAbsent -Key 'KerberosSpn') | Should -BeNullOrEmpty
+        }
+    }
 }
 
 Describe 'Readiness script cockpit page (Dashboard.Cockpit)' {

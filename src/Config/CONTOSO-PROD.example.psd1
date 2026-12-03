@@ -48,7 +48,7 @@
     # ExclusionRules : checks to skip. Authorized values: None, APIHttpStatus,
     # SPSiteHttpStatus, EvtViewerStatus, IISW3WPStatus, HealthStatus, WSPStatus,
     # FailedTimerJob, TimerServiceStatus, SQLInstanceStatus, SQLDatabaseStatus,
-    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, SearchCrawlStatus.
+    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus.
     ExclusionRules    = @(
         'SPSiteHttpStatus'
         'EvtViewerStatus'
@@ -207,6 +207,29 @@
         Exceptions               = @()
         StaleAfterDays           = 7
         MaxContentSourcesPerType = 1
+    }
+
+    # KerberosSpn (optional): the Kerberos SPN check, which is ON by default. For each web application
+    # that uses Kerberos (a zone that uses Windows authentication with Kerberos not disabled), it
+    # reads from the global catalog who holds the SPN HTTP/<host name> of each name the web
+    # application serves, and reports a name that is registered on no account, on another account
+    # than the one of the application pool, or on two accounts. The SPNs of the accounts of the farm
+    # that SharePoint does not serve are only reported for information when another account holds
+    # them too. It only reads: it never registers or removes an SPN, and a farm with no Kerberos
+    # web application adds nothing to the report. The values below are the defaults.
+    #   Disabled   : checks to turn off, among SpnMissing, SpnOnOtherAccount, SpnDuplicate,
+    #                SpnDuplicateUnused; KerberosSpnStatus in ExclusionRules turns them all off.
+    #                NotChecked (the directory could not be read) cannot be turned off.
+    #   Exceptions : deliberate differences. A table with Check and at least one of Spn
+    #                (HTTP/<host name>, the HTTP/ prefix may be left out) and WebApplication (its
+    #                display name); Reason is for the people who read this file. Example:
+    #                @{ Check = 'SpnMissing'; Spn = 'HTTP/legacy.contoso.com'; Reason = 'NTLM only, on purpose' }
+    #   MaxQueries : the most queries to the directory that one run makes, from 10 to 1000.
+    # A value that cannot be used is reported and ignored. See the wiki page Kerberos SPNs.
+    KerberosSpn                 = @{
+        Disabled   = @()
+        Exceptions = @()
+        MaxQueries = 200
     }
 
     # Dashboard : where the per-farm dashboard HTML is written and how the email CTA

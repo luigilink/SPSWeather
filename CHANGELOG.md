@@ -49,6 +49,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   16.0.20326.20278 of SharePoint Server Subscription Edition: on a build that changes it, the check of the keys turns itself off with a warning in the
   transcript, and the others go on. New wiki page *Office Online Server* (#155).
 
+- **Kerberos SPNs: check the SPNs of the web applications that use Kerberos.** A web application that uses Kerberos needs the SPN
+  `HTTP/<host name>` on the account that runs its application pool, for each name it serves. When it is missing the clients fall back to NTLM
+  without a word, on another account the authentication fails, and on two accounts Kerberos cannot work. SPSWeather now reads, **read-only** (it never
+  registers or removes an SPN), from the global catalog and from a SharePoint server, who holds each name that the Kerberos zones serve (the zones
+  with Kerberos not disabled and Windows authentication, the hosts of their alternate access mappings and host headers), and reports a failure for a
+  name that is registered on another account only (`SpnOnOtherAccount`) or on two accounts (`SpnDuplicate`), a warning for a name that is registered on
+  none (`SpnMissing`), and, for information only and never as a failure, an SPN of an account of the farm that SharePoint does not serve and that
+  another account holds too (`SpnDuplicateUnused`). The accounts are told apart by their SID. A directory that cannot be read, or not for every name
+  (a failed query, the limit of queries), a pool that does not run as a domain account and an account that is not in the directory give a `NotChecked`
+  warning that says what was not checked: it is never taken for a farm with no problem, and cannot be turned off. A farm with no Kerberos web
+  application adds nothing. The rows have their own area in the dashboard, the short alert email, the cockpit and the journal (en-US, fr-FR). An
+  optional `KerberosSpn` block turns checks off (`Disabled`), lists deliberate differences (`Exceptions`, by `Spn` and `WebApplication`) and caps
+  the number of queries (`MaxQueries`); `KerberosSpnStatus` in `ExclusionRules` turns the whole check off, and `Test-SPSWeatherReadiness.ps1` reports
+  each problem of the block as a `[WARN]`. New wiki page *Kerberos SPNs* (#156).
+
 ### Changed
 
 - The reading of a remote answer (an error record that `Invoke-Command` returns as output, an answer with no result) is shared by the readers of

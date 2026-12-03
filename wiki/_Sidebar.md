@@ -11,6 +11,7 @@
 - [🔀 IIS drift](IIS-Drift)
 - [📄 Office Online Server](Office-Online)
 - [🔍 Search crawl settings](Search-Crawl)
+- [🔑 Kerberos SPNs](Kerberos-Spn)
 - [📊 Dashboard](Dashboard)
 - [🗂 Cockpit data](Cockpit-Data)
 - [🧭 Cockpit page](Cockpit-Page)
