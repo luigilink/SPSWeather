@@ -43,12 +43,12 @@ AfterAll {
 
 Describe 'Get-SPSSearchCrawlRow: a farm that is compliant' {
     It 'gives no row for a source with continuous crawl that is not stale, so that the run does not change' {
-        (Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true))).Count | Should -Be 0
+        @(Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true))).Count | Should -Be 0
     }
 
     It 'gives no row for a source with continuous crawl whose last crawl is old: that date does not follow a continuous crawl' {
         $source = New-Source -Continuous $true -Completed ([datetime]'2026-09-28T13:04:00')
-        (Get-Rows -Fact (New-Fact -Sources @($source))).Count | Should -Be 0
+        @(Get-Rows -Fact (New-Fact -Sources @($source))).Count | Should -Be 0
     }
 
     It 'gives no row for a fresh source with an incremental schedule, but an information row about the continuous crawl' {
@@ -78,7 +78,7 @@ Describe 'Get-SPSSearchCrawlRow: NoCrawlSchedule and ContinuousCrawlOff' {
     }
 
     It 'does not say anything when the continuous crawl is on, whether there is an incremental schedule or not' {
-        (Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true -Incremental $true))).Count | Should -Be 0
+        @(Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true -Incremental $true))).Count | Should -Be 0
     }
 
     It 'leaves out a source that is not a SharePoint sites source (<Type>)' -ForEach @(
@@ -92,7 +92,7 @@ Describe 'Get-SPSSearchCrawlRow: NoCrawlSchedule and ContinuousCrawlOff' {
 
     It 'leaves the People source out: continuous crawl does not apply to it' {
         $people = New-Source -Name 'SharePoint Profiles' -Start @('sps3s://sharepoint.contoso.com')
-        (Get-Rows -Fact (New-Fact -Sources @($people))).Count | Should -Be 0
+        @(Get-Rows -Fact (New-Fact -Sources @($people))).Count | Should -Be 0
     }
 
     It 'matches the type of the source without regard to case' {
@@ -264,15 +264,15 @@ Describe 'Get-SPSSearchCrawlRow: TooManyContentSources' {
 
 Describe 'Get-SPSSearchCrawlRow: nothing to judge, or nothing that could be read' {
     It 'adds nothing for a farm with no Search service application' {
-        (Get-Rows -Fact (New-Fact -Present $false)).Count | Should -Be 0
+        @(Get-Rows -Fact (New-Fact -Present $false)).Count | Should -Be 0
     }
 
     It 'adds nothing without a fact' {
-        (Get-Rows -Fact $null).Count | Should -Be 0
+        @(Get-Rows -Fact $null).Count | Should -Be 0
     }
 
     It 'adds nothing for a Search service application with no content source' {
-        (Get-Rows -Fact (New-Fact -Sources @())).Count | Should -Be 0
+        @(Get-Rows -Fact (New-Fact -Sources @())).Count | Should -Be 0
     }
 
     It 'gives one NotChecked row when the configuration could not be read: neither a finding nor a clean result' {
@@ -293,7 +293,7 @@ Describe 'Get-SPSSearchCrawlRow: nothing to judge, or nothing that could be read
 
     It 'gives the NotChecked row even when every check is off, since it is not a check' {
         $setting = Get-Setting @{ Disabled = @('NoCrawlSchedule', 'ContinuousCrawlOff', 'StaleCrawl', 'TooManyContentSources') }
-        (Get-Rows -Fact (New-Fact -Error 'boom') -Setting $setting).Count | Should -Be 1
+        @(Get-Rows -Fact (New-Fact -Error 'boom') -Setting $setting).Count | Should -Be 1
     }
 }
 
