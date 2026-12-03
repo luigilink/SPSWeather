@@ -165,6 +165,7 @@ $tbUSPAudienceStatus = @()
 $tbIISApplicationPoolStatus = @()
 $tbIISWorkerProcessStatus = @()
 $tbIISSiteCertStatus = @()
+$tbIISDriftStatus = @()
 $tbSYSEventViewerAppErrors = @()
 $tbSYSLastRebootStatus = @()
 $tbSYSDOTNETVersion = @()
@@ -268,10 +269,12 @@ else {
         # Thresholds: the values used here are the ones recorded in the run journal
         $limitSetting = Get-SPSWeatherLimitSetting -Config $envCfg
         $eventLogSetting = Get-SPSWeatherEventLogSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting
+        $iisDriftSetting = Get-SPSWeatherIisDriftSetting -Config $envCfg
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
         foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
+        foreach ($iisDriftMessage in $iisDriftSetting.Messages) { Write-Warning -Message $iisDriftMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
         $sqlDiskThreshold = $runSetting.Value.SQLDiskFreeThresholdPercent
@@ -305,6 +308,9 @@ else {
         }
         foreach ($eventLogMessage in $eventLogSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather event log configuration: $eventLogMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($iisDriftMessage in $iisDriftSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather IIS drift configuration: $iisDriftMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($cockpitMessage in $cockpitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather cockpit configuration: $cockpitMessage" -EntryType 'Warning' -EventID 2001
@@ -446,6 +452,16 @@ else {
                     -Servers $spServers `
                     -Expiration 90
 
+                # Manual changes made in IIS: IIS against SharePoint, and the servers against each other (read-only, MinRole aware)
+                if (-not($ExclusionRules.Contains('IISDriftStatus'))) {
+                    Write-Output 'Checking the IIS settings against SharePoint for Each SharePoint Server'
+                    $tbIISDriftStatus += Get-SPSIisDriftStatus -Server $spTargetServer `
+                        -InstallAccount $ADM `
+                        -Farm "$($spFarm.Name)" `
+                        -Servers $spServers `
+                        -Setting $iisDriftSetting
+                }
+
                 # Get Last Reboot Status
                 Write-Output 'Getting Last Reboot Status for Each SharePoint Server'
                 $tbSYSLastRebootStatus += Get-SYSLastRebootStatus -Server $spTargetServer `
@@ -541,6 +557,7 @@ else {
             IISApplicationPoolStatus = $tbIISApplicationPoolStatus
             IISWorkerProcessStatus   = $tbIISWorkerProcessStatus
             IISWebSiteCertStatus     = $tbIISSiteCertStatus
+            IISDriftStatus           = $tbIISDriftStatus
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
             SYSLastRebootStatus      = $tbSYSLastRebootStatus

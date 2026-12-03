@@ -26,6 +26,11 @@
         the record (EventLog.LookbackHours, EventLog.AlertFromCount, EventLog.AlertIds, EventLog.WarningIds, EventLog.ExcludedIds), never an
         ID or a provider. Without it the record has none of them.
 
+        .PARAMETER IisDriftSetting
+        The result of Get-SPSWeatherIisDriftSetting. The number of its exceptions joins the thresholds of the record (IisDrift.Exceptions, never
+        a site, a server or a binding), and the checks that are turned off join the excluded names (IisDrift.<Check>). Without it the record has
+        none of them.
+
         .EXAMPLE
         $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile
     #>
@@ -49,7 +54,11 @@
 
         [Parameter()]
         [AllowNull()]
-        $EventLogSetting
+        $EventLogSetting,
+
+        [Parameter()]
+        [AllowNull()]
+        $IisDriftSetting
     )
 
     $definitions = @(
@@ -64,7 +73,7 @@
     $knownExclusions = @(
         'None', 'APIHttpStatus', 'SPSiteHttpStatus', 'EvtViewerStatus', 'IISW3WPStatus', 'HealthStatus', 'WSPStatus',
         'FailedTimerJob', 'TimerServiceStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus',
-        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus'
+        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus'
     )
 
     $messages = New-Object -TypeName System.Collections.ArrayList
@@ -124,6 +133,12 @@
 
     if ($null -ne $EventLogSetting -and $null -ne $EventLogSetting.Record) {
         foreach ($property in $EventLogSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
+    }
+
+    # The number of exceptions, never their names, and the checks that are off
+    if ($null -ne $IisDriftSetting -and $null -ne $IisDriftSetting.Record) {
+        foreach ($property in $IisDriftSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
+        foreach ($off in @($IisDriftSetting.Record.disabled)) { [void]$names.Add("$off") }
     }
 
     return [PSCustomObject]@{

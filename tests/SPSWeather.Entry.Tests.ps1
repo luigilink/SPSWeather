@@ -631,3 +631,80 @@ Describe 'Entry script supported limits' {
         }
     }
 }
+
+Describe 'Entry script IIS drift' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the IisDrift block once, before the run setting that records it, and shows the messages in the transcript' {
+        $drift = $entrySource.IndexOf('$iisDriftSetting = Get-SPSWeatherIisDriftSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('$runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting')
+        $drift | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $drift
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherIisDriftSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$iisDriftMessage in \$iisDriftSetting\.Messages\) \{ Write-Warning -Message \$iisDriftMessage \}'
+    }
+
+    It 'records the messages of the IisDrift block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$iisDriftMessage in \$iisDriftSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather IIS drift configuration: \$iisDriftMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    It 'adds the section to the report, with its table started empty' {
+        $entrySource | Should -Match '\$tbIISDriftStatus = @\(\)'
+        $entrySource | Should -Match 'IISDriftStatus\s+= \$tbIISDriftStatus'
+    }
+
+    Context 'the block that checks IIS against SharePoint' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''IISDriftStatus''\)\)\) \{.*?-Setting \$iisDriftSetting\s*\r?\n\s*\})')
+            $script:driftBlock = $match.Groups[1].Value
+            function script:Invoke-DriftBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $spServers = @('APP1', 'WFE1'); $iisDriftSetting = 'setting'
+                    $tbIISDriftStatus = @('already')
+                    function Write-Output { param($InputObject) }
+                    function Get-SPSIisDriftStatus {
+                        param($Server, $InstallAccount, $Farm, $Servers, $Setting)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Servers = @($Servers); Setting = $Setting })
+                        [PSCustomObject]@{ Server = 'WFE1'; Check = 'MissingSite' }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbIISDriftStatus
+                } $Exclusions $driftBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls) }
+            }
+        }
+
+        It 'finds the block, in the part of the run that has the servers of the farm' {
+            $driftBlock | Should -Match 'Get-SPSIisDriftStatus -Server \$spTargetServer'
+            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
+            $inside | Should -BeGreaterThan 0
+            $entrySource.IndexOf($driftBlock) | Should -BeGreaterThan $inside
+            $entrySource.IndexOf($driftBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+        }
+
+        It 'calls the collector once for the farm, with its servers and the resolved setting, and adds the rows to the table' {
+            $r = Invoke-DriftBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            $r.Calls[0].Servers | Should -Be @('APP1', 'WFE1')
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].Check | Should -Be 'MissingSite'
+        }
+
+        It 'does nothing when IISDriftStatus is excluded, and is not turned off by the other exclusions' {
+            $off = Invoke-DriftBlock -Exclusions @('IISDriftStatus')
+            $off.Calls.Count | Should -Be 0
+            $off.Rows.Count | Should -Be 1
+            (Invoke-DriftBlock -Exclusions @('LimitStatus', 'EvtViewerStatus', 'IISW3WPStatus')).Calls.Count | Should -Be 1
+        }
+    }
+}

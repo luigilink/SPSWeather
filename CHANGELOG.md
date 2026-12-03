@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **IIS drift: detect the manual changes made in IIS on the SharePoint servers.** All the IIS settings of a web application are stored in the
+  configuration database of SharePoint, so a binding, an application pool or a site name changed directly in IIS is not known to SharePoint: it
+  works at first, then diverges, or disappears when the site is provisioned again or a server is added, and it is a recurring cause of incidents
+  that are hard to explain (a URL works and another does not, the authentication fails for one server name, different results from one web front
+  end to another). SPSWeather now reads, on every server and **read-only** (nothing is changed in IIS, no secret and no pool identity is read), the
+  sites with their state, pool, bindings and the certificate of the secure ones, and compares them with what SharePoint expects of each zone of each
+  web application, Central Administration included. Seven checks: `MissingSite` and `MissingBinding` (failures), `UnknownBinding`,
+  `PoolMismatch`, `UnexpectedSite` and `ServerDifference` (the certificate of a binding between the servers; warnings), and `AmbiguousBinding`
+  (two started sites with the same binding, a failure; a site that SharePoint does not manage with no host header on a port that a SharePoint site
+  uses with one, a warning). **MinRole is respected**: a server is expected to host a web application only when the service instance *Microsoft
+  SharePoint Foundation Web Application* is online on it (Central Administration: its own instance), never according to the name of its role, so
+  that a server with no site and no reason to have one is not an anomaly, and the servers are only compared with each other when they are expected.
+  **On by default**, like the limits: a first run can show new lines on a farm that has manual changes. A farm with no difference adds nothing to
+  the report. A new optional `IisDrift` block of the configuration turns checks off (`Disabled`) and lists the differences that are deliberate
+  (`Exceptions`, by `Site`, `Server` and `Binding` written `address:port:host`; a `Binding` takes only that binding out of a row), and
+  `IISDriftStatus` in `ExclusionRules` turns the whole check off. The dashboard has a new section *IIS - Drift from SharePoint* (en-US, fr-FR),
+  the short alert email lists the rows under IIS, the cockpit follows a row by its server, its check and its site, and the run journal records the
+  number of exceptions and the checks that are off, never a name. New public functions `Get-SPSIisDriftStatus` and `Get-SPSWeatherIisDriftSetting`;
+  `Test-SPSWeatherReadiness.ps1` reports each problem of the block as a `[WARN]`; new wiki page *IIS drift* (#138).
+
 - **Event log: name the event IDs that matter, as alerts or as warnings, with what each event reports.** The check of the Application event
   log reported every Error event of the last 24 hours as a failure, one line for each ID, with nothing to say what the event was about, so the
   sample configuration turns it off. A new optional `EventLog` block of the configuration lists the IDs to watch (`Alert`, `Warning`), the IDs to

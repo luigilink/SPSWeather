@@ -60,6 +60,7 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | IIS application pools | State of the IIS application pools | _(always)_ |
 | IIS worker processes | `w3wp.exe` resource usage | `IISW3WPStatus` |
 | IIS site certificates | TLS certificate validity/expiry per IIS site | _(always)_ |
+| IIS drift | Manual changes in IIS: the sites, bindings and pools against what SharePoint expects (MinRole aware), and the certificate of a binding between the servers (see [IIS drift](IIS-Drift)) | `IISDriftStatus` |
 | Last reboot | Last reboot time of each server | _(always)_ |
 | .NET version | Installed .NET Framework version | _(always)_ |
 | Application event errors | Recent errors in the Windows Application event log, or the event IDs that you choose, with what each event reports (see [Event log](Event-Log)) | `EvtViewerStatus` |

@@ -15,6 +15,7 @@ $script:SPSWeatherIdentityColumns = @{
     IISApplicationPoolStatus = @('Server', 'ApplicationPool')
     IISWorkerProcessStatus   = @('Server', 'ApplicationPool')
     IISWebSiteCertStatus     = @('Server', 'WebSiteName')
+    IISDriftStatus           = @('Server', 'Check', 'Site')
     SYSEventViewerAppErrors  = @('Server', 'ID', 'Name', 'FindingKey')
     SYSDiskUsageStatus       = @('Server', 'DriveLetter')
     SYSLastRebootStatus      = @('Server')
@@ -116,6 +117,11 @@ function Get-SPSWeatherItemIdentity {
     if ($null -ne $Row) {
         # A row of the EventLog block has a Severity too, but it is not a Health Analyzer row: what it reports is its Detail
         if ($Section -eq 'SYSEventViewerAppErrors' -and $null -ne $Row.PSObject.Properties['FindingKey']) {
+            $value = _prop $Row 'Detail'
+            if ($value) { [void]$detailParts.Add($value) }
+        }
+        # The recommendation of a drift row only depends on its check: what it reports is its Detail
+        elseif ($Section -eq 'IISDriftStatus') {
             $value = _prop $Row 'Detail'
             if ($value) { [void]$detailParts.Add($value) }
         }

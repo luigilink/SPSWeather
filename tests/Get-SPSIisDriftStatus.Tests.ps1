@@ -1,0 +1,457 @@
+﻿# Tests of the reads of the IIS drift check (#138): Get-SPSIisDriftFact (what SharePoint expects and which servers should host the sites,
+# with fake SharePoint cmdlets), Get-SPSIisSiteFact (the IIS sites of a server, with a fake Get-Website) and Get-SPSIisDriftStatus (what it
+# reads and when, MinRole, and that it never stops a run). The remote sessions are mocked: the script blocks run here.
+
+BeforeAll {
+    $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+    Import-Module -Name (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/SPSWeather.Common.psd1') -Force
+    $script:cred = [System.Management.Automation.PSCredential]::new('CONTOSO\svc', (ConvertTo-SecureString 'p' -AsPlainText -Force))
+
+    # The reader tells a service instance by its .NET type name, as the existing collectors do
+    if (-not ('SPWebServiceInstance' -as [type])) {
+        Add-Type -TypeDefinition 'public class SPWebServiceInstance { public string TypeName; public string Status; public object Service; }'
+    }
+    if (-not ('SPSWeatherTestOtherInstance' -as [type])) {
+        Add-Type -TypeDefinition 'public class SPSWeatherTestOtherInstance { public string TypeName; public string Status; public object Service; }'
+    }
+
+    function global:Get-SPServer { [CmdletBinding()] param() $global:IisTest.Servers }
+    # Like the real cmdlets, a failure is a non-terminating error unless the caller says otherwise: it follows the ErrorActionPreference of the caller
+    function global:Get-SPServiceInstance {
+        [CmdletBinding()]
+        param($Server)
+        if ($global:IisTest.InstancesThrow) { throw 'denied' }
+        if ($global:IisTest.InstancesWriteError) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('access denied reading the service instances'), 'FakeFailure', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)); return }
+        $list = $global:IisTest.Instances[$Server.Name]
+        if ($null -ne $list) { $list }
+    }
+    function global:Get-SPWebApplication {
+        [CmdletBinding()]
+        param([switch]$IncludeCentralAdministration)
+        if ($global:IisTest.FarmThrows) { throw 'the farm is not reachable' }
+        if ($global:IisTest.WebApplicationsWriteError) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('access denied reading the web applications'), 'FakeFailure', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)); return }
+        $global:IisTest.WebApplications
+    }
+    function global:Get-Website {
+        [CmdletBinding()]
+        param()
+        if ($global:IisTest.SitesThrow) { throw 'IIS is not available' }
+        if ($global:IisTest.SitesWriteError) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('the IIS configuration cannot be read'), 'FakeFailure', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)); return }
+        $global:IisTest.Sites
+    }
+
+    function script:New-Instance {
+        param([string]$TypeName = 'Microsoft SharePoint Foundation Web Application', [string]$Status = 'Online', [string]$Class = 'SPWebServiceInstance')
+        $instance = New-Object -TypeName $Class
+        $instance.TypeName = $TypeName
+        $instance.Status = $Status
+        $instance
+    }
+    function script:New-SpServer { param([string]$Name, [string]$Role = 'WebFrontEnd') [PSCustomObject]@{ Name = $Name; Role = $Role } }
+    function script:New-ServerBinding { param([string]$HostHeader = '', [int]$Port = 80) [PSCustomObject]@{ HostHeader = $HostHeader; Port = $Port } }
+    function script:New-WebApp {
+        param([string]$Name = 'SharePoint', [string]$Pool = 'PoolIntranet', $Zones = $null, [switch]$Administration)
+        if ($null -eq $Zones) {
+            $Zones = [ordered]@{ Default = [PSCustomObject]@{ ServerComment = $Name; ServerBindings = @(); SecureBindings = @((New-SecureBinding)) } }
+        }
+        [PSCustomObject]@{ Name = $Name; IsAdministrationWebApplication = [bool]$Administration; ApplicationPool = [PSCustomObject]@{ Name = $Pool; Username = 'CONTOSO\svcapp' }; IisSettings = $Zones }
+    }
+    function script:New-SecureBinding { param([string]$HostHeader = 'intranet.contoso.com', [int]$Port = 443) [PSCustomObject]@{ HostHeader = $HostHeader; Port = $Port; UseServerNameIndication = $true } }
+    function script:Set-Farm {
+        param($Servers = @(), $Instances = @{}, $WebApplications = @(), [switch]$FarmThrows, [switch]$InstancesThrow, [switch]$InstancesWriteError, [switch]$WebApplicationsWriteError)
+        $global:IisTest = @{ Servers = $Servers; Instances = $Instances; WebApplications = $WebApplications; FarmThrows = [bool]$FarmThrows; InstancesThrow = [bool]$InstancesThrow; InstancesWriteError = [bool]$InstancesWriteError; WebApplicationsWriteError = [bool]$WebApplicationsWriteError; Sites = @(); SitesThrow = $false; SitesWriteError = $false }
+    }
+    function script:Invoke-DriftFact {
+        InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock Invoke-SPSCommand { & $ScriptBlock @($Arguments) }
+            Get-SPSIisDriftFact -Server 'APP1.contoso.com' -InstallAccount $Cred -Farm 'CONTENT'
+        }
+    }
+
+    function script:New-IisBinding { param([string]$Protocol = 'https', [string]$Info = ':443:intranet.contoso.com', [string]$Hash = 'AAAA', $SslFlags = 85) [PSCustomObject]@{ protocol = $Protocol; bindingInformation = $Info; certificateHash = $Hash; sslFlags = $SslFlags } }
+    function script:New-IisSite {
+        param([string]$Name = 'SharePoint', [int]$Id = 100, [string]$State = 'Started', [string]$Pool = 'PoolIntranet', $Bindings = $null)
+        if ($null -eq $Bindings) { $Bindings = @((New-IisBinding)) }
+        [PSCustomObject]@{ Name = $Name; Id = $Id; State = $State; applicationPool = $Pool; Bindings = [PSCustomObject]@{ Collection = @($Bindings) } }
+    }
+    function script:Invoke-SiteFact {
+        param($Sites = @(), [switch]$Throw, [switch]$WriteError)
+        $global:IisTest = @{ Sites = $Sites; SitesThrow = [bool]$Throw; SitesWriteError = [bool]$WriteError }
+        InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock Invoke-SPSCommand { & $ScriptBlock @($Arguments) }
+            Get-SPSIisSiteFact -Server 'WFE1.contoso.com' -InstallAccount $Cred
+        }
+    }
+}
+
+AfterAll {
+    foreach ($name in 'Get-SPServer', 'Get-SPServiceInstance', 'Get-SPWebApplication', 'Get-Website') { Remove-Item -Path "Function:\global:$name" -ErrorAction SilentlyContinue }
+    Remove-Variable -Name IisTest -Scope Global -ErrorAction SilentlyContinue
+    Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'Get-SPSIisDriftFact: what SharePoint expects' {
+    It 'has a site for each zone, named like its IIS site, with the pool of the web application and its bindings' {
+        $zones = [ordered]@{
+            Default  = [PSCustomObject]@{ ServerComment = 'SharePoint'; ServerBindings = @(); SecureBindings = @((New-SecureBinding -HostHeader 'intranet.contoso.com')) }
+            Intranet = [PSCustomObject]@{ ServerComment = 'SharePoint - 8080'; ServerBindings = @((New-ServerBinding -HostHeader 'www.contoso.com' -Port 8080), (New-ServerBinding -Port 80)); SecureBindings = @() }
+        }
+        Set-Farm -WebApplications @((New-WebApp -Pool 'PoolIntranet' -Zones $zones))
+        $fact = Invoke-DriftFact
+        $fact.Farm | Should -Be 'CONTENT'
+        $fact.Error | Should -Be ''
+        @($fact.Expected).Count | Should -Be 2
+        $secure = @($fact.Expected | Where-Object -FilterScript { $_.Name -eq 'SharePoint' })[0]
+        $secure.Kind | Should -Be 'WebApplication'
+        $secure.Pool | Should -Be 'PoolIntranet'
+        @($secure.Bindings).Count | Should -Be 1
+        $secure.Bindings[0].Protocol | Should -Be 'https'
+        $secure.Bindings[0].Port | Should -Be 443
+        $secure.Bindings[0].Host | Should -Be 'intranet.contoso.com'
+        $secure.Bindings[0].Ip | Should -Be ''
+        $secure.Bindings[0].Thumbprint | Should -Be ''
+        $plain = @($fact.Expected | Where-Object -FilterScript { $_.Name -eq 'SharePoint - 8080' })[0]
+        @($plain.Bindings | ForEach-Object -Process { "$($_.Protocol) $($_.Port) $($_.Host)" }) | Should -Be @('http 8080 www.contoso.com', 'http 80 ')
+    }
+
+    It 'tells Central Administration from a web application' {
+        Set-Farm -WebApplications @((New-WebApp -Name 'SharePoint'), (New-WebApp -Name 'SharePoint Central Administration v4' -Pool 'PoolAdmin' -Administration))
+        $fact = Invoke-DriftFact
+        @($fact.Expected | ForEach-Object -Process { "$($_.Name):$($_.Kind)" }) | Should -Be @('SharePoint:WebApplication', 'SharePoint Central Administration v4:CentralAdministration')
+    }
+
+    It 'leaves out a zone that has no site name, and reads a web application that has no pool' {
+        $zones = [ordered]@{
+            Default = [PSCustomObject]@{ ServerComment = ''; ServerBindings = @(); SecureBindings = @() }
+            Extranet = [PSCustomObject]@{ ServerComment = 'SharePoint - Extranet'; ServerBindings = @((New-ServerBinding)); SecureBindings = @() }
+        }
+        $webApp = New-WebApp -Zones $zones
+        $webApp.ApplicationPool = $null
+        Set-Farm -WebApplications @($webApp)
+        $fact = Invoke-DriftFact
+        @($fact.Expected).Count | Should -Be 1
+        $fact.Expected[0].Name | Should -Be 'SharePoint - Extranet'
+        $fact.Expected[0].Pool | Should -Be ''
+    }
+
+    It 'reads no password and no identity of a pool' {
+        Set-Farm -WebApplications @((New-WebApp))
+        ((Invoke-DriftFact) | ConvertTo-Json -Depth 8) | Should -Not -Match 'svcapp|Username'
+    }
+}
+
+Describe 'Get-SPSIisDriftFact: which servers should host the sites (MinRole)' {
+    It 'follows the service instances that are online, not the role' {
+        Set-Farm -Servers @((New-SpServer -Name 'WFE1' -Role 'WebFrontEnd'), (New-SpServer -Name 'APP1' -Role 'Application'), (New-SpServer -Name 'CUS1' -Role 'Custom'), (New-SpServer -Name 'SRC1' -Role 'Search')) -Instances @{
+            WFE1 = @((New-Instance), (New-Instance -TypeName 'Central Administration' -Status 'Disabled'))
+            APP1 = @((New-Instance -TypeName 'Central Administration'), (New-Instance -Status 'Disabled'))
+            CUS1 = @((New-Instance), (New-Instance -TypeName 'Central Administration'))
+            SRC1 = @((New-Instance -TypeName 'Distributed Cache' -Class 'SPSWeatherTestOtherInstance'))
+        }
+        $fact = Invoke-DriftFact
+        @($fact.Server).Count | Should -Be 4
+        $byName = @{}
+        foreach ($server in $fact.Server) { $byName[$server.Name] = $server }
+        $byName['WFE1'].WebApplicationOnline | Should -BeTrue
+        $byName['WFE1'].CentralAdministrationOnline | Should -BeFalse
+        $byName['APP1'].WebApplicationOnline | Should -BeFalse
+        $byName['APP1'].CentralAdministrationOnline | Should -BeTrue
+        $byName['CUS1'].WebApplicationOnline | Should -BeTrue
+        $byName['CUS1'].CentralAdministrationOnline | Should -BeTrue
+        $byName['SRC1'].WebApplicationOnline | Should -BeFalse
+        $byName['SRC1'].CentralAdministrationOnline | Should -BeFalse
+    }
+
+    It 'leaves out a server that is not in the farm (role Invalid)' {
+        Set-Farm -Servers @((New-SpServer -Name 'WFE1'), (New-SpServer -Name 'OLD1' -Role 'Invalid')) -Instances @{ WFE1 = @((New-Instance)) }
+        @((Invoke-DriftFact).Server | ForEach-Object -Process { $_.Name }) | Should -Be @('WFE1')
+    }
+}
+
+Describe 'Get-SPSIisDriftFact: a failure' {
+    It 'is returned as an Error, never thrown (<Name>)' -ForEach @(
+        @{ Name = 'the web applications'; FarmThrows = $true; InstancesThrow = $false; Message = 'not reachable' }
+        @{ Name = 'the service instances'; FarmThrows = $false; InstancesThrow = $true; Message = 'denied' }
+    ) {
+        Set-Farm -Servers @((New-SpServer -Name 'WFE1')) -FarmThrows:$FarmThrows -InstancesThrow:$InstancesThrow
+        $fact = Invoke-DriftFact
+        $fact.Error | Should -Match $Message
+        @($fact.Expected).Count | Should -Be 0
+        @($fact.Server).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-SPSIisDriftFact: an error that does not stop the read' {
+    # The cmdlets of SharePoint report many failures as non-terminating errors: the read must not take what is left for the whole farm
+    It 'is returned as an Error when a read fails without stopping (<Name>)' -ForEach @(
+        @{ Name = 'the service instances'; WriteInstances = $true; WriteWebApplications = $false; Message = 'service instances' }
+        @{ Name = 'the web applications'; WriteInstances = $false; WriteWebApplications = $true; Message = 'web applications' }
+    ) {
+        Set-Farm -Servers @((New-SpServer -Name 'WFE1')) -Instances @{ WFE1 = @((New-Instance)) } -WebApplications @((New-WebApp)) -InstancesWriteError:$WriteInstances -WebApplicationsWriteError:$WriteWebApplications
+        $fact = Invoke-DriftFact
+        $fact.Error | Should -Match $Message
+        @($fact.Expected).Count | Should -Be 0
+        @($fact.Server).Count | Should -Be 0
+    }
+
+    It 'turns a transport that hands back an error record, or nothing, into an Error, never into facts' -ForEach @(
+        @{ Name = 'an error record'; Answer = { [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('The WS-Management service cannot process the request'), 'RemoteError', [System.Management.Automation.ErrorCategory]::NotSpecified, $null) } }
+        @{ Name = 'nothing'; Answer = { $null } }
+        @{ Name = 'an object that is not the facts'; Answer = { [PSCustomObject]@{ Something = 1 } } }
+    ) {
+        $global:IisTestAnswer = $Answer
+        $fact = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock Invoke-SPSCommand { & $global:IisTestAnswer }
+            Get-SPSIisDriftFact -Server 'APP1.contoso.com' -InstallAccount $Cred -Farm 'CONTENT'
+        }
+        Remove-Variable -Name IisTestAnswer -Scope Global -ErrorAction SilentlyContinue
+        $fact.Error | Should -Not -BeNullOrEmpty
+        @($fact.Expected).Count | Should -Be 0
+        @($fact.Server).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-SPSIisSiteFact: an error that does not stop the read' {
+    # Proved on Windows PowerShell 5.1: Invoke-Command returns an error record of the remote side as output and does not throw, even when
+    # the remote block sets ErrorActionPreference to Stop. Without a check here, a server whose IIS could not be read had no site.
+    It 'throws when Get-Website fails without stopping, so that the server is not read as one without a site' {
+        { Invoke-SiteFact -WriteError } | Should -Throw '*cannot be read*'
+    }
+
+    It 'throws when the transport hands back an error record, nothing, or something that is not the sites (<Name>)' -ForEach @(
+        @{ Name = 'an error record'; Answer = { [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('The term Get-Website is not recognized'), 'CommandNotFound', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $null) }; Message = '*Get-Website*' }
+        @{ Name = 'nothing'; Answer = { $null }; Message = '*no answer*' }
+        @{ Name = 'an object that is not the sites'; Answer = { [PSCustomObject]@{ Something = 1 } }; Message = '*no answer*' }
+        @{ Name = 'an Error text from the remote side'; Answer = { [PSCustomObject]@{ Sites = @(); Error = 'IIS is not installed' } }; Message = '*IIS is not installed*' }
+    ) {
+        $global:IisTestAnswer = $Answer
+        try {
+            {
+                InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+                    param($Cred)
+                    Mock Invoke-SPSCommand { & $global:IisTestAnswer }
+                    Get-SPSIisSiteFact -Server 'WFE1.contoso.com' -InstallAccount $Cred
+                }
+            } | Should -Throw $Message
+        }
+        finally { Remove-Variable -Name IisTestAnswer -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'keeps the sites of a read that worked, with an empty Error' {
+        $fact = Invoke-SiteFact -Sites @((New-IisSite))
+        @($fact.Sites).Count | Should -Be 1
+        $fact.Error | Should -Be ''
+    }
+}
+
+Describe 'Get-SPSIisSiteFact: the IIS sites of a server' {
+    It 'has the name, the state, the pool and the bindings of each site, with the certificate of a secure binding' {
+        $site = New-IisSite -Name 'SharePoint' -Id 100 -State 'Started' -Pool 'PoolIntranet' -Bindings @((New-IisBinding -Protocol 'https' -Info ':443:intranet.contoso.com' -Hash 'AB12' -SslFlags 85), (New-IisBinding -Protocol 'http' -Info '*:80:' -Hash '' -SslFlags 0))
+        $fact = Invoke-SiteFact -Sites @($site)
+        @($fact.Sites).Count | Should -Be 1
+        $read = $fact.Sites[0]
+        $read.Name | Should -Be 'SharePoint'
+        $read.Id | Should -Be '100'
+        $read.State | Should -Be 'Started'
+        $read.Pool | Should -Be 'PoolIntranet'
+        @($read.Bindings).Count | Should -Be 2
+        $read.Bindings[0].Protocol | Should -Be 'https'
+        $read.Bindings[0].Ip | Should -Be ''
+        $read.Bindings[0].Port | Should -Be 443
+        $read.Bindings[0].Host | Should -Be 'intranet.contoso.com'
+        $read.Bindings[0].Thumbprint | Should -Be 'AB12'
+        $read.Bindings[0].SslFlags | Should -Be 85
+        $read.Bindings[1].Ip | Should -Be '*'
+        $read.Bindings[1].Port | Should -Be 80
+        $read.Bindings[1].Host | Should -Be ''
+    }
+
+    It 'leaves out the other protocols of a site and a binding it cannot read, and reads an IPv6 address' {
+        $bindings = @(
+            (New-IisBinding -Protocol 'http' -Info '[::1]:8080:ipv6.contoso.com' -Hash '' -SslFlags 0)
+            (New-IisBinding -Protocol 'net.tcp' -Info '32845:*' -Hash '' -SslFlags 0)
+            (New-IisBinding -Protocol 'net.pipe' -Info '*' -Hash '' -SslFlags 0)
+            (New-IisBinding -Protocol 'ftp' -Info '*:21:' -Hash '' -SslFlags 0)
+            (New-IisBinding -Protocol 'http' -Info 'nonsense' -Hash '' -SslFlags 0)
+        )
+        $fact = Invoke-SiteFact -Sites @((New-IisSite -Bindings $bindings))
+        @($fact.Sites[0].Bindings).Count | Should -Be 1
+        $fact.Sites[0].Bindings[0].Ip | Should -Be '[::1]'
+        $fact.Sites[0].Bindings[0].Port | Should -Be 8080
+        $fact.Sites[0].Bindings[0].Host | Should -Be 'ipv6.contoso.com'
+    }
+
+    It 'reads a site that has no binding, and a server that has no site, as a read that worked' {
+        @((Invoke-SiteFact -Sites @((New-IisSite -Bindings @((New-IisBinding -Protocol 'net.tcp' -Info '32845:*'))))).Sites[0].Bindings).Count | Should -Be 0
+        @((Invoke-SiteFact -Sites @()).Sites).Count | Should -Be 0
+    }
+
+    It 'throws when IIS cannot be read, so that a server without site and a server that could not be read are not confused' {
+        { Invoke-SiteFact -Throw } | Should -Throw
+    }
+}
+
+Describe 'Get-SPSIisDriftStatus' {
+    BeforeAll {
+        function script:Invoke-Status {
+            param($Fact, $Sites = @{}, $Setting = $null, [string[]]$Servers = @('WFE1', 'WFE2'), [switch]$FactThrows, $Unreachable = @(), [switch]$JudgeThrows)
+            $global:IisStatusTest = @{ Fact = $Fact; Sites = $Sites; FactThrows = [bool]$FactThrows; Unreachable = @($Unreachable); JudgeThrows = [bool]$JudgeThrows; FactCalls = 0; SiteCalls = New-Object -TypeName System.Collections.ArrayList }
+            $global:IisStatusSetting = $Setting
+            $global:IisStatusServers = $Servers
+            $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+                param($Cred)
+                Mock Get-SPSServerFqdn { "$Server.contoso.com" }
+                Mock Get-SPSIisDriftFact { $global:IisStatusTest.FactCalls++; if ($global:IisStatusTest.FactThrows) { throw 'no CredSSP' }; $global:IisStatusTest.Fact }
+                Mock Get-SPSIisSiteFact {
+                    [void]$global:IisStatusTest.SiteCalls.Add($Server)
+                    $short = ($Server -split '\.')[0]
+                    if ($global:IisStatusTest.Unreachable -contains $short) { throw 'unreachable' }
+                    [PSCustomObject]@{ Sites = @($global:IisStatusTest.Sites[$short]) }
+                }
+                if ($global:IisStatusTest.JudgeThrows) { Mock Get-SPSIisDriftRow { throw 'broken' } }
+                Mock Write-Warning { $global:IisStatusTest.Warnings += @($Message) }
+                $global:IisStatusTest.Warnings = @()
+                $arguments = @{ Server = 'WFE1.contoso.com'; InstallAccount = $Cred; Farm = 'CONTENT'; Servers = $global:IisStatusServers }
+                if ($null -ne $global:IisStatusSetting) { $arguments.Setting = $global:IisStatusSetting }
+                @(Get-SPSIisDriftStatus @arguments)
+            }
+            # One row is not an array on Windows PowerShell 5.1: hand back a real array, like Get-Rows of the judge
+            $list = @()
+            if ($null -ne $found) { $list = @($found) }
+            , $list
+        }
+        function script:New-Fact {
+            param($Server = @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'WFE2'; Web = $true; Admin = $false }))
+            [PSCustomObject]@{
+                Farm     = 'CONTENT'
+                Expected = @([PSCustomObject]@{ Name = 'SharePoint'; Kind = 'WebApplication'; Pool = 'PoolIntranet'; Bindings = @([PSCustomObject]@{ Protocol = 'https'; Ip = ''; Port = 443; Host = 'intranet.contoso.com'; Thumbprint = ''; SslFlags = 0 }) })
+                Server   = @($Server | ForEach-Object -Process { [PSCustomObject]@{ Name = $_.Name; WebApplicationOnline = $_.Web; CentralAdministrationOnline = $_.Admin } })
+                Error    = ''
+            }
+        }
+        function script:New-FactSite {
+            param([string]$Thumbprint = 'AAAA', [string]$Pool = 'PoolIntranet')
+            [PSCustomObject]@{ Name = 'SharePoint'; Id = '100'; State = 'Started'; Pool = $Pool; Bindings = @([PSCustomObject]@{ Protocol = 'https'; Ip = ''; Port = 443; Host = 'intranet.contoso.com'; Thumbprint = $Thumbprint; SslFlags = 85 }) }
+        }
+    }
+
+    AfterAll {
+        Remove-Variable -Name IisStatusTest, IisStatusSetting, IisStatusServers -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'gives no row when SharePoint and IIS agree, so that the run does not change' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) }
+        $rows.Count | Should -Be 0
+        $global:IisStatusTest.FactCalls | Should -Be 1
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 2
+    }
+
+    It 'reads SharePoint once and the IIS of each server once, with a direct session to the server (the FQDN of the entry point domain)' {
+        $null = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) }
+        $global:IisStatusTest.FactCalls | Should -Be 1
+        $global:IisStatusTest.SiteCalls | Should -Match '^WFE[12]\.contoso\.com$'
+    }
+
+    It 'reports what differs, with the farm and the columns of the section' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite -Pool 'Other')) }
+        $rows.Count | Should -Be 1
+        $rows[0].Farm | Should -Be 'CONTENT'
+        $rows[0].Server | Should -Be 'WFE2'
+        $rows[0].Check | Should -Be 'PoolMismatch'
+        @($rows[0].PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Check', 'Site', 'Detail', 'Recommendation', 'IsInfo')
+    }
+
+    It 'follows MinRole: a server that does not host the site and has none is not an anomaly' {
+        $fact = New-Fact -Server @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'APP1'; Web = $false; Admin = $false })
+        $rows = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)); APP1 = @() } -Servers @('WFE1', 'APP1')
+        $rows.Count | Should -Be 0
+    }
+
+    It 'gives an Unreachable failure for a server that should host a site and could not be read, and does not judge it' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)) } -Unreachable @('WFE2')
+        $rows.Count | Should -Be 1
+        $rows[0].Server | Should -Be 'WFE2'
+        $rows[0].Check | Should -Be 'Unreachable'
+        $rows[0].IsInfo | Should -BeFalse
+        $rows[0].Site | Should -Be ''
+        $rows[0].Recommendation | Should -Not -BeNullOrEmpty
+        InModuleScope SPSWeather.Common -Parameters @{ R = $rows[0] } { param($R) Get-SPSWeatherRowSeverity -Row $R } | Should -Be 'fail'
+    }
+
+    It 'says nothing of a server that does not host a site and could not be read' {
+        $fact = New-Fact -Server @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'APP1'; Web = $false; Admin = $false })
+        $rows = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)) } -Servers @('WFE1', 'APP1') -Unreachable @('APP1')
+        $rows.Count | Should -Be 0
+    }
+
+    It 'leaves out a server that SharePoint does not list' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)); X = @() } -Servers @('WFE1', 'WFE2', 'X')
+        $rows.Count | Should -Be 0
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 2
+    }
+
+    It 'reads nothing when every check is turned off' {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference') } }
+        $rows = Invoke-Status -Fact (New-Fact) -Setting $setting
+        $rows.Count | Should -Be 0
+        $global:IisStatusTest.FactCalls | Should -Be 0
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 0
+    }
+
+    It 'applies the configuration: a check that is off and an exception' {
+        $sites = @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite -Pool 'Other')) }
+        $off = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @('PoolMismatch') } }
+        (Invoke-Status -Fact (New-Fact) -Sites $sites -Setting $off).Count | Should -Be 0
+        $except = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'PoolMismatch'; Server = 'WFE2' }) } }
+        (Invoke-Status -Fact (New-Fact) -Sites $sites -Setting $except).Count | Should -Be 0
+    }
+
+    It 'leaves the check out, with a warning, when SharePoint cannot be read (<Name>)' -ForEach @(
+        @{ Name = 'an error of the read'; Arguments = @{ Fact = ([PSCustomObject]@{ Farm = 'CONTENT'; Expected = @(); Server = @(); Error = 'the farm is not reachable' }) } }
+        @{ Name = 'a session that fails'; Arguments = @{ Fact = $null; FactThrows = $true } }
+        @{ Name = 'no answer'; Arguments = @{ Fact = $null } }
+    ) {
+        $rows = Invoke-Status @Arguments
+        $rows.Count | Should -Be 0
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 0
+        @($global:IisStatusTest.Warnings).Count | Should -Be 1
+        $global:IisStatusTest.Warnings[0] | Should -Match "IIS drift of farm 'CONTENT'"
+    }
+
+    It 'never stops the run when the judgement fails, and keeps the Unreachable rows' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)) } -Unreachable @('WFE2') -JudgeThrows
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Unreachable'
+        @($global:IisStatusTest.Warnings) | Should -Match 'could not be judged'
+    }
+
+    It 'reads only the entry point when no server is given' {
+        $fact = New-Fact -Server @(@{ Name = 'WFE1'; Web = $true; Admin = $false })
+        $rows = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)) } -Servers @()
+        $rows.Count | Should -Be 0
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 1
+    }
+}
+
+Describe 'Get-SPSServerFqdn' {
+    It 'rebuilds the FQDN from the name and the domain of the entry point when DNS gives no domain, and keeps the casing' {
+        InModuleScope SPSWeather.Common {
+            Get-SPSServerFqdn -Server 'Spsweather-Host.invalid' -EntryPoint 'app1.contoso.com' | Should -Match '^Spsweather-Host\.invalid(\.contoso\.com)?$'
+            Get-SPSServerFqdn -Server 'spsweather-nodomain' -EntryPoint 'app1.contoso.com' | Should -Be 'spsweather-nodomain.contoso.com'
+        }
+    }
+
+    It 'returns the name as it is when there is no domain to add (<Name>)' -ForEach @(
+        @{ Name = 'a short entry point'; EntryPoint = 'app1' }
+        @{ Name = 'an empty entry point'; EntryPoint = '' }
+        @{ Name = 'no entry point'; EntryPoint = $null }
+    ) {
+        InModuleScope SPSWeather.Common -Parameters @{ EntryPoint = $EntryPoint } {
+            param($EntryPoint)
+            Get-SPSServerFqdn -Server 'spsweather-nodomain' -EntryPoint $EntryPoint | Should -Be 'spsweather-nodomain'
+        }
+    }
+}

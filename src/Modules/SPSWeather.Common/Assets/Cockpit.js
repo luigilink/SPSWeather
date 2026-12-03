@@ -524,6 +524,7 @@
     // The settings of the event log: the window is in hours, the others are counts
     if (name === 'EventLog.LookbackHours') return t('CockpitHoursShort', n0(v));
     if (name.indexOf('EventLog.') === 0) return n0(v);
+    if (name.indexOf('IisDrift.') === 0) return n0(v);
     if (name === 'SQLDiskFreeThresholdPercent') return pct(v, 0);
     if (name === 'EmailMaxItemsPerArea') return n0(v);
     return dayCount(v);
