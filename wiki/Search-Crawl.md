@@ -20,7 +20,7 @@ else. The check is **on by default**, and a farm with **no Search service applic
 
 ## What is read
 
-One read on the farm entry point, with the install account, like the other Search collectors: for each content source its name, its type, the state and
+One read on the farm entry point, with the install account, like the other Search collectors: for each content source of each Search service application its name, its type, the state and
 the end of its last crawl, the continuous crawl flag, whether it has an incremental and a full crawl schedule, and its start addresses; and the URLs of
 every zone of every web application of the farm. The schedules are only read as "there is one or not": a schedule is not judged.
 
@@ -30,7 +30,7 @@ All the properties of a content source are named in **one place** of the code (`
 | What | Property | Confirmed on a farm |
 |---|---|---|
 | Type, state and end of the last crawl | `Type`, `CrawlState`, `CrawlCompleted` | Yes (read on the lab farm) |
-| Continuous crawl | `EnableContinuousCrawls` | Yes (read on the lab farm) |
+| Continuous crawl | `EnableContinuousCrawls` (SharePoint sources only: the other types have none, and no continuous crawl) | Yes (read on the lab farm) |
 | Incremental and full crawl schedules | `IncrementalCrawlSchedule`, `FullCrawlSchedule` | Yes (read on the lab farm: a schedule is an object, `$null` when there is none) |
 | Start addresses | `StartAddresses` | Yes (read on the lab farm: a collection of `StartAddress` objects, whose text is the address) |
 
@@ -58,16 +58,20 @@ to case), in any zone.
   does not use it yet: a continuous crawl that has stopped is therefore **not** detected by this check.
 - **Several sources are legitimate** for another type of content, another crawl schedule or priority, or a different amount of content. Continuous crawls
   need no separate source for the schedule or the priority. If the sources have the same schedule and priority, merge their start addresses.
-- A content source whose **start addresses could not be read** is left out of the count of `TooManyContentSources` and cannot hold a web application URL:
-  SPSWeather says so in the transcript (the number of sources, never their names).
+- A content source whose **start addresses could not be read** is left out of the count of `TooManyContentSources`, cannot hold a web application URL and is
+  not judged for `NoCrawlSchedule` and `ContinuousCrawlOff` (it may be the People source): SPSWeather says so in the transcript (the number of sources,
+  never their names).
+- **Several Search service applications** are each judged apart: the count of `TooManyContentSources` is made for each one, and the `SearchService`
+  column tells two sources of the same name apart. An exception names a content source, whatever the Search service application.
 
 ### A configuration that cannot be read
 
 A Search configuration that cannot be read (the account has no right on the search administration database, the Search service does not answer, a
-property that does not exist on a build, more than 120 seconds) is **"not checked"**: one row `NotChecked` says so with the reason. It is not a finding
+property that does not exist on a build, more than 120 seconds between two reads) is **"not checked"**: one row `NotChecked` says so with the reason. It is not a finding
 about the crawl, and it is never reported as "no problem" nor as a failure (it shows as a warning, to be looked at). A read that fails is an **error of
 the read**, never an empty list of sources. `NotChecked` cannot be turned off: it says that the checks could not be done. At most **100** content sources
-are read; when there are more, the first ones are judged and a warning in the transcript says so.
+are read; when there are more, the first ones are judged and a warning in the transcript says so. The 120 seconds are checked between two reads of the
+same call: they end a read that is slow, but cannot interrupt a SharePoint call that does not answer at all, like the other collectors of the run.
 
 ## What to do
 
@@ -119,11 +123,11 @@ Exceptions = @(
 
 ## In the report, the cockpit and the journal
 
-- The dashboard has a section **Search - Crawl Settings** in the *Search* area, with the columns `Farm`, `ContentSource`, `Check`, `Detail` and
+- The dashboard has a section **Search - Crawl Settings** in the *Search* area, with the columns `Farm`, `SearchService`, `ContentSource`, `Check`, `Detail` and
   `Recommendation` (en-US, fr-FR). A failure counts as a failure and a warning as a warning, like the other checks. For `TooManyContentSources` the
   `ContentSource` column holds the type (`type SharePoint`) and the detail lists the sources.
-- The short alert email lists the rows under **Search**, with the check, the source and the detail.
-- The cockpit follows a row from one run to the next by its **check and its content source**: a date or a count that changes in the detail stays the
+- The short alert email lists the rows under **Search**, with the check, the Search service application, the source and the detail.
+- The cockpit follows a row from one run to the next by its **check, its Search service application and its content source**: a date or a count that changes in the detail stays the
   same item.
 - The journal of the runs records the two thresholds with their origin (`SearchCrawl.StaleAfterDays`, `SearchCrawl.MaxContentSourcesPerType`), the
   **number** of exceptions (`SearchCrawl.Exceptions`) and the checks that are off (`SearchCrawl.<Check>`), never a content source or a reason.

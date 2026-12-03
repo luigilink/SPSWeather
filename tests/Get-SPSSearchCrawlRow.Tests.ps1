@@ -10,10 +10,10 @@ BeforeAll {
     function script:New-Source {
         param(
             [string]$Name = 'Local SharePoint sites', [string]$Type = 'SharePoint', [string]$State = 'Idle', $Completed = $script:now.AddDays(-1),
-            [bool]$Continuous = $false, [bool]$Incremental = $false, [string[]]$Start = @('https://sharepoint.contoso.com')
+            [bool]$Continuous = $false, [bool]$Incremental = $false, [string[]]$Start = @('https://sharepoint.contoso.com'), [string]$Service = 'SVCSearchService'
         )
         [PSCustomObject]@{
-            Name = $Name; Type = $Type; CrawlState = $State; CrawlStarted = $Completed; CrawlCompleted = $Completed
+            SearchService = $Service; Name = $Name; Type = $Type; CrawlState = $State; CrawlStarted = $Completed; CrawlCompleted = $Completed
             ContinuousCrawl = $Continuous; IncrementalSchedule = $Incremental; FullSchedule = $false; StartAddresses = @($Start)
         }
     }
@@ -98,6 +98,13 @@ Describe 'Get-SPSSearchCrawlRow: NoCrawlSchedule and ContinuousCrawlOff' {
     It 'leaves the People source out: continuous crawl does not apply to it' {
         $people = New-Source -Name 'SharePoint Profiles' -Start @('sps3s://sharepoint.contoso.com')
         @(Get-Rows -Fact (New-Fact -Sources @($people))).Count | Should -Be 0
+    }
+
+    It 'does not judge the schedule of a source whose start addresses could not be read: it may be the People source' {
+        $unknown = New-Source -Name 'SharePoint Profiles' -Start @()
+        @(Get-Rows -Fact (New-Fact -Sources @($unknown)) | Where-Object { $_.Check -in 'NoCrawlSchedule', 'ContinuousCrawlOff' }).Count | Should -Be 0
+        $unknown = New-Source -Name 'SharePoint Profiles' -Start @() -Incremental $true
+        @(Get-Rows -Fact (New-Fact -Sources @($unknown)) | Where-Object { $_.Check -in 'NoCrawlSchedule', 'ContinuousCrawlOff' }).Count | Should -Be 0
     }
 
     It 'matches the type of the source without regard to case' {
@@ -268,6 +275,21 @@ Describe 'Get-SPSSearchCrawlRow: TooManyContentSources' {
 }
 
 Describe 'Get-SPSSearchCrawlRow: nothing to judge, or nothing that could be read' {
+    It 'judges each Search service application apart: the same source name in two of them gives two rows, told apart by the service' {
+        $a = New-Source -Name 'Local SharePoint sites' -Service 'SearchA'
+        $b = New-Source -Name 'Local SharePoint sites' -Service 'SearchB'
+        $rows = @(Get-Rows -Fact (New-Fact -Sources @($a, $b)) | Where-Object { $_.Check -eq 'NoCrawlSchedule' })
+        @($rows | ForEach-Object { $_.SearchService } | Sort-Object) | Should -Be @('SearchA', 'SearchB')
+    }
+
+    It 'counts the sources of a type for each Search service application, not for the farm' {
+        $apart = @((New-Source -Name 'S1' -Continuous $true -Service 'SearchA'), (New-Source -Name 'S2' -Continuous $true -Service 'SearchB'))
+        @(Get-Rows -Fact (New-Fact -Sources $apart) | Where-Object { $_.Check -eq 'TooManyContentSources' }).Count | Should -Be 0
+        $together = @((New-Source -Name 'S1' -Continuous $true -Service 'SearchA'), (New-Source -Name 'S2' -Continuous $true -Service 'SearchA'), (New-Source -Name 'S3' -Continuous $true -Service 'SearchB'))
+        $rows = @(Get-Rows -Fact (New-Fact -Sources $together) | Where-Object { $_.Check -eq 'TooManyContentSources' })
+        $rows.Count | Should -Be 1
+        $rows[0].SearchService | Should -Be 'SearchA'
+    }
     It 'adds nothing for a farm with no Search service application' {
         @(Get-Rows -Fact (New-Fact -Present $false)).Count | Should -Be 0
     }
@@ -345,8 +367,9 @@ Describe 'Get-SPSSearchCrawlRow: the rows' {
             (New-Source -Name 'Extranet' -Incremental $true -Start @('https://extranet.fabrikam.com')))
         [array]$rows = Get-Rows -Fact $fact -Farm 'CONTENT'
         foreach ($row in $rows) {
-            @($row.PSObject.Properties.Name) | Should -Be @('Farm', 'ContentSource', 'Check', 'Detail', 'Recommendation', 'IsInfo')
+            @($row.PSObject.Properties.Name) | Should -Be @('Farm', 'SearchService', 'ContentSource', 'Check', 'Detail', 'Recommendation', 'IsInfo')
             $row.Farm | Should -Be 'CONTENT'
+            $row.SearchService | Should -Be 'SVCSearchService'
         }
         $order = @($rows | ForEach-Object { Get-Severity -Row $_ })
         $order[0] | Should -Be 'fail'

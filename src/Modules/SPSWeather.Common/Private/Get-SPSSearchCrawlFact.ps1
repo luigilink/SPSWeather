@@ -9,11 +9,13 @@
         IncrementalCrawlSchedule, FullCrawlSchedule, StartAddresses): when one of them has another name or another shape on a build, it is
         corrected here and nowhere else.
 
-        Returns Present ($false when the farm has no Search service application), Sources (Name, Type, CrawlState, CrawlStarted,
-        CrawlCompleted, ContinuousCrawl, IncrementalSchedule, FullSchedule, StartAddresses), WebApplicationUrls (the URLs of every zone of
-        every web application), Truncated (more than MaxSources sources: the first ones are read) and Error. A read that fails (no right,
+        Returns Present ($false when the farm has no Search service application), Sources (SearchService, Name, Type, CrawlState, CrawlStarted,
+        CrawlCompleted, ContinuousCrawl, IncrementalSchedule, FullSchedule, StartAddresses) for every Search service application, WebApplicationUrls
+        (the URLs of every zone of every web application), Truncated (more than MaxSources sources: the first ones are read) and Error. EnableContinuousCrawls
+        only exists on the SharePoint sources: ContinuousCrawl is $false for the others. A read that fails (no right,
         a service that does not answer, a property that does not exist, the time that is up) is returned as an Error text, never thrown and
-        never as an empty list of sources.
+        never as an empty list of sources. The time is checked between two reads: it ends a slow read, it cannot interrupt a SharePoint call
+        that does not answer.
 
         .PARAMETER Server
         FQDN of the farm entry point, where the read runs once.
@@ -67,11 +69,16 @@
             $ErrorActionPreference = 'Stop'
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
 
-            # The properties of a content source: the only place that names them
-            $required = @('Name', 'Type', 'CrawlState', 'CrawlStarted', 'CrawlCompleted', 'EnableContinuousCrawls', 'IncrementalCrawlSchedule', 'FullCrawlSchedule', 'StartAddresses')
+            # The properties of a content source: the only place that names them. EnableContinuousCrawls belongs to the SharePoint sources only
+            $required = @('Name', 'Type', 'CrawlState', 'CrawlStarted', 'CrawlCompleted', 'IncrementalCrawlSchedule', 'FullCrawlSchedule', 'StartAddresses')
+            function Test-Deadline {
+                if ($clock.Elapsed.TotalSeconds -gt [int]$params.TimeoutSeconds) { throw "the read of the content sources took more than $([int]$params.TimeoutSeconds) seconds" }
+            }
             function Read-ContentSource {
-                param($Source)
+                param($Source, [string]$ServiceName)
                 $missing = @($required | Where-Object -FilterScript { $null -eq $Source.PSObject.Properties[$_] })
+                $isSharePoint = "$($Source.Type)" -ieq 'SharePoint'
+                if ($isSharePoint -and $null -eq $Source.PSObject.Properties['EnableContinuousCrawls']) { $missing += 'EnableContinuousCrawls' }
                 if ($missing.Count -gt 0) { throw "a content source has no property $($missing -join ', ')" }
                 $addresses = New-Object -TypeName System.Collections.ArrayList
                 foreach ($address in @($Source.StartAddresses)) {
@@ -80,31 +87,39 @@
                     if (-not [string]::IsNullOrWhiteSpace($text)) { [void]$addresses.Add($text.Trim()) }
                 }
                 return [PSCustomObject]@{
+                    SearchService       = $ServiceName
                     Name                = "$($Source.Name)"
                     Type                = "$($Source.Type)"
                     CrawlState          = "$($Source.CrawlState)"
                     CrawlStarted        = $(if ($null -ne $Source.CrawlStarted) { [System.DateTime]$Source.CrawlStarted } else { $null })
                     CrawlCompleted      = $(if ($null -ne $Source.CrawlCompleted) { [System.DateTime]$Source.CrawlCompleted } else { $null })
-                    ContinuousCrawl     = [System.Boolean]$Source.EnableContinuousCrawls
+                    ContinuousCrawl     = $(if ($isSharePoint) { [System.Boolean]$Source.EnableContinuousCrawls } else { $false })
                     IncrementalSchedule = ($null -ne $Source.IncrementalCrawlSchedule)
                     FullSchedule        = ($null -ne $Source.FullCrawlSchedule)
                     StartAddresses      = @($addresses)
                 }
             }
 
-            $searchApplication = @(Get-SPServiceApplication -ErrorAction Stop | Where-Object -FilterScript { $null -ne $_ -and $_.GetType().Name -eq 'SearchServiceApplication' })[0]
-            if ($null -eq $searchApplication) { return [PSCustomObject]$fact }
+            $searchApplications = @(Get-SPServiceApplication -ErrorAction Stop | Where-Object -FilterScript { $null -ne $_ -and $_.GetType().Name -eq 'SearchServiceApplication' })
+            if ($searchApplications.Count -eq 0) { return [PSCustomObject]$fact }
             $fact.Present = $true
 
-            $all = @(Get-SPEnterpriseSearchCrawlContentSource -SearchApplication $searchApplication -ErrorAction Stop | Where-Object -FilterScript { $null -ne $_ })
-            $fact.Truncated = ($all.Count -gt [int]$params.MaxSources)
+            $found = New-Object -TypeName System.Collections.ArrayList
+            foreach ($searchApplication in $searchApplications) {
+                Test-Deadline
+                foreach ($source in @(Get-SPEnterpriseSearchCrawlContentSource -SearchApplication $searchApplication -ErrorAction Stop | Where-Object -FilterScript { $null -ne $_ })) {
+                    [void]$found.Add([PSCustomObject]@{ Service = "$($searchApplication.Name)"; Source = $source })
+                }
+            }
+            $fact.Truncated = ($found.Count -gt [int]$params.MaxSources)
             $sources = New-Object -TypeName System.Collections.ArrayList
-            foreach ($source in @($all | Select-Object -First ([int]$params.MaxSources))) {
-                if ($clock.Elapsed.TotalSeconds -gt [int]$params.TimeoutSeconds) { throw "the read of the content sources took more than $([int]$params.TimeoutSeconds) seconds" }
-                [void]$sources.Add((Read-ContentSource -Source $source))
+            foreach ($item in @($found | Select-Object -First ([int]$params.MaxSources))) {
+                Test-Deadline
+                [void]$sources.Add((Read-ContentSource -Source $item.Source -ServiceName $item.Service))
             }
             $fact.Sources = @($sources)
 
+            Test-Deadline
             $urls = New-Object -TypeName System.Collections.ArrayList
             foreach ($webApplication in @(Get-SPWebApplication -ErrorAction Stop)) {
                 if ($null -eq $webApplication) { continue }
@@ -113,6 +128,7 @@
                     if ($null -ne $alternate -and $alternate.IncomingUrl) { [void]$urls.Add("$($alternate.IncomingUrl)") }
                 }
             }
+            Test-Deadline
             $fact.WebApplicationUrls = @($urls | Select-Object -Unique)
             return [PSCustomObject]$fact
         }

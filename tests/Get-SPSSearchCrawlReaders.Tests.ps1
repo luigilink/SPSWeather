@@ -26,6 +26,7 @@ BeforeAll {
         $global:CrawlTest.Calls.Sources++
         if ($global:CrawlTest.SourcesThrow) { throw 'Login failed for user the search administration database' }
         if ($global:CrawlTest.SourcesWriteError) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('the content sources cannot be read'), 'FakeFailure', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)); return }
+        if ($global:CrawlTest.SourcesByService) { return $global:CrawlTest.SourcesByService["$($SearchApplication.Name)"] }
         $global:CrawlTest.Sources
     }
     function global:Get-SPWebApplication {
@@ -45,12 +46,12 @@ BeforeAll {
         [PSCustomObject]$source
     }
     function script:Set-Farm {
-        param($Services = $null, $Sources = $null, $WebApplications = $null, [switch]$ServiceThrow, [switch]$SourcesThrow, [switch]$SourcesWriteError, [switch]$WebApplicationsWriteError)
-        if ($null -eq $Services) { $Services = @([PSCustomObject]@{ Name = 'Other' }, (New-Object -TypeName SearchServiceApplication)) }
+        param($Services = $null, $Sources = $null, $SourcesByService = $null, $WebApplications = $null, [switch]$ServiceThrow, [switch]$SourcesThrow, [switch]$SourcesWriteError, [switch]$WebApplicationsWriteError)
+        if ($null -eq $Services) { $Services = @([PSCustomObject]@{ Name = 'Other' }, (New-Object -TypeName SearchServiceApplication -Property @{ Name = 'SVCSearchService' })) }
         if ($null -eq $Sources) { $Sources = @((New-RawSource)) }
         if ($null -eq $WebApplications) { $WebApplications = @([PSCustomObject]@{ Url = 'https://sharepoint.contoso.com/'; AlternateUrls = @([PSCustomObject]@{ IncomingUrl = 'https://sharepoint.contoso.com'; Zone = 'Default' }, [PSCustomObject]@{ IncomingUrl = 'https://intranet.contoso.com'; Zone = 'Intranet' }) }) }
         $global:CrawlTest = @{
-            Services = $Services; Sources = $Sources; WebApplications = $WebApplications; Calls = @{ Sources = 0 }
+            Services = $Services; Sources = $Sources; SourcesByService = $SourcesByService; WebApplications = $WebApplications; Calls = @{ Sources = 0 }
             ServiceThrow = [bool]$ServiceThrow; SourcesThrow = [bool]$SourcesThrow; SourcesWriteError = [bool]$SourcesWriteError; WebApplicationsWriteError = [bool]$WebApplicationsWriteError
         }
     }
@@ -106,6 +107,33 @@ Describe 'Get-SPSSearchCrawlFact: what it reads' {
         $fact.Sources[0].IncrementalSchedule | Should -BeTrue
         $fact.Sources[0].FullSchedule | Should -BeTrue
         $fact.Sources[0].ContinuousCrawl | Should -BeFalse
+    }
+
+    It 'reads the sources of every Search service application, with the name of the one that holds them, and the cap counts them all' {
+        $a = New-Object -TypeName SearchServiceApplication -Property @{ Name = 'SearchA' }
+        $b = New-Object -TypeName SearchServiceApplication -Property @{ Name = 'SearchB' }
+        Set-Farm -Services @($a, [PSCustomObject]@{ Name = 'Other' }, $b) -SourcesByService @{ SearchA = @((New-RawSource -Name 'S1'), (New-RawSource -Name 'S2')); SearchB = @((New-RawSource -Name 'S1')) }
+        $fact = Invoke-Fact
+        $fact.Error | Should -BeNullOrEmpty
+        @($fact.Sources | ForEach-Object { "$($_.SearchService)/$($_.Name)" }) | Should -Be @('SearchA/S1', 'SearchA/S2', 'SearchB/S1')
+        $global:CrawlTest.Calls.Sources | Should -Be 2
+        $fact.Truncated | Should -BeFalse
+        $capped = Invoke-Fact -MaxSources 2
+        @($capped.Sources).Count | Should -Be 2
+        $capped.Truncated | Should -BeTrue
+    }
+
+    It 'does not require EnableContinuousCrawls on a source that is not a SharePoint source, which has none, and gives it no continuous crawl (<Type>)' -ForEach @(
+        @{ Type = 'File' }
+        @{ Type = 'Web' }
+    ) {
+        Set-Farm -Sources @((New-RawSource -Name 'Shares' -Type $Type -Start @('\\files\share') -Without @('EnableContinuousCrawls')), (New-RawSource -Name 'Sites'))
+        $fact = Invoke-Fact
+        $fact.Error | Should -BeNullOrEmpty
+        @($fact.Sources).Count | Should -Be 2
+        $fact.Sources[0].Type | Should -Be $Type
+        $fact.Sources[0].ContinuousCrawl | Should -BeFalse
+        $fact.Sources[1].ContinuousCrawl | Should -BeTrue
     }
 
     It 'asks the content sources once' {

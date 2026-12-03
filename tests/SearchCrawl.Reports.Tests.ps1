@@ -6,8 +6,8 @@ BeforeAll {
     Import-Module -Name (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/SPSWeather.Common.psd1') -Force
 
     function script:New-CrawlRow {
-        param([string]$Check = 'StaleCrawl', [string]$Source = 'Local SharePoint sites', [bool]$IsInfo = $false, [string]$Detail = 'The last crawl of this source finished on 2026-09-28, 66 days ago (more than 7), and no crawl is running.', [string]$Recommendation = 'Look at the crawl log of the content source')
-        [PSCustomObject][ordered]@{ Farm = 'CONTENT'; ContentSource = $Source; Check = $Check; Detail = $Detail; Recommendation = $Recommendation; IsInfo = $IsInfo }
+        param([string]$Check = 'StaleCrawl', [string]$Source = 'Local SharePoint sites', [bool]$IsInfo = $false, [string]$Detail = 'The last crawl of this source finished on 2026-09-28, 66 days ago (more than 7), and no crawl is running.', [string]$Recommendation = 'Look at the crawl log of the content source', [string]$Service = 'SVCSearchService')
+        [PSCustomObject][ordered]@{ Farm = 'CONTENT'; SearchService = $Service; ContentSource = $Source; Check = $Check; Detail = $Detail; Recommendation = $Recommendation; IsInfo = $IsInfo }
     }
     function script:Get-DashboardHtml {
         param($Report, [string]$Language = 'en-US')
@@ -101,12 +101,12 @@ Describe 'Short alert email with Search crawl settings rows' {
     It 'lists the row among the alerts, under the Search area, with the check, the source and what it reports' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @(New-CrawlRow)) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
         $html | Should -Match '&#128269; Search &nbsp;&middot;&nbsp; 1 item'
-        $html | Should -Match '<b>StaleCrawl / Local SharePoint sites</b>'
+        $html | Should -Match '<b>StaleCrawl / SVCSearchService / Local SharePoint sites</b>'
         $html | Should -Match '66 days ago'
     }
 
     It 'names only the check for a NotChecked row, which has no source' {
-        $row = New-CrawlRow -Check 'NotChecked' -Source '' -IsInfo $true -Detail 'The crawl settings could not be read.'
+        $row = New-CrawlRow -Check 'NotChecked' -Source '' -Service '' -IsInfo $true -Detail 'The crawl settings could not be read.'
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @($row)) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
         $html | Should -Match '<b>NotChecked</b>'
     }
@@ -131,16 +131,20 @@ Describe 'Identity of a Search crawl settings row from one run to the next' {
         }
     }
 
-    It 'is the check and the content source, whatever the detail, so that a date that changes stays the same item' {
+    It 'is the check, the Search service application and the content source, whatever the detail, so that a date that changes stays the same item' {
         $a = Get-Identity -Row (New-CrawlRow)
         $b = Get-Identity -Row (New-CrawlRow -Detail 'The last crawl of this source finished on 2026-09-28, 67 days ago (more than 7), and no crawl is running.')
         $a.Id | Should -Be $b.Id
-        $a.Id | Should -Be 'SearchCrawlStatus|stalecrawl|local sharepoint sites'
-        $a.Name | Should -Be 'StaleCrawl / Local SharePoint sites'
+        $a.Id | Should -Be 'SearchCrawlStatus|stalecrawl|svcsearchservice|local sharepoint sites'
+        $a.Name | Should -Be 'StaleCrawl / SVCSearchService / Local SharePoint sites'
+    }
+
+    It 'tells apart a source of the same name in two Search service applications' {
+        (Get-Identity -Row (New-CrawlRow -Service 'SearchA')).Id | Should -Not -Be (Get-Identity -Row (New-CrawlRow -Service 'SearchB')).Id
     }
 
     It 'has no source in its name for a row that has none' {
-        (Get-Identity -Row (New-CrawlRow -Check 'NotChecked' -Source '')).Name | Should -Be 'NotChecked'
+        (Get-Identity -Row (New-CrawlRow -Check 'NotChecked' -Source '' -Service '')).Name | Should -Be 'NotChecked'
     }
 
     It 'tells two checks and two sources apart' {
@@ -174,9 +178,9 @@ Describe 'Cockpit dataset with Search crawl settings rows' {
         $data = Get-CrawlData -Snapshot (New-ReportWith -Rows @((New-CrawlRow), (New-CrawlRow -Check 'NoCrawlSchedule' -Source 'Archive' -IsInfo $true -Detail 'This SharePoint sites source has neither continuous crawl nor an incremental crawl schedule.')))
         $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'SearchCrawlStatus' })
         $items.Count | Should -Be 2
-        ($items | Where-Object { $_.name -eq 'StaleCrawl / Local SharePoint sites' }).severity | Should -Be 'fail'
-        ($items | Where-Object { $_.name -eq 'NoCrawlSchedule / Archive' }).severity | Should -Be 'warn'
-        ($items | Where-Object { $_.name -eq 'NoCrawlSchedule / Archive' }).cause | Should -Match 'neither continuous crawl'
+        ($items | Where-Object { $_.name -eq 'StaleCrawl / SVCSearchService / Local SharePoint sites' }).severity | Should -Be 'fail'
+        ($items | Where-Object { $_.name -eq 'NoCrawlSchedule / SVCSearchService / Archive' }).severity | Should -Be 'warn'
+        ($items | Where-Object { $_.name -eq 'NoCrawlSchedule / SVCSearchService / Archive' }).cause | Should -Match 'neither continuous crawl'
     }
 
     It 'lists nothing when the farm has no row' {
