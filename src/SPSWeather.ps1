@@ -166,6 +166,7 @@ $tbIISApplicationPoolStatus = @()
 $tbIISWorkerProcessStatus = @()
 $tbIISSiteCertStatus = @()
 $tbIISDriftStatus = @()
+$tbOfficeOnlineStatus = @()
 $tbSYSEventViewerAppErrors = @()
 $tbSYSLastRebootStatus = @()
 $tbSYSDOTNETVersion = @()
@@ -270,11 +271,13 @@ else {
         $limitSetting = Get-SPSWeatherLimitSetting -Config $envCfg
         $eventLogSetting = Get-SPSWeatherEventLogSetting -Config $envCfg
         $iisDriftSetting = Get-SPSWeatherIisDriftSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting
+        $officeOnlineSetting = Get-SPSWeatherOfficeOnlineSetting -Config $envCfg
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
         foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
         foreach ($iisDriftMessage in $iisDriftSetting.Messages) { Write-Warning -Message $iisDriftMessage }
+        foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) { Write-Warning -Message $officeOnlineMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
         $sqlDiskThreshold = $runSetting.Value.SQLDiskFreeThresholdPercent
@@ -311,6 +314,9 @@ else {
         }
         foreach ($iisDriftMessage in $iisDriftSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather IIS drift configuration: $iisDriftMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather Office Online Server configuration: $officeOnlineMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($cockpitMessage in $cockpitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather cockpit configuration: $cockpitMessage" -EntryType 'Warning' -EventID 2001
@@ -462,6 +468,16 @@ else {
                         -Setting $iisDriftSetting
                 }
 
+                # The link between SharePoint and each Office Online Server: discovery, proof key, zone, authentication (read-only)
+                if (-not($ExclusionRules.Contains('OfficeOnlineStatus'))) {
+                    Write-Output 'Checking the link with the Office Online Server'
+                    $tbOfficeOnlineStatus += Get-SPSOfficeOnlineStatus -Server $spTargetServer `
+                        -InstallAccount $ADM `
+                        -Farm "$($spFarm.Name)" `
+                        -Servers $spServers `
+                        -Setting $officeOnlineSetting
+                }
+
                 # Get Last Reboot Status
                 Write-Output 'Getting Last Reboot Status for Each SharePoint Server'
                 $tbSYSLastRebootStatus += Get-SYSLastRebootStatus -Server $spTargetServer `
@@ -558,6 +574,7 @@ else {
             IISWorkerProcessStatus   = $tbIISWorkerProcessStatus
             IISWebSiteCertStatus     = $tbIISSiteCertStatus
             IISDriftStatus           = $tbIISDriftStatus
+            OfficeOnlineStatus       = $tbOfficeOnlineStatus
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
             SYSLastRebootStatus      = $tbSYSLastRebootStatus

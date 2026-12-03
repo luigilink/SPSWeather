@@ -75,11 +75,7 @@
 
     # Invoke-Command hands back the error of the remote side as an output, it does not throw, even when the block stops on an error: a
     # server whose IIS could not be read would then have no site. Only an answer that has the sites and no Error is a read.
-    $answer = @($result | Where-Object -FilterScript { $null -ne $_ -and $_ -isnot [System.Management.Automation.ErrorRecord] -and $null -ne $_.PSObject.Properties['Sites'] })[0]
-    if ($null -eq $answer) {
-        $remoteError = @($result | Where-Object -FilterScript { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object -Process { $_.Exception.Message })[0]
-        throw $(if ($remoteError) { "the IIS sites of '$Server' could not be read: $remoteError" } else { "the IIS sites of '$Server' could not be read: no answer" })
-    }
-    if (-not [string]::IsNullOrEmpty("$($answer.Error)")) { throw "the IIS sites of '$Server' could not be read: $($answer.Error)" }
-    return $answer
+    $read = Get-SPSRemoteAnswer -Result $result -Property 'Sites'
+    if (-not [string]::IsNullOrEmpty($read.Error)) { throw "the IIS sites of '$Server' could not be read: $($read.Error)" }
+    return $read.Answer
 }

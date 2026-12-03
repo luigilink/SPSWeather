@@ -9,6 +9,7 @@
 - [📏 Limits](Limits)
 - [📜 Event log](Event-Log)
 - [🔀 IIS drift](IIS-Drift)
+- [📄 Office Online Server](Office-Online)
 - [📊 Dashboard](Dashboard)
 - [🗂 Cockpit data](Cockpit-Data)
 - [🧭 Cockpit page](Cockpit-Page)
