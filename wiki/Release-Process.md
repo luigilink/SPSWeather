@@ -45,6 +45,19 @@ Move the `[Unreleased]` block to a dated section for the version being released 
 
 `RELEASE-NOTES.md` is used **verbatim** as the body of the GitHub Release. It must contain **only** the section of the version being released (no `[Unreleased]` header).
 
+Since **3.8.0** the notes are **light**: the `CHANGELOG.md` keeps the full paragraph of each change, and the notes do not repeat it. They must still be **readable on their own**, since they are the page that people read before they update, so they are never replaced by a bare link. The template:
+
+| Block | What it holds |
+|---|---|
+| Summary | Two to four sentences: what the release does, and what a farm will notice at its first run. |
+| `### Added`, `### Changed`, `### Fixed` | **One bullet for each change, three or four lines at most**: what it does, whether it is on by default, what changes at the first run, the optional block and the `ExclusionRules` value, a link to its wiki page, and the issue numbers. The detail stays in the change log. |
+| `### Upgrade notes` | Kept in full: what to change (usually nothing), what to expect at the first run, how to accept or turn off a new line. |
+| `### What has been tested` | Kept in full: what was tried on a farm, and **what was not** (a statement that no test supports does not go in). |
+| `### Known issues` | Kept in full, with the issue numbers. |
+| `### Not in this release` | Kept in full: what is planned for the next versions, with the issue numbers. |
+
+End the notes with a link to the change log **of the tag** (`https://github.com/luigilink/SPSWeather/blob/vX.Y.Z/CHANGELOG.md`): a relative link does not resolve in the body of a release. Links to the wiki use its full address for the same reason. `release.yml` publishes the file as it is and needs no change.
+
 ### 4. Validate locally
 
 ```powershell

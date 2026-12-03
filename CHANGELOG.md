@@ -5,6 +5,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-03
+
 ### Added
 
 - **Offline documentation in the release package, for the servers without Internet access.** The servers that run SPSWeather often cannot reach the wiki
