@@ -45,6 +45,7 @@
         'Get-SPSWeatherHistory'
         'Get-SPSWeatherIisDriftSetting'
         'Get-SPSWeatherLimitSetting'
+        'Get-SPSWeatherOfficeOnlineSetting'
         'Get-SPSWeatherRunSetting'
         'Get-SPSWeatherTaskArgument'
         'Get-SPSWeatherTaskName'

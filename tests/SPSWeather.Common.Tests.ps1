@@ -76,6 +76,7 @@ Describe 'SPSWeather.Common module' {
             'Get-SPSWeatherHistory'
             'Get-SPSWeatherIisDriftSetting'
             'Get-SPSWeatherLimitSetting'
+            'Get-SPSWeatherOfficeOnlineSetting'
             'Get-SPSWeatherRunSetting'
             'Get-SPSWeatherTaskArgument'
             'Get-SPSWeatherTaskName'
