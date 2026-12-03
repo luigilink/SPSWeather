@@ -5,6 +5,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-03
+
 ### Added
 
 - **IIS drift: detect the manual changes made in IIS on the SharePoint servers.** All the IIS settings of a web application are stored in the

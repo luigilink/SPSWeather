@@ -85,11 +85,10 @@ Describe 'Documentation of the IIS drift check' {
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Cockpit-Data.md') -Raw) | Should -Match '\(IIS-Drift\)'
     }
 
-    It 'is in the change log with its issue' {
+    It 'is in the change log with its issue, in the unreleased part or in the version that shipped it' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
         $changelog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
-        $unreleased = [regex]::Match($changelog, '(?s)## \[Unreleased\](.*?)## \[\d').Groups[1].Value
-        $unreleased | Should -Match 'IisDrift'
-        $unreleased | Should -Match '#138'
+        # One entry of the list: from its title to the next entry
+        $changelog | Should -Match '(?s)- \*\*IIS drift:(?:(?!\n- \*\*).)*?`IisDrift`(?:(?!\n- \*\*).)*?\(#138\)'
     }
 }

@@ -1,85 +1,82 @@
 # SPSWeather - Release Notes
 
-## [3.6.0] - 2026-11-27
+## [3.7.0] - 2026-12-03
 
-SPSWeather now checks each farm against the **supported limits of SharePoint** (content database size, site collections, managed
-paths, Distributed Cache memory and more), links the dashboards and the cockpit to each other, warns before the removal of the
-`-EnableSMTP` switch in 4.0.0, and registers its scheduled task with a full configuration path and quoted paths. **A farm that is
-already above a supported limit shows new alerts at its first run**: it is the check doing its job, and the new `Limits` block lets you
-adapt it.
+SPSWeather now detects the **manual changes made in IIS** on the SharePoint servers, and lets you **name the Windows event IDs that
+matter** in the Application event log, with what each event reports. **A farm that has manual changes in IIS shows new lines at its
+first run**: it is the check doing its job, and the new `IisDrift` block lets you adapt it.
 
 ### Added
 
-- **Supported limits of SharePoint** (area *Capacity & limits*, section `SPSLimitStatus`; English and French). Each run compares the farm
-  with the limits that Microsoft supports and reports the ones that are reached: the data size of each content database (warning from
-  150 GB, failure above 200 GB; the log is not counted), the site collections per content database (5000 / 10000), the content
-  databases per farm (375 / 500), the web applications per farm (15 / 20), the managed paths (15 / 20 per web application and for
-  host-named site collections), the memory of each Distributed Cache host (failure above 16 GB), the application pools per web server
-  (a warning above 10) and the fixed limits of the search topology. The check is **read-only and active by default**, and a farm below
-  every threshold adds **no row**: its report is the one of before. The used size of a database is read (`FILEPROPERTY(name, 'SpaceUsed')`)
-  only for a database whose allocated size already reaches the warning threshold. The new optional `Limits` block of the configuration
-  sets a `Warning` and a `Failure` for each check, turns checks off (`Disabled`) and accepts `Exceptions` for one object, for instance a
-  document archive supported up to 4 TB, with a `Reason` shown in the row. The thresholds join the settings that each run records and that
-  the cockpit shows; the name of an object is never recorded. `Test-SPSWeatherReadiness.ps1` reports an unusable value of the block.
-  New wiki page *Limits*. See the change log for the details (#137).
-- **The dashboard and the cockpit link to each other.** With `Dashboard.Cockpit = $true`, the header of each farm dashboard has an *Open
-  the cockpit* link, and the cockpit has an *Open the farm dashboard* link on the card of each farm and in its detail on the *IT* tab.
-  The links are relative (the file name alone), so they work from IIS, a file share or a local folder, and need no `Dashboard.Url`.
-  Without `Dashboard.Cockpit` the dashboard is **byte for byte the one of 3.5.0** (#141).
-- **Readiness warns when the scheduled task still carries the deprecated `-EnableSMTP` switch.** 4.0.0 removes it; a task that still has it
-  would then fail to start and the morning run would not happen. `Test-SPSWeatherReadiness.ps1` has a new *Scheduled task* section that
-  reads the task (read-only) and shows a `[WARN]` with what to do. The line is `[SKIP]`, never a failure, when the task is not on that
-  host, when the host is not Windows, or when the task cannot be read (#136).
-
-### Changed
-
-- The wiki *Usage* and *Configuration* pages say that `-EnableSmtp` is removed in 4.0.0 and how to get ready (#136).
-- The wiki *Prerequisites* page has a new section on the service account (the maintainer uses the SharePoint farm account; check the
-  rights against your own farm) and one on what the script changes on the run server. The scheduled task table of *Usage* shows the real
-  task (#145).
-
-### Fixed
-
-- **The scheduled task could not find a relative `-ConfigFile`, and split a path that holds a space.** The task has no working directory
-  and its arguments were written as typed and without quotation marks: with `-ConfigFile 'Config\contoso-PROD.psd1'` the run of 06:00
-  stopped with `Missing ...`, and a folder such as `D:\My Scripts\SPSWeather` became several arguments. `-Action Install` now writes the
-  **full path** of the configuration file (and stops when the file does not exist) and registers the arguments in the `-File` form, with
-  the two paths between double quotation marks. **A task registered by an earlier version keeps working as it was and gets the new
-  arguments the next time you run `-Action Install`.** The wiki no longer asks for an absolute path or for a folder without space (#147).
-- **The wiki and the README showed `-Install` and `-Uninstall` as switches of `SPSWeather.ps1`**, which has `-Action Install|Uninstall|Default`.
-  Someone who copied the installation command got a parameter error. A test now fails when a page shows a parameter that the script does
-  not have (#145).
+- **IIS drift: detect the manual changes made in IIS** (area *IIS*, section `IISDriftStatus`; English and French). All the IIS settings
+  of a web application are stored in the SharePoint configuration database, so a binding, an application pool or a site name changed
+  directly in IIS is not known to SharePoint: it works at first, then diverges, or disappears when the site is provisioned again or a
+  server is added. Each run reads, on every server and **read-only** (nothing is changed in IIS, no secret and no pool identity is read),
+  the IIS sites with their state, pool, bindings and the certificate of the secure ones, and compares them with what SharePoint expects of
+  each zone of each web application, Central Administration included, and the servers with each other. Seven checks: `MissingSite` and
+  `MissingBinding` (failures); `UnknownBinding`, `PoolMismatch`, `UnexpectedSite` and `ServerDifference`, the certificate of a binding
+  between the servers (warnings); `AmbiguousBinding`, two started sites with the same binding (a failure) or a site that SharePoint does
+  not manage with no host header on a port that a SharePoint site uses with one (a warning). **MinRole is respected**: a server is
+  expected to host a web application only when the service instance *Microsoft SharePoint Foundation Web Application* is online on it
+  (Central Administration: its own instance), never by the name of its role, so a server with no site and no reason to have one is not an
+  anomaly. A server whose IIS cannot be read is an `Unreachable` failure when it should host a site, never an IIS with no site. The check
+  is **active by default** and a farm with no difference adds **no row**. The new optional `IisDrift` block turns checks off (`Disabled`)
+  and lists the differences that are deliberate (`Exceptions`, by `Site`, `Server` and `Binding`, written `address:port:host`), and
+  `IISDriftStatus` in `ExclusionRules` turns the whole check off. The dashboard and the short alert email show the rows, the cockpit follows
+  a row by its server, its check and its site, and the run journal records the number of exceptions and the checks that are off, never a
+  name. `Test-SPSWeatherReadiness.ps1` reports an unusable value of the block. New wiki page *IIS drift*. See the change log for the
+  details (#138).
+- **Event log: name the event IDs that matter, as alerts or as warnings, with what each event reports.** The new optional `EventLog` block
+  lists the IDs to watch (`Alert`, `Warning`), the IDs to leave out (`Exclude`), the window (`LookbackHours`, 24 by default, up to 168) and
+  `AlertFromCount`, the number of events of one kind from which an alert is an alert instead of a warning. With `Alert` or `Warning`, only
+  the listed IDs are reported, whatever the level of the event. **Without the block nothing changes**: the same read, the same rows. The check
+  is still turned off by `EvtViewerStatus` in `ExclusionRules`, which the sample configuration has. Each server is asked only for the
+  listed IDs, with a limit of 500 events, and a log that cannot be read makes the server `Unreachable` instead of looking healthy. A row
+  says what the event reports: for the event 8313 (*EndpointFailure*) the process, the service and the server of the endpoint that
+  failed, read from the insertion strings of the event; for any other event the first line of its message. The dashboard, the short alert
+  email (English, French) and the cockpit show it, and the run journal records the window, the threshold and the number of IDs of each
+  list, never an ID. New wiki page *Event log*. See the change log for the details (#151).
 
 ### Upgrade notes
 
-- **No change is required.** The `Limits` block and `Dashboard.Cockpit` are optional. See `Config\CONTOSO-PROD.example.psd1`.
-- **Expect new alerts at the first run if a farm is above a supported limit** (a content database of 180 GB is a warning). To adapt a
-  threshold, or to accept a known case such as a large archive, use the `Limits` block (see the wiki page *Limits*).
+- **No change is required.** The `IisDrift` and `EventLog` blocks are optional. See `Config\CONTOSO-PROD.example.psd1`.
+- **Expect new lines at the first run if a farm has manual changes in IIS** (a binding added by hand, a *Default Web Site* answering on the
+  same port, another certificate on one web front end). To accept a deliberate one, use `IisDrift.Exceptions`; to turn a check off, use
+  `IisDrift.Disabled`, or `IISDriftStatus` in `ExclusionRules` for the whole check (see the wiki page *IIS drift*).
+- To use the event log check, remove `EvtViewerStatus` from `ExclusionRules` (the sample configuration has it) and add the `EventLog` block
+  (see the wiki page *Event log*).
 - Replace the `Modules` folder and the scripts with the new ones (keep `Config\` and `Results\`).
-- To get the new arguments in the scheduled task, run `-Action Install` again, **signed in as the service account**. It is not required
-  for the task to keep running. If the task still carries `-EnableSMTP`, define `SMTPEnabled` in the configuration first, so that the
-  emails keep flowing (see the wiki page *Usage*).
+- The IIS drift check opens one more remote session for each server, like the other IIS checks. On a four-server lab farm the runs lasted
+  189 to 209 seconds, against 192 before: to be measured on larger farms.
 - This line is for **SharePoint Server Subscription Edition**. For SharePoint Server 2016 and 2019 (out of support on 14 July 2026), stay on
   [v2.4.1](https://github.com/luigilink/SPSWeather/releases/tag/v2.4.1).
 
 ### What has been tested
 
-- More than 1,400 automated tests pass on PowerShell 7 and on Windows PowerShell 5.1 (continuous integration), and the code analysis is
-  clean. The arguments of the scheduled task are started for real with Windows PowerShell 5.1 from a folder with spaces.
-- On a Subscription Edition lab farm, a **read-only probe** exercised the reads of the limits: the site count, the managed paths, the used
-  size of the data files and the matching of the SQL server and the database. **A complete scheduled run with the limit checks and the
-  links has not yet been done on a farm**: the report, the email and the cockpit were built from test data, and the dashboard page was
-  opened in a browser. A report of what worked and what did not is welcome (https://github.com/luigilink/SPSWeather/issues).
+- More than 1,800 automated tests pass on PowerShell 7 and on Windows PowerShell 5.1 (continuous integration), and the code analysis is
+  clean. The new code is also checked by mutation: each change that was tried is caught by a test.
+- **IIS drift, on a four-server Subscription Edition lab farm** (MinRole: two web front ends and two application servers): a normal run
+  shows no row; with a binding added by hand on the SharePoint site of a web front end, the next run shows `UnknownBinding` as a warning, in the
+  dashboard and in the cockpit; once the binding is removed, the next run shows nothing. The two reads were also run as written on the
+  servers, read-only. A server whose IIS cannot be read, a failure of the SharePoint cmdlets, IPv6 addresses and overlapping addresses are
+  tested with fake data, not on a farm.
+- **Event log**: the order of the insertion strings of the event 8313 was checked on real events of a lab farm. **A complete scheduled run
+  with an `EventLog` block on a farm that has real 8313 events has not been reported yet**; a report of what worked and what did not is
+  welcome (https://github.com/luigilink/SPSWeather/issues).
 
 ### Known issues
 
+- **Without the `EventLog` block, a log that cannot be read shows "No error found"** instead of making the server `Unreachable`, as it does
+  with the block. The read without the block is the one of before and was left as it is (#153, planned for 4.0.0).
 - **The note about Remote BLOB Storage does not show.** The size of a content database does not count the external BLOBs of Remote BLOB
   Storage, and the note that should say so on such a database is never added (#149). Nothing else depends on it.
 
 ### Not in this release
 
-- A check of the IIS configuration against SharePoint (#138) is planned for 3.7.0. The nightly activity indicators of the cockpit, editing
-  the settings from the page, the removal of `-EnableSmtp` and securing the access to the hosted pages are planned for later versions
+- The rest of the IIS drift check (the identity of the pool, the authentication providers, a certificate that does not cover the public
+  URL, the alternate access mappings, loopback, and the drift over time; #158), checks of Office Online Server and of the Kerberos SPNs
+  (#155, #156) and an offline `README.html` (#157) are planned for 3.8.0. The nightly activity indicators of the cockpit, editing the
+  settings from the page, the removal of `-EnableSmtp` and securing the access to the hosted pages are planned for later versions
   (#112, #119, #140, #85).
 
 A full list of changes can be found in the [change log](CHANGELOG.md).
