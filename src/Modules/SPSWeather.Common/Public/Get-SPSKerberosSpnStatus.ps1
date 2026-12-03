@@ -75,7 +75,6 @@
     # The names that the Kerberos zones serve, and the accounts to look up: the pools of those web applications first, then the others
     $names = New-Object -TypeName System.Collections.ArrayList
     $accounts = New-Object -TypeName System.Collections.ArrayList
-    $others = New-Object -TypeName System.Collections.ArrayList
     foreach ($app in @($fact.WebApplications | Where-Object -FilterScript { $null -ne $_ })) {
         $served = @($app.Zones | Where-Object -FilterScript { $null -ne $_ -and $_.Kerberos -eq $true } | ForEach-Object -Process { $_.Names } | Where-Object -FilterScript { $_ })
         if ($served.Count -eq 0) { continue }
