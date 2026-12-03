@@ -16,9 +16,9 @@ BeforeAll {
                 $path = "$($ArgumentList[0])"
                 [void]$global:DirTest.Entries.Add($path)
                 $entry = Microsoft.PowerShell.Utility\New-Object -TypeName PSObject -Property @{ Path = $path }
-                if ($path -eq 'GC:') {
+                if ($path -eq 'LDAP://RootDSE') {
                     if ($global:DirTest.RootThrow) { throw 'The server is not operational' }
-                    $entry | Add-Member -MemberType NoteProperty -Name Children -Value @($global:DirTest.GcChildren)
+                    $entry | Add-Member -MemberType NoteProperty -Name Properties -Value @{ rootDomainNamingContext = @($global:DirTest.Root) }
                 }
                 $entry
             }
@@ -83,7 +83,7 @@ BeforeAll {
         @{ Sam = $Sam; Sid = $Sid; Dn = $Dn; Spns = @($Spns); Class = $Class }
     }
     function script:Set-Directory {
-        param($Objects = $null, $Sids = $null, [switch]$NoCatalog, [switch]$RootThrow, [scriptblock]$FailWhen = $null)
+        param($Objects = $null, $Sids = $null, [string]$Root = 'DC=contoso,DC=com', [switch]$RootThrow, [scriptblock]$FailWhen = $null)
         if ($null -eq $Objects) {
             $Objects = @(
                 (New-Object-Directory -Sam 'svcpool' -Sid $script:sidPool -Spns @('HTTP/portal.contoso.com'))
@@ -91,7 +91,7 @@ BeforeAll {
                 (New-Object-Directory -Sam 'svcother' -Sid $script:sidOther -Spns @('HTTP/portal.contoso.com', 'MSSQLSvc/sql1.contoso.com:1433')))
         }
         if ($null -eq $Sids) { $Sids = @{ 'CONTOSO\svcpool' = $script:sidPool; 'CONTOSO\svcfarm' = $script:sidFarm } }
-        $global:DirTest = @{ Objects = @($Objects); Sids = $Sids; GcChildren = $(if ($NoCatalog) { @() } else { @([PSCustomObject]@{ Path = '' }) }); RootThrow = [bool]$RootThrow; FailWhen = $FailWhen; Searches = (New-Object -TypeName System.Collections.ArrayList); Entries = (New-Object -TypeName System.Collections.ArrayList); SearchRoots = (New-Object -TypeName System.Collections.ArrayList) }
+        $global:DirTest = @{ Objects = @($Objects); Sids = $Sids; Root = $Root; RootThrow = [bool]$RootThrow; FailWhen = $FailWhen; Searches = (New-Object -TypeName System.Collections.ArrayList); Entries = (New-Object -TypeName System.Collections.ArrayList); SearchRoots = (New-Object -TypeName System.Collections.ArrayList) }
     }
     function script:Invoke-Directory {
         param([string[]]$Names = @('HTTP/portal.contoso.com'), [string[]]$Accounts = @('CONTOSO\svcpool', 'CONTOSO\svcfarm'), [int]$MaxQueries = 200, [int]$Seconds = 120)
@@ -140,15 +140,21 @@ Describe 'Get-SPSKerberosSpnDirectory: who holds the names that SharePoint serve
         $holder.Class | Should -Be 'msDS-GroupManagedServiceAccount'
     }
 
-    It 'searches the whole global catalog, from the root of its namespace, and not the domain of the forest root (<Name>)' -ForEach @(
-        @{ Name = 'the names' }
-    ) {
-        Set-Directory
+    It 'searches the whole global catalog, from the root of its namespace (the forest root domain, with no distinguished name), and not from a domain' {
+        Set-Directory -Root 'DC=corp,DC=example'
         $null = Invoke-Directory
-        @($global:DirTest.Entries) | Should -Contain 'GC:'
-        @($global:DirTest.Entries | Where-Object -FilterScript { $_ -like 'GC://*' -or $_ -like 'LDAP://*' }).Count | Should -Be 0
         $global:DirTest.SearchRoots.Count | Should -BeGreaterThan 0
-        @($global:DirTest.SearchRoots | Where-Object -FilterScript { $_ -ne '' }).Count | Should -Be 0
+        @($global:DirTest.SearchRoots | Select-Object -Unique) | Should -Be @('GC://corp.example')
+        @($global:DirTest.Entries | Where-Object -FilterScript { $_ -match '^GC://[^/]+/' }).Count | Should -Be 0
+    }
+
+    It 'names the forest root domain by its DNS name, whatever the number of its parts' {
+        Set-Directory -Root 'DC=example'
+        $null = Invoke-Directory
+        @($global:DirTest.SearchRoots | Select-Object -Unique) | Should -Be @('GC://example')
+        Set-Directory -Root 'DC=emea,DC=corp,DC=example,DC=com'
+        $null = Invoke-Directory
+        @($global:DirTest.SearchRoots | Select-Object -Unique) | Should -Be @('GC://emea.corp.example.com')
     }
 
     It 'escapes what an LDAP filter does not allow in a name (<Name>)' -ForEach @(
@@ -332,9 +338,9 @@ Describe 'Get-SPSKerberosSpnDirectory: when the directory does not answer' {
         @($answer.Others).Count | Should -Be 0
     }
 
-    It 'gives an Error when no global catalog is found' {
-        Set-Directory -NoCatalog
-        (Invoke-Directory).Error | Should -Match 'no global catalog'
+    It 'gives an Error when the root of the forest is not found' {
+        Set-Directory -Root ''
+        (Invoke-Directory).Error | Should -Match 'root of the forest'
     }
 
     It 'gives an Error when the remote side hands back an error record, as Invoke-Command does' {

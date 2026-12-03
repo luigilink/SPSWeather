@@ -5,8 +5,8 @@
 
         .DESCRIPTION
         One read-only remote call, run on the farm entry point with the account of the run (LDAP on the global catalog of the whole forest,
-        from the root of the GC namespace and not from one domain, from a SharePoint server: no setspn.exe and no right on the directory beyond
-        reading). It gathers facts only, never a judgement (that is
+        from GC://<DNS name of the forest root domain>, which has no distinguished name and so is the root of the GC namespace and not one
+        domain, from a SharePoint server: no setspn.exe and no right on the directory beyond reading). It gathers facts only, never a judgement (that is
         Get-SPSKerberosSpnRow). In this order, so that a limit leaves out the least useful:
         1. each account of the farm (DOMAIN\name): found by its SID when Windows can translate the name, else by its name in its own domain
            (the domain of the account asked for, so that an account of the same name in another domain is never taken for it); it gives
@@ -148,10 +148,13 @@
                 return [PSCustomObject]@{ Sam = $Object.Sam; Domain = $Object.Domain; Sid = $Object.Sid; Class = $Object.Class }
             }
 
-            # The root of the GC namespace covers every domain of the forest, other trees included; the DN of a domain would not
-            $catalogNamespace = New-Object -TypeName System.DirectoryServices.DirectoryEntry -ArgumentList 'GC:'
-            $catalog = @($catalogNamespace.Children)[0]
-            if ($null -eq $catalog) { throw 'no global catalog was found' }
+            # GC://<DNS name of the forest root domain>, with no distinguished name, is the root of the GC namespace: it covers every domain of
+            # the forest, other trees included, where GC://<distinguished name of a domain> would only cover that domain and its children
+            $rootDse = New-Object -TypeName System.DirectoryServices.DirectoryEntry -ArgumentList 'LDAP://RootDSE'
+            $rootName = "$($rootDse.Properties['rootDomainNamingContext'][0])"
+            $rootDns = @($rootName -split '(?<!\\),' | Where-Object -FilterScript { $_ -like 'DC=*' } | ForEach-Object -Process { $_.Substring(3) }) -join '.'
+            if ([string]::IsNullOrEmpty($rootDns)) { throw 'the root of the forest was not found' }
+            $catalog = New-Object -TypeName System.DirectoryServices.DirectoryEntry -ArgumentList "GC://$rootDns"
 
             $accounts = New-Object -TypeName System.Collections.ArrayList
             foreach ($name in @($params.Accounts | Where-Object -FilterScript { -not [System.String]::IsNullOrWhiteSpace("$_") })) {
