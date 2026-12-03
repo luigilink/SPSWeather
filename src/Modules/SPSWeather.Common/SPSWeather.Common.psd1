@@ -29,6 +29,7 @@
         'Get-SPSIisDriftStatus'
         'Get-SPSInstalledProductVersion'
         'Get-SPSLimitStatus'
+        'Get-SPSOfficeOnlineStatus'
         'Get-SPSScheduledTaskSmtpCheck'
         'Get-SPSSearchEntCrawlLogs'
         'Get-SPSSearchEntCrawlStatus'
