@@ -360,6 +360,46 @@ $Extra
         }
     }
 
+    Context 'SearchCrawl' {
+        BeforeAll {
+            $script:crawlOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    SearchCrawl = @{ Disabled = @('StaleCrawl'); StaleAfterDays = 14; Exceptions = @(@{ Check = 'NoCrawlSchedule'; Source = 'Archive'; Reason = 'planned' }) }"
+            $script:crawlEmpty = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    SearchCrawl = @{}"
+            $script:crawlBad = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    SearchCrawl = @{ Disabled = @('NoSuchCheck'); StaleAfterDays = 0; MaxContentSourcesPerType = 'many'; Exceptions = @(@{ Check = 'StaleCrawl' }); Foo = 1 }"
+            $script:crawlNotATable = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    SearchCrawl = 'yes'"
+            $script:crawlAbsent = Invoke-Readiness -Extra "    SMTPEnabled = `$false"
+        }
+
+        It 'reports a valid block with the checks that are off, the exceptions and the thresholds' {
+            $line = Get-CheckLine -Lines $crawlOk -Key 'SearchCrawl'
+            $line | Should -Match '^\[ OK \]'
+            $line | Should -Match '1 check\(s\) turned off, 1 exception\(s\), stale after 14 day\(s\), 1 content source\(s\) per type'
+        }
+
+        It 'accepts an empty block, which is the check with its defaults' {
+            (Get-CheckLine -Lines $crawlEmpty -Key 'SearchCrawl') | Should -Match '^\[ OK \].*0 check\(s\) turned off, 0 exception\(s\), stale after 7 day\(s\)'
+        }
+
+        It 'warns, never fails, for a value that cannot be used, and says which one' {
+            $lines = @($crawlBad | Where-Object { $_ -match "Key 'SearchCrawl'" })
+            $lines.Count | Should -BeGreaterThan 0
+            foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+            ($lines -join "`n") | Should -Match 'NoSuchCheck'
+            ($lines -join "`n") | Should -Match 'StaleAfterDays'
+            ($lines -join "`n") | Should -Match 'MaxContentSourcesPerType'
+            ($lines -join "`n") | Should -Match 'Exceptions\[1\]'
+            ($lines -join "`n") | Should -Match 'Foo'
+            ($crawlBad -join "`n") | Should -Not -Match "\[FAIL\]\s+Key 'SearchCrawl'"
+        }
+
+        It 'warns, never fails, when the block is not a table' {
+            (Get-CheckLine -Lines $crawlNotATable -Key 'SearchCrawl') | Should -Match '^\[WARN\]'
+        }
+
+        It 'says nothing when no block is configured' {
+            (Get-CheckLine -Lines $crawlAbsent -Key 'SearchCrawl') | Should -BeNullOrEmpty
+        }
+    }
+
     Context 'KerberosSpn' {
         BeforeAll {
             $script:spnOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    KerberosSpn = @{ Disabled = @('SpnMissing'); MaxQueries = 50; Exceptions = @(@{ Check = 'SpnDuplicate'; WebApplication = 'Legacy'; Reason = 'planned' }) }"

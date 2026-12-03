@@ -15,6 +15,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pull request that touches the wiki, and fails on a missing page, a broken link or anchor, or a resource that needs the network. The *Release process*
   wiki page says how it is built and how to build it by hand (#157).
 
+- **Search crawl settings: check the crawl settings of the content sources against the Microsoft best practices.** The section *Search - Last Crawl*
+  says OK as soon as a content source is not in error, whatever the age of its last crawl, so an index that is never refreshed, or a crawl that
+  silently stopped, goes unnoticed. SPSWeather now reads, **read-only** (a content source, a schedule or a crawl is never changed), the content sources
+  of the Search service application once for the farm (type, state and end of the last crawl, continuous crawl, incremental and full schedules, start
+  addresses) and the URLs of the web applications, and reports a warning for a SharePoint sites source with neither continuous crawl nor an incremental
+  schedule (`NoCrawlSchedule`), a warning for a last crawl older than `StaleAfterDays` days (7 by default) when no crawl is running (`StaleCrawl`, a
+  **failure** for the source that holds the URLs of a web application; a source with continuous crawl is not judged, since the date of its last crawl
+  does not follow the continuous crawl), a warning for more than `MaxContentSourcesPerType` sources of the same type (`TooManyContentSources`, 1 by
+  default; the People source, with only `sps3://` or `sps3s://` start addresses, is left out of the count), and an information row for a source that has an
+  incremental schedule and no continuous crawl (`ContinuousCrawlOff`). A configuration that cannot be read is shown as `NotChecked`, never as no problem and
+  never as a failure; a farm with no Search service application adds nothing. The rows join the *Search* area of the dashboard (section *Search - Crawl
+  Settings*), the short alert email, the cockpit and the journal (en-US, fr-FR). An optional `SearchCrawl` block turns checks off (`Disabled`), lists
+  deliberate differences (`Exceptions`, by `Check` and `Source`) and sets `StaleAfterDays` and `MaxContentSourcesPerType`; `SearchCrawlStatus` in
+  `ExclusionRules` turns the whole check off, and `Test-SPSWeatherReadiness.ps1` reports each problem of the block as a `[WARN]`. The properties of a
+  content source are read in one place (`Get-SPSSearchCrawlFact`), and the names of the properties were read on a lab farm. New wiki page *Search crawl
+  settings* (#161).
+
 - **Office Online Server: check the link between SharePoint and the Office Online Server.** SharePoint opens the documents in the browser through
   an Office Online Server farm, and two things tie the farms together: the **discovery** that the Office Online Server publishes (SharePoint binds the
   file types to its applications with it) and the **proof key** that signs its requests (SharePoint checks the signature of each one). When one of

@@ -135,7 +135,7 @@
     $areas = @(
         [PSCustomObject]@{ Id = 'FarmUpgrade'; Icon = '&#127970;'; Sections = @('SPUpgradeStatus') }
         [PSCustomObject]@{ Id = 'TrustFarm'; Icon = '&#127760;'; Sections = @('SPAPIHttpStatus', 'SPSSitesHttpStatus') }
-        [PSCustomObject]@{ Id = 'Search'; Icon = '&#128269;'; Sections = @('SPSearchLastCrawlStatus', 'SPSearchCrawlLogs', 'SPSSearchEntTopology') }
+        [PSCustomObject]@{ Id = 'Search'; Icon = '&#128269;'; Sections = @('SPSearchLastCrawlStatus', 'SPSearchCrawlLogs', 'SPSSearchEntTopology', 'SearchCrawlStatus') }
         [PSCustomObject]@{ Id = 'DistributedCache'; Icon = '&#9889;'; Sections = @('AppFabricStatus') }
         [PSCustomObject]@{ Id = 'TimerJobsSolutions'; Icon = '&#9201;'; Sections = @('SPTimerServiceStatus', 'SPFailedTimerJobs', 'SPSolutionDeployment', 'USPAudienceStatus') }
         [PSCustomObject]@{ Id = 'HealthAnalyzer'; Icon = '&#129657;'; Sections = @('SPHealthAnalyzer') }

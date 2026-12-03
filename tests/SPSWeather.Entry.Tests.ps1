@@ -861,3 +861,77 @@ Describe 'Entry script Kerberos SPNs' {
         }
     }
 }
+
+Describe 'Entry script Search crawl settings' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the SearchCrawl block once, before the run setting that records it, and shows the messages in the transcript' {
+        $setting = $entrySource.IndexOf('$searchCrawlSetting = Get-SPSWeatherSearchCrawlSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('-KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting')
+        $setting | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $setting
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherSearchCrawlSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$searchCrawlMessage in \$searchCrawlSetting\.Messages\) \{ Write-Warning -Message \$searchCrawlMessage \}'
+    }
+
+    It 'records the messages of the SearchCrawl block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$searchCrawlMessage in \$searchCrawlSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather Search crawl settings configuration: \$searchCrawlMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    It 'adds the section to the report, with its table started empty' {
+        $entrySource | Should -Match '\$tbSearchCrawlStatus = @\(\)'
+        $entrySource | Should -Match 'SearchCrawlStatus\s+= \$tbSearchCrawlStatus'
+    }
+
+    Context 'the block that checks the crawl settings' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''SearchCrawlStatus''\)\)\) \{.*?-Setting \$searchCrawlSetting\s*\r?\n\s*\})')
+            $script:crawlBlock = $match.Groups[1].Value
+            function script:Invoke-CrawlBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $searchCrawlSetting = 'setting'
+                    $tbSearchCrawlStatus = @('already')
+                    function Write-Output { param($InputObject) }
+                    function Get-SPSSearchCrawlStatus {
+                        param($Server, $InstallAccount, $Farm, $Setting)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Setting = $Setting })
+                        [PSCustomObject]@{ Check = 'NoCrawlSchedule' }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbSearchCrawlStatus
+                } $Exclusions $crawlBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls) }
+            }
+        }
+
+        It 'finds the block, among the Search collectors and before the Distributed Cache one' {
+            $crawlBlock | Should -Match 'Get-SPSSearchCrawlStatus -Server \$spTargetServer'
+            $entrySource.IndexOf($crawlBlock) | Should -BeGreaterThan $entrySource.IndexOf('Get-SPSSearchEntTopology -Server $spTargetServer')
+            $entrySource.IndexOf($crawlBlock) | Should -BeLessThan $entrySource.IndexOf('Get-AppFabricStatus -Server $spTargetServer')
+        }
+
+        It 'calls the collector once for the farm, with the resolved setting, and adds the rows to the table' {
+            $r = Invoke-CrawlBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].Check | Should -Be 'NoCrawlSchedule'
+        }
+
+        It 'does nothing when SearchCrawlStatus is excluded, and is not turned off by the other exclusions' {
+            $off = Invoke-CrawlBlock -Exclusions @('SearchCrawlStatus')
+            $off.Calls.Count | Should -Be 0
+            $off.Rows.Count | Should -Be 1
+            (Invoke-CrawlBlock -Exclusions @('LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus')).Calls.Count | Should -Be 1
+        }
+    }
+}

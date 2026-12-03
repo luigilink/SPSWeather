@@ -132,6 +132,7 @@
     Section_SPSearchLastCrawlStatus  = 'Search - Last Crawl'
     Section_SPSearchCrawlLogs        = 'Search - Crawl Logs'
     Section_SPSSearchEntTopology     = 'Search - Topology'
+    Section_SearchCrawlStatus        = 'Search - Crawl Settings'
     Section_AppFabricStatus          = 'Distributed Cache'
     Section_USPAudienceStatus        = 'User Profile Audiences'
     Section_IISApplicationPoolStatus = 'IIS - Application Pools'
