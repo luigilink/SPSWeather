@@ -73,7 +73,7 @@ Describe 'Get-SPSKerberosSpnStatus: what it reads' {
         $null = Invoke-Status -Fact $fact
         $call = $global:SpnStatusTest.DirectoryCalls[0]
         $call.Server | Should -Be 'APP1.contoso.com'
-        @($call.Name | Sort-Object) | Should -Be @('HTTP/alias.contoso.com', 'HTTP/portal.contoso.com')
+        @($call.Name | Sort-Object) | Should -BeExactly @('HTTP/alias.contoso.com', 'HTTP/portal.contoso.com')
         @($call.Account) | Should -Be @('CONTOSO\svcpool', 'CONTOSO\svcfarm', 'CONTOSO\svcntlm')
         $call.MaxQueries | Should -Be 200
         $call.NoOthers | Should -BeFalse
@@ -139,6 +139,7 @@ Describe 'Get-SPSKerberosSpnStatus: what it reports' {
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'NotChecked'
         $rows[0].Detail | Should -Match 'the session broke'
+        $global:SpnStatusTest.Warnings[0] | Should -Match 'the directory could not be read \(the session broke\)'
     }
 
     It 'applies the configuration: an exception' {

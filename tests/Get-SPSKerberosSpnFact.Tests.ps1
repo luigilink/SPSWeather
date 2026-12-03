@@ -103,13 +103,13 @@ Describe 'Get-SPSKerberosSpnFact: what SharePoint holds' {
         Set-Farm -Apps @((New-App -Zones $zones -Aam $aam))
         $fact = Invoke-Fact
         $default = $fact.WebApplications[0].Zones | Where-Object -FilterScript { $_.Zone -eq 'Default' }
-        @($default.Names | Sort-Object) | Should -Be @('alias.contoso.com', 'other.contoso.com', 'portal.contoso.com')
+        @($default.Names | Sort-Object) | Should -BeExactly @('alias.contoso.com', 'other.contoso.com', 'portal.contoso.com')
         $intranet = $fact.WebApplications[0].Zones | Where-Object -FilterScript { $_.Zone -eq 'Intranet' }
         @($intranet.Names) | Should -Be @('intra.contoso.com')
     }
 
     It 'leaves out what is not a host name to register: an address, a wildcard, an address that is not a URL' {
-        $zones = [ordered]@{ Default = (New-Iis -Bindings @('10.1.2.3', '*', 'good.contoso.com')) }
+        $zones = [ordered]@{ Default = (New-Iis -Bindings @('10.1.2.3', '*', '*.contoso.com', 'good.contoso.com')) }
         $aam = @([PSCustomObject]@{ UrlZone = 'Default'; IncomingUrl = 'https://192.168.0.5' }, [PSCustomObject]@{ UrlZone = 'Default'; IncomingUrl = 'not a url' }, [PSCustomObject]@{ UrlZone = 'Default'; IncomingUrl = 'https://[fe80::1]/' })
         Set-Farm -Apps @((New-App -Zones $zones -Aam $aam))
         @((Invoke-Fact).WebApplications[0].Zones[0].Names) | Should -Be @('good.contoso.com')

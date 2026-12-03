@@ -92,6 +92,12 @@ Describe 'Get-SPSKerberosSpnRow: nothing differs' {
         (Get-Rows -Fact (New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @())))))).Count | Should -Be 0
     }
 
+    It 'says nothing for a farm with no Kerberos zone, even when the directory could not be read' {
+        $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Kerberos $false))))
+        (Get-Rows -Fact $fact -Directory $null).Count | Should -Be 0
+        (Get-Rows -Fact $fact -Directory (New-Dir -Spn @() -Accounts @() -Error 'the global catalog does not answer')).Count | Should -Be 0
+    }
+
     It 'gives no row for a farm with no web application, a fact with an error, or no fact, and never throws (<Name>)' -ForEach @(
         @{ Name = 'no web application'; Fact = [PSCustomObject]@{ WebApplications = @(); FarmAccounts = @(); Error = '' } }
         @{ Name = 'an error'; Fact = [PSCustomObject]@{ WebApplications = @([PSCustomObject]@{ Name = 'x'; Account = 'a\b'; Zones = @() }); FarmAccounts = @(); Error = 'the farm is not reachable' } }
@@ -200,6 +206,18 @@ Describe 'Get-SPSKerberosSpnRow: which account is the same one' {
         (Get-Rows -Directory $dir).Count | Should -Be 0
     }
 
+    It 'does not take another name for the same account when no SID can tell' {
+        $dir = New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'svcother' -Sid '')))) -Accounts @((New-DirAccount -Sid ''))
+        $rows = Get-Rows -Directory $dir
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'SpnOnOtherAccount'
+    }
+
+    It 'counts an account that the directory gave twice once' {
+        (Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder), (New-Holder)))))).Count | Should -Be 0
+        (Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'svcother' -Sid $script:sidOther), (New-Holder -Sam 'svcother' -Sid $script:sidOther)))))).Detail | Should -Not -Match 'svcother \(contoso\.com\), svcother'
+    }
+
     It 'finds a managed service account by its name with the dollar sign' {
         $fact = New-Fact -WebApplications @((New-WebApp -Account 'CONTOSO\gmsa-pool$'))
         $dir = New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'gmsa-pool$' -Sid 'S-1-5-21-1-2-3-4001' -Class 'msDS-GroupManagedServiceAccount')))) -Accounts @((New-DirAccount -Account 'CONTOSO\gmsa-pool$' -Sid 'S-1-5-21-1-2-3-4001'))
@@ -210,7 +228,7 @@ Describe 'Get-SPSKerberosSpnRow: which account is the same one' {
         $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @('Portal.CONTOSO.com')))))
         $rows = Get-Rows -Fact $fact -Directory (New-Dir -Spn @((New-Entry -Spn 'http/PORTAL.contoso.com' -Holders @())))
         $rows.Count | Should -Be 1
-        $rows[0].Spn | Should -Be 'HTTP/portal.contoso.com'
+        $rows[0].Spn | Should -BeExactly 'HTTP/portal.contoso.com'
         $rows[0].Check | Should -Be 'SpnMissing'
     }
 }
@@ -335,6 +353,41 @@ Describe 'Get-SPSKerberosSpnRow: NotChecked' {
         $notChecked.Detail | Should -Match 'HTTP/a\.contoso\.com'
         $notChecked.Detail | Should -Match 'timed out'
         $notChecked.Detail | Should -Not -Match 'HTTP/b\.contoso\.com'
+    }
+
+    It 'says that some SPNs were not checked when the queries stopped, even if every name that SharePoint serves was checked' {
+        $rows = Get-Rows -Directory (New-Dir -Truncated $true)
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'Some SPNs were not checked'
+        $rows[0].Detail | Should -Match '12 queries|200 queries'
+    }
+
+    It 'counts the names that it does not list from the sixth' {
+        $names = @(1..6 | ForEach-Object -Process { "n$_.contoso.com" })
+        $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names $names))))
+        $rows = Get-Rows -Fact $fact -Directory (New-Dir -Spn @() -Truncated $true)
+        $rows[0].Detail | Should -Match 'and 1 more'
+        $rows[0].Detail | Should -Not -Match 'HTTP/n6\.contoso\.com'
+    }
+
+    It 'gives at most two of the reasons that the directory gave' {
+        $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @('a.contoso.com', 'b.contoso.com', 'c.contoso.com')))))
+        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders @() -Error 'reason one'), (New-Entry -Spn 'HTTP/b.contoso.com' -Holders @() -Error 'reason two'), (New-Entry -Spn 'HTTP/c.contoso.com' -Holders @() -Error 'reason three'))
+        $detail = (Get-Rows -Fact $fact -Directory $dir)[0].Detail
+        $detail | Should -Match 'reason one'
+        $detail | Should -Match 'reason two'
+        $detail | Should -Not -Match 'reason three'
+    }
+
+    It 'never hides NotChecked, even with a setting that did not come from the resolver and turns it off or excepts it' {
+        $setting = [PSCustomObject]@{ Checks = @('SpnMissing'); Disabled = @('NotChecked'); Exceptions = @([PSCustomObject]@{ Check = 'NotChecked'; Spn = ''; WebApplication = 'Local'; Reason = '' }); MaxQueries = 200 }
+        $fact = New-Fact -WebApplications @((New-WebApp -Name 'Local' -Account 'svclocal'))
+        $rows = Get-Rows -Fact $fact -Directory (New-Dir) -Setting $setting
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].WebApplication | Should -Be 'Local'
+        (Get-Rows -Fact $fact -Directory (New-Dir -Spn @() -Accounts @() -Error 'down') -Setting $setting).Count | Should -Be 1
     }
 
     It 'lists at most five names, and counts the others' {

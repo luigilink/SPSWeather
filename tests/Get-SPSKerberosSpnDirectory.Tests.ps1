@@ -129,7 +129,7 @@ Describe 'Get-SPSKerberosSpnDirectory: who holds the names that SharePoint serve
     }
 
     It 'takes the most specific class of the object, and the domain from the distinguished name, even with an escaped comma' {
-        Set-Directory -Objects @((New-Object-Directory -Sam 'svc' -Sid $sidOther -Dn 'CN=Smith\, John,OU=Service,DC=fabrikam,DC=com' -Spns @('HTTP/x.contoso.com') -Class @('top', 'msDS-GroupManagedServiceAccount')))
+        Set-Directory -Objects @((New-Object-Directory -Sam 'svc' -Sid $sidOther -Dn 'CN=Smith\,DC=bogus,OU=Service,DC=fabrikam,DC=com' -Spns @('HTTP/x.contoso.com') -Class @('top', 'msDS-GroupManagedServiceAccount')))
         $holder = (Invoke-Directory -Names @('HTTP/x.contoso.com') -Accounts @()).Spn[0].Holders[0]
         $holder.Domain | Should -Be 'fabrikam.com'
         $holder.Class | Should -Be 'msDS-GroupManagedServiceAccount'
@@ -207,6 +207,13 @@ Describe 'Get-SPSKerberosSpnDirectory: the accounts of the farm' {
         @($global:DirTest.Searches | Where-Object -FilterScript { $_ -eq '(servicePrincipalName=)' }).Count | Should -Be 0
     }
 
+    It 'gives an owner once for an SPN that an account holds in two spellings' {
+        Set-Directory -Objects @((New-Object-Directory -Sam 'svcfarm' -Sid $sidFarm -Spns @('MSSQLSvc/x', 'mssqlsvc/X')))
+        $answer = Invoke-Directory -Names @() -Accounts @('CONTOSO\svcfarm')
+        @($answer.Others).Count | Should -Be 1
+        @($answer.Others[0].Owners) | Should -Be @('CONTOSO\svcfarm')
+    }
+
     It 'asks for no other SPN when it is told not to' {
         $objects = @((New-Object-Directory -Sam 'svcpool' -Sid $sidPool -Spns @('HTTP/portal.contoso.com', 'MSSQLSvc/x')))
         Set-Directory -Objects $objects
@@ -275,9 +282,9 @@ Describe 'Get-SPSKerberosSpnDirectory: when the directory does not answer' {
 
     It 'does not give up when a success comes between the failures' {
         Set-Directory -FailWhen { param($filter) $global:DirTest.N = 1 + [int]$global:DirTest.N; ($global:DirTest.N % 2) -eq 1 }
-        $answer = Invoke-Directory -Names @('HTTP/a.contoso.com', 'HTTP/b.contoso.com', 'HTTP/c.contoso.com', 'HTTP/d.contoso.com') -Accounts @()
+        $answer = Invoke-Directory -Names @('HTTP/a.contoso.com', 'HTTP/b.contoso.com', 'HTTP/c.contoso.com', 'HTTP/d.contoso.com', 'HTTP/e.contoso.com', 'HTTP/f.contoso.com') -Accounts @()
         $answer.Error | Should -Be ''
-        @($answer.Spn).Count | Should -Be 4
+        @($answer.Spn).Count | Should -Be 6
     }
 
     It 'gives an Error and nothing else when the directory cannot be reached at all' {
