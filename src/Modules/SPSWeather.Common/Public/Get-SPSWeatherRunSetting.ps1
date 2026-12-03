@@ -36,6 +36,11 @@
         never a server, a web application or an Office Online Server), and the checks that are turned off join the excluded names
         (OfficeOnline.<Check>). Without it the record has none of them.
 
+        .PARAMETER SearchCrawlSetting
+        The result of Get-SPSWeatherSearchCrawlSetting. Its two thresholds (SearchCrawl.StaleAfterDays, SearchCrawl.MaxContentSourcesPerType) and the
+        number of its exceptions (SearchCrawl.Exceptions, never a content source) join the thresholds of the record, and the checks that are turned
+        off join the excluded names (SearchCrawl.<Check>). Without it the record has none of them.
+
         .EXAMPLE
         $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile
     #>
@@ -67,7 +72,11 @@
 
         [Parameter()]
         [AllowNull()]
-        $OfficeOnlineSetting
+        $OfficeOnlineSetting,
+
+        [Parameter()]
+        [AllowNull()]
+        $SearchCrawlSetting
     )
 
     $definitions = @(
@@ -82,7 +91,7 @@
     $knownExclusions = @(
         'None', 'APIHttpStatus', 'SPSiteHttpStatus', 'EvtViewerStatus', 'IISW3WPStatus', 'HealthStatus', 'WSPStatus',
         'FailedTimerJob', 'TimerServiceStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus',
-        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus'
+                        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'SearchCrawlStatus'
     )
 
     $messages = New-Object -TypeName System.Collections.ArrayList
@@ -153,6 +162,11 @@
     if ($null -ne $OfficeOnlineSetting -and $null -ne $OfficeOnlineSetting.Record) {
         foreach ($property in $OfficeOnlineSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
         foreach ($off in @($OfficeOnlineSetting.Record.disabled)) { [void]$names.Add("$off") }
+    }
+
+    if ($null -ne $SearchCrawlSetting -and $null -ne $SearchCrawlSetting.Record) {
+        foreach ($property in $SearchCrawlSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
+        foreach ($off in @($SearchCrawlSetting.Record.disabled)) { [void]$names.Add("$off") }
     }
 
     return [PSCustomObject]@{

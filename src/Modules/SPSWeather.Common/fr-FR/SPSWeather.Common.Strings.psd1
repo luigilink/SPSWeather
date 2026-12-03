@@ -128,6 +128,7 @@
     Section_SPSearchLastCrawlStatus  = 'Recherche - Dernière analyse'
     Section_SPSearchCrawlLogs        = 'Recherche - Journaux d''analyse'
     Section_SPSSearchEntTopology     = 'Recherche - Topologie'
+    Section_SearchCrawlStatus        = 'Recherche - Paramètres d''analyse'
     Section_AppFabricStatus          = 'Cache distribué'
     Section_USPAudienceStatus        = 'Audiences de profils utilisateur'
     Section_IISApplicationPoolStatus = 'IIS - Pools d''applications'
