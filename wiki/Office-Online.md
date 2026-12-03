@@ -27,8 +27,9 @@ The check is **on by default** and says nothing for a farm that has no WOPI bind
 | The authentication mode of each web application | SharePoint, once for the farm (Central Administration is left out) |
 | The discovery of each Office Online Server | Each SharePoint server that has to be tested, with an HTTPS request of 15 seconds at most, as the server itself sees the Office Online Server |
 
-The address of the discovery is the one that SharePoint itself stores for the Office Online Server, and the one of its binding
-(`https://<name>/hosting/discovery`) when SharePoint has none. The discovery is read as a document: its **zones**, its **applications** and its
+The address of the discovery is the one that SharePoint itself stores for the Office Online Server. When SharePoint has none (the proof keys
+could not be read, or the key has no address), it is the one of its binding: `https://<name>/hosting/discovery`, or `http://<name>/hosting/discovery`
+when the WOPI zone is an HTTP one (`internal-http`, `external-http`), as for the bindings made with `-AllowHTTP`. The discovery is read as a document: its **zones**, its **applications** and its
 **proof key** are taken from it, and its content is not kept.
 
 ## Which servers test
@@ -48,7 +49,7 @@ A server that cannot be asked at all is shown as `Unreachable` (a failure). A fa
 |---|---|---|
 | `DiscoveryUnreachable` | Failure | A server did not get the discovery of an Office Online Server: no answer, an HTTP status other than 200, an answer that is not a discovery document, or a discovery with no application. One row for each server and each Office Online Server, with the reason. |
 | `ProofKeyMismatch` | Failure | The proof key that SharePoint holds is not the one that the Office Online Server publishes. The row shows the fingerprints of the two, and says when SharePoint holds the **previous** key of the Office Online Server. It also says when the servers tested do not get the same key from the Office Online Server (a load balancer in front of two farms, or a farm that is being rebuilt). |
-| `ZoneMismatch` | Warning | The WOPI zone of SharePoint (`Get-SPWOPIZone`) is not one of the zones that the discovery lists. |
+| `ZoneMismatch` | Warning | The WOPI zone of SharePoint (`Get-SPWOPIZone`) is not one of the zones that the discovery lists. Every server that got a list of zones is judged: one server that gets the zone does not hide another that does not, and the row names the servers that get a list without it. |
 | `OAuthOverHttp` | Warning | `AllowOAuthOverHttp` is true while the WOPI zone uses HTTPS. Microsoft documents this setting for a test with HTTP only: the tokens of OAuth can be intercepted and replayed. |
 | `ClassicAuthentication` | Warning | A web application uses classic mode authentication, and SharePoint has WOPI bindings. Office Online needs claims authentication. |
 

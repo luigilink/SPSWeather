@@ -9,12 +9,12 @@ BeforeAll {
     $script:url = 'https://oos.contoso.com/hosting/discovery'
 
     function script:New-Fact {
-        param($Server = $null, $Bindings = $null, $ProofKey = $null, [string]$ProofKeyError = '', [string]$Error = '', $OAuth = $false, $WebApplications = $null)
+        param($Server = $null, $Bindings = $null, $ProofKey = $null, [string]$ProofKeyError = '', [string]$Error = '', $OAuth = $false, $WebApplications = $null, [string]$Zone = 'external-https')
         if ($null -eq $Server) { $Server = @([PSCustomObject]@{ Name = 'WFE1'; WebApplicationOnline = $true }, [PSCustomObject]@{ Name = 'WFE2'; WebApplicationOnline = $true }, [PSCustomObject]@{ Name = 'APP1'; WebApplicationOnline = $false }) }
         if ($null -eq $Bindings) { $Bindings = @([PSCustomObject]@{ Server = 'oos.contoso.com'; Zone = 'external-https'; Count = 3 }, [PSCustomObject]@{ Server = 'oos.contoso.com'; Zone = 'internal-http'; Count = 3 }) }
         if ($null -eq $ProofKey) { $ProofKey = @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $script:url; Current = 'AAAAAAAAAAAA1111'; Old = 'BBBBBBBBBBBB2222' }) }
         if ($null -eq $WebApplications) { $WebApplications = @([PSCustomObject]@{ Name = 'SharePoint'; Claims = $true }) }
-        [PSCustomObject]@{ Farm = 'CONTENT'; Bindings = @($Bindings); Zone = 'external-https'; AllowOAuthOverHttp = $OAuth; ProofKey = @($ProofKey); ProofKeyError = $ProofKeyError; WebApplications = @($WebApplications); Server = @($Server); Error = $Error }
+        [PSCustomObject]@{ Farm = 'CONTENT'; Bindings = @($Bindings); Zone = $Zone; AllowOAuthOverHttp = $OAuth; ProofKey = @($ProofKey); ProofKeyError = $ProofKeyError; WebApplications = @($WebApplications); Server = @($Server); Error = $Error }
     }
     function script:New-Ep {
         param([string]$Endpoint = $script:url, [int]$Status = 200, [string]$Current = 'AAAAAAAAAAAA1111')
@@ -96,6 +96,35 @@ Describe 'Get-SPSOfficeOnlineStatus: what it reads' {
         $null = Invoke-Status -Fact $fact
         $endpoints = @($global:OosStatusTest.ProbeCalls[0].Endpoint | Sort-Object)
         $endpoints | Should -Be @('https://oos.contoso.com/hosting/discovery', 'https://other.contoso.com/hosting/discovery')
+    }
+
+    It 'asks for the address of the binding when the key that SharePoint holds for that Office Online Server has no usable address (<Name>)' -ForEach @(
+        @{ Name = 'an empty one'; Endpoint = '' }
+        @{ Name = 'a blank one'; Endpoint = '   ' }
+        @{ Name = 'none'; Endpoint = $null }
+    ) {
+        $fact = New-Fact -ProofKey @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $Endpoint; Current = 'X'; Old = 'Y' })
+        $null = Invoke-Status -Fact $fact
+        @($global:OosStatusTest.ProbeCalls[0].Endpoint) | Should -Be @('https://oos.contoso.com/hosting/discovery')
+    }
+
+    It 'keeps the address that SharePoint stored when it has one, whatever the WOPI zone' {
+        $fact = New-Fact -Zone 'internal-http' -ProofKey @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $script:url; Current = 'AAAAAAAAAAAA1111'; Old = 'BBBBBBBBBBBB2222' })
+        $null = Invoke-Status -Fact $fact
+        @($global:OosStatusTest.ProbeCalls[0].Endpoint) | Should -Be @($script:url)
+    }
+
+    It 'follows the WOPI zone for the address of a binding that SharePoint holds no address for: HTTP for an HTTP zone (<Zone>), HTTPS otherwise' -ForEach @(
+        @{ Zone = 'internal-http'; Scheme = 'http' }
+        @{ Zone = 'external-http'; Scheme = 'http' }
+        @{ Zone = 'EXTERNAL-HTTP'; Scheme = 'http' }
+        @{ Zone = 'internal-https'; Scheme = 'https' }
+        @{ Zone = 'external-https'; Scheme = 'https' }
+        @{ Zone = ''; Scheme = 'https' }
+    ) {
+        $fact = New-Fact -Zone $Zone -ProofKey @() -ProofKeyError 'the proof keys of SharePoint could not be read: the type was not found'
+        $null = Invoke-Status -Fact $fact
+        @($global:OosStatusTest.ProbeCalls[0].Endpoint) | Should -Be @("${Scheme}://oos.contoso.com/hosting/discovery")
     }
 
     It 'reads nothing more than SharePoint when there is no WOPI binding: no session to a server' {

@@ -154,14 +154,21 @@
         }
     }
 
-    # The zone of SharePoint must be one that the Office Online Server answers for
+    # The zone of SharePoint must be one that the Office Online Server answers for, for every server that got a list of zones
     if ($zone.Length -gt 0) {
         foreach ($group in @($good | Group-Object -Property { $_.Url.ToLowerInvariant() })) {
-            $zones = @($group.Group | ForEach-Object -Process { $_.Zones } | Where-Object -FilterScript { $_ } | Select-Object -Unique)
-            if ($zones.Count -eq 0 -or @($zones | Where-Object -FilterScript { Test-SameText -Left $_ -Right $zone }).Count -gt 0) { continue }
-            Add-Finding -Check 'ZoneMismatch' -Severity 'warn' -ServerName '' -Target $group.Group[0].Name `
-                -Detail "SharePoint uses the WOPI zone $zone; the Office Online Server at $($group.Group[0].Url) answers for $($zones -join ', ')." `
-                -Recommendation 'The zone of the SharePoint farm must be one of the zones that the Office Online Server answers for, or it does not find the addresses to use. Change the zone of SharePoint (Get-SPWOPIZone, Set-SPWOPIZone) or the one of the Office Online Server farm (Set-OfficeWebAppsFarm).'
+            $listed = @($group.Group | Where-Object -FilterScript { @($_.Zones).Count -gt 0 })
+            $without = @($listed | Where-Object -FilterScript { @($_.Zones | Where-Object -FilterScript { Test-SameText -Left $_ -Right $zone }).Count -eq 0 })
+            if ($without.Count -eq 0) { continue }
+            $zones = @($without | ForEach-Object -Process { $_.Zones } | Select-Object -Unique)
+            $detail = "SharePoint uses the WOPI zone $zone; the Office Online Server at $($group.Group[0].Url) answers for $($zones -join ', ')"
+            $recommendation = 'The zone of the SharePoint farm must be one of the zones that the Office Online Server answers for, or it does not find the addresses to use. Change the zone of SharePoint (Get-SPWOPIZone, Set-SPWOPIZone) or the one of the Office Online Server farm (Set-OfficeWebAppsFarm).'
+            if ($without.Count -lt $listed.Count) {
+                $detail += " when asked from $(@($without | ForEach-Object -Process { $_.Server } | Select-Object -Unique) -join ', '), not from every server tested."
+                $recommendation += ' The other servers tested got the zone: look at what is different on the servers listed (name resolution, a proxy, the node of a load balancer that answers).'
+            }
+            else { $detail += '.' }
+            Add-Finding -Check 'ZoneMismatch' -Severity 'warn' -ServerName '' -Target $group.Group[0].Name -Detail $detail -Recommendation $recommendation
         }
     }
 

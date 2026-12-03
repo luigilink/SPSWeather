@@ -196,9 +196,35 @@ Describe 'Get-SPSOfficeOnlineRow: the zone' {
         (Get-Rows -Fact (New-Fact -Zone 'internal-https') -Probe @((New-Probe -Endpoints @((New-Ep -Zones @()))))).Count | Should -Be 0
     }
 
-    It 'takes the zones of every server that read the discovery' {
+    It 'judges each server: one that gets the zone does not hide one that does not, and the row names the servers that do not' {
         $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Zones @('internal-http')))), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Zones @('internal-https')))))
-        (Get-Rows -Fact (New-Fact -Zone 'internal-https') -Probe $probe).Count | Should -Be 0
+        $rows = Get-Rows -Fact (New-Fact -Zone 'internal-https') -Probe $probe
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'ZoneMismatch'
+        $rows[0].Server | Should -Be ''
+        $rows[0].Target | Should -Be 'oos.contoso.com'
+        $rows[0].Detail | Should -Match 'SRVWFE1'
+        $rows[0].Detail | Should -Match 'internal-http'
+        $rows[0].Detail | Should -Not -Match 'SRVWFE2'
+        $rows[0].Detail | Should -Match 'answers for internal-http when asked from SRVWFE1, not from every server tested\.$'
+    }
+
+    It 'names no server when none of the servers that read the zones gets the zone of SharePoint' {
+        $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Zones @('internal-http')))), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Zones @('external-http', 'internal-http')))))
+        $rows = Get-Rows -Fact (New-Fact -Zone 'internal-https') -Probe $probe
+        $rows.Count | Should -Be 1
+        $rows[0].Detail | Should -Match 'external-http'
+        $rows[0].Detail | Should -Not -Match 'SRVWFE'
+        $rows[0].Detail | Should -Not -Match 'every server'
+    }
+
+    It 'leaves out a server whose discovery lists no zone: it says nothing, for or against' {
+        $silent = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Zones @()))), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Zones @('internal-https')))))
+        (Get-Rows -Fact (New-Fact -Zone 'internal-https') -Probe $silent).Count | Should -Be 0
+        $against = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Zones @()))), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Zones @('internal-http')))))
+        $rows = Get-Rows -Fact (New-Fact -Zone 'internal-https') -Probe $against
+        $rows.Count | Should -Be 1
+        $rows[0].Detail | Should -Not -Match 'every server'
     }
 }
 

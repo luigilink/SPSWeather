@@ -98,9 +98,11 @@
         foreach ($stored in @($fact.ProofKey | Where-Object -FilterScript { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace("$($_.Endpoint)") })) {
             if (@($endpoints | Where-Object -FilterScript { $_ -ieq "$($stored.Endpoint)" }).Count -eq 0) { [void]$endpoints.Add("$($stored.Endpoint)") }
         }
+        # Bindings created with -AllowHTTP read the discovery over HTTP: the WOPI zone tells which one SharePoint uses
+        $scheme = if ("$($fact.Zone)".Trim() -match '-http$') { 'http' } else { 'https' }
         foreach ($name in @($fact.Bindings | ForEach-Object -Process { "$($_.Server)".Trim() } | Where-Object -FilterScript { $_ } | Select-Object -Unique)) {
-            $known = @($fact.ProofKey | Where-Object -FilterScript { $null -ne $_ -and "$($_.Server)".Trim() -ieq $name }).Count -gt 0
-            if (-not $known) { [void]$endpoints.Add("https://$name/hosting/discovery") }
+            $known = @($fact.ProofKey | Where-Object -FilterScript { $null -ne $_ -and "$($_.Server)".Trim() -ieq $name -and -not [string]::IsNullOrWhiteSpace("$($_.Endpoint)") }).Count -gt 0
+            if (-not $known) { [void]$endpoints.Add("${scheme}://$name/hosting/discovery") }
         }
 
         foreach ($spServer in @($Servers)) {
