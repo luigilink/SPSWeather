@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Offline documentation in the release package, for the servers without Internet access.** The servers that run SPSWeather often cannot reach the wiki
+  on GitHub. The package (`SPSWeather-vX.Y.Z.zip`) now holds an HTML copy of the wiki, one page per wiki page with the menu of the wiki on each of them
+  and the version of the release, in `docs\` (open `docs\index.html`), and a `README.html` next to `SPSWeather.ps1` that gives the version and opens it
+  with a double click. The pages need no network (no script, no web font, no CDN; the `https://` links to GitHub only work with a connection). They are
+  generated from `wiki/` when the release is built, so the wiki stays the only source. A new check (`docs.yml`) builds the pages and the package on every
+  pull request that touches the wiki, and fails on a missing page, a broken link or anchor, or a resource that needs the network. The *Release process*
+  wiki page says how it is built and how to build it by hand (#157).
+
 - **Office Online Server: check the link between SharePoint and the Office Online Server.** SharePoint opens the documents in the browser through
   an Office Online Server farm, and two things tie the farms together: the **discovery** that the Office Online Server publishes (SharePoint binds the
   file types to its applications with it) and the **proof key** that signs its requests (SharePoint checks the signature of each one). When one of

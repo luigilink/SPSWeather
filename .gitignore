@@ -11,3 +11,7 @@ coverage.xml
 # Real environment configs live in src/Config; only *.example.psd1 templates are tracked
 src/Config/*.psd1
 !src/Config/*.example.psd1
+
+# Offline documentation generated at release time from wiki/ (see wiki/Release-Process.md)
+src/docs/
+src/README.html

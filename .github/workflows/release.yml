@@ -1,7 +1,8 @@
 # This is the SPSWeather CI Release workflow to create release from tag push.
 # Triggered by pushing a v* tag (e.g. v2.0.0). Packages the contents of the
 # src/ folder into a ZIP (so the archive extracts straight to Config/, Modules/
-# and SPSWeather.ps1, with no src/ wrapper) and publishes a GitHub Release using
+# and SPSWeather.ps1, with no src/ wrapper), after building the offline documentation
+# (README.html and docs/) into it, and publishes a GitHub Release using
 # RELEASE-NOTES.md as the body.
 
 name: SPSWeather CI Release
@@ -23,6 +24,14 @@ jobs:
       - name: Checkout code
         id: checkout_code
         uses: actions/checkout@v7
+      # Generate the offline documentation from wiki/ into src/ (README.html and docs/) so that it ships in the ZIP
+      - name: Build offline documentation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc
+          .github/scripts/build-offline-docs.sh src "${{ github.ref_name }}"
+          python3 .github/scripts/check-offline-docs.py src wiki
+        shell: bash
       # Create a ZIP file with project name and tag version
       - name: Create ZIP file of src contents
         run: |
