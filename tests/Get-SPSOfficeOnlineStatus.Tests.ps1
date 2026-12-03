@@ -76,6 +76,21 @@ Describe 'Get-SPSOfficeOnlineStatus: what it reads' {
         @($global:OosStatusTest.ProbeCalls | ForEach-Object -Process { $_.Server }) | Should -Be @('WFE2.contoso.com')
     }
 
+    It 'never asks a server that SharePoint does not list, even when every server is asked' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ AllServers = $true } }
+        $rows = Invoke-Status -Setting $setting -Servers @('WFE2', 'GHOST')
+        @($global:OosStatusTest.ProbeCalls | ForEach-Object -Process { $_.Server }) | Should -Be @('WFE2.contoso.com')
+        $rows.Count | Should -Be 0
+    }
+
+    It 'asks for an address once, however many keys SharePoint holds for it and whatever its case' {
+        $fact = New-Fact -ProofKey @(
+            [PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $script:url; Current = 'AAAAAAAAAAAA1111'; Old = 'BBBBBBBBBBBB2222' }
+            [PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $script:url.ToUpperInvariant(); Current = 'AAAAAAAAAAAA1111'; Old = 'BBBBBBBBBBBB2222' })
+        $null = Invoke-Status -Fact $fact
+        @($global:OosStatusTest.ProbeCalls[0].Endpoint).Count | Should -Be 1
+    }
+
     It 'asks for the address of the binding when SharePoint has no key for that Office Online Server, once for the two zones' {
         $fact = New-Fact -ProofKey @([PSCustomObject]@{ Server = 'other.contoso.com'; Endpoint = 'https://other.contoso.com/hosting/discovery'; Current = 'X'; Old = 'Y' })
         $null = Invoke-Status -Fact $fact

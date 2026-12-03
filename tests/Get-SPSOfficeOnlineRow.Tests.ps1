@@ -161,6 +161,7 @@ Describe 'Get-SPSOfficeOnlineRow: the proof key' {
         @{ Name = 'no key stored for that server'; Fact = @{ ProofKey = @([PSCustomObject]@{ Server = 'another.contoso.com'; Endpoint = 'https://another.contoso.com/hosting/discovery'; Current = 'AAAA'; Old = '' }) }; Ep = @{} }
         @{ Name = 'the internal type was not found'; Fact = @{ ProofKey = @(); ProofKeyError = 'the type of the proof keys was not found' }; Ep = @{ Current = 'ZZZZ' } }
         @{ Name = 'the discovery has no proof key'; Fact = @{}; Ep = @{ Current = ''; Old = '' } }
+        @{ Name = 'the keys could not be read, whatever was returned with the error'; Fact = @{ ProofKey = @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = 'https://oos.contoso.com/hosting/discovery'; Current = 'DDDD'; Old = '' }); ProofKeyError = 'the proof keys of SharePoint could not be read' }; Ep = @{} }
     ) {
         $fact = New-Fact @Fact
         (Get-Rows -Fact $fact -Probe @((New-Probe -Endpoints @((New-Ep @Ep))))).Count | Should -Be 0
@@ -264,6 +265,12 @@ Describe 'Get-SPSOfficeOnlineRow: the setting' {
         @($setting.Messages).Count | Should -Be 0
         $probe = @((New-Probe -Server 'SRVWFE1'), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Status 503))))
         (Get-Rows -Probe $probe -Setting $setting).Count | Should -Be $Left
+    }
+
+    It 'matches an exception by the short name of the server, whether SharePoint lists its servers with their domain or not' {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = 'DiscoveryUnreachable'; Server = 'srvwfe2' }) } }
+        $probe = @((New-Probe -Server 'SRVWFE1'), (New-Probe -Server 'SRVWFE2.contoso.com' -Endpoints @((New-Ep -Status 503))))
+        (Get-Rows -Probe $probe -Setting $setting).Count | Should -Be 0
     }
 
     It 'takes an exception on a web application, and one on a server does not touch a row of the farm' {
