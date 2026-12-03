@@ -45,6 +45,7 @@
         'Get-SPSWeatherEventLogSetting'
         'Get-SPSWeatherHistory'
         'Get-SPSWeatherIisDriftSetting'
+        'Get-SPSWeatherKerberosSpnSetting'
         'Get-SPSWeatherLimitSetting'
         'Get-SPSWeatherOfficeOnlineSetting'
         'Get-SPSWeatherRunSetting'
