@@ -4,11 +4,13 @@
         Asks the global catalog who holds the SPNs that SharePoint serves, and what the accounts of the farm hold.
 
         .DESCRIPTION
-        One read-only remote call, run on the farm entry point with the account of the run (LDAP on the global catalog of the forest, from a
-        SharePoint server: no setspn.exe and no right on the directory beyond reading). It gathers facts only, never a judgement (that is
+        One read-only remote call, run on the farm entry point with the account of the run (LDAP on the global catalog of the whole forest,
+        from the root of the GC namespace and not from one domain, from a SharePoint server: no setspn.exe and no right on the directory beyond
+        reading). It gathers facts only, never a judgement (that is
         Get-SPSKerberosSpnRow). In this order, so that a limit leaves out the least useful:
-        1. each account of the farm (DOMAIN\name): found by its SID when Windows can translate the name, else by its name; it gives Found,
-           the SID and the SPNs that it holds;
+        1. each account of the farm (DOMAIN\name): found by its SID when Windows can translate the name, else by its name in its own domain
+           (the domain of the account asked for, so that an account of the same name in another domain is never taken for it); it gives
+           Found, the SID and the SPNs that it holds, and an Error when the account could not be identified without doubt;
         2. each name that SharePoint serves (HTTP/<host>): the accounts that hold it (Sam, Domain, Sid, Class);
         3. each SPN that an account of the farm holds and that SharePoint does not serve, once each: its Owners (the accounts of the farm
            that hold it) and every account that holds it. NoOthers leaves this step out.
@@ -146,19 +148,30 @@
                 return [PSCustomObject]@{ Sam = $Object.Sam; Domain = $Object.Domain; Sid = $Object.Sid; Class = $Object.Class }
             }
 
-            $rootDse = New-Object -TypeName System.DirectoryServices.DirectoryEntry -ArgumentList 'LDAP://RootDSE'
-            $root = "$($rootDse.Properties['rootDomainNamingContext'][0])"
-            if ([string]::IsNullOrEmpty($root)) { throw 'the root of the forest was not found' }
-            $catalog = New-Object -TypeName System.DirectoryServices.DirectoryEntry -ArgumentList "GC://$root"
+            # The root of the GC namespace covers every domain of the forest, other trees included; the DN of a domain would not
+            $catalogNamespace = New-Object -TypeName System.DirectoryServices.DirectoryEntry -ArgumentList 'GC:'
+            $catalog = @($catalogNamespace.Children)[0]
+            if ($null -eq $catalog) { throw 'no global catalog was found' }
 
             $accounts = New-Object -TypeName System.Collections.ArrayList
             foreach ($name in @($params.Accounts | Where-Object -FilterScript { -not [System.String]::IsNullOrWhiteSpace("$_") })) {
                 $sid = ''
                 try { $sid = (New-Object -TypeName System.Security.Principal.NTAccount -ArgumentList $name).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $sid = '' }
                 $sam = if ($name.Contains('\')) { $name.Substring($name.IndexOf('\') + 1) } else { $name }
+                $domainName = if ($name.Contains('\')) { $name.Substring(0, $name.IndexOf('\')) } else { '' }
                 $answer = if ($sid) { Search-Directory -Filter "(objectSid=$sid)" } else { Search-Directory -Filter "(sAMAccountName=$(Format-LdapValue -Text $sam))" }
                 if ($null -eq $answer) { continue }
                 $object = @($answer.Objects)[0]
+                $identityError = ''
+                if (-not $sid -and $answer.Error -eq '' -and @($answer.Objects).Count -gt 0) {
+                    # A name is only unique in its domain: the account is the one whose domain starts with the domain asked for, if there is only one
+                    $inDomain = @($answer.Objects | Where-Object -FilterScript { $domainName -eq '' -or (($_.Domain -split '\.')[0] -ieq $domainName) })
+                    if ($inDomain.Count -eq 1) { $object = $inDomain[0] }
+                    else {
+                        $object = $null
+                        $identityError = "the account $name could not be identified: Windows could not translate it and the directory has $(@($answer.Objects).Count) account(s) named $sam, $($inDomain.Count) of them in the domain $domainName"
+                    }
+                }
                 $accountSpns = @()
                 if ($null -ne $object) { $accountSpns = @($object.Spns | Where-Object -FilterScript { $_ }) }
                 [void]$accounts.Add([PSCustomObject]@{
@@ -166,7 +179,7 @@
                         Sid     = $(if ($null -ne $object) { $object.Sid } else { '' })
                         Found   = ($null -ne $object)
                         Spns    = @($accountSpns)
-                        Error   = $answer.Error
+                        Error   = $(if ($answer.Error) { $answer.Error } else { $identityError })
                     })
             }
 

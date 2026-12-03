@@ -58,6 +58,11 @@ Describe 'Get-SPSWeatherKerberosSpnSetting: MaxQueries' {
         @{ Name = 'zero'; Raw = 0 }
         @{ Name = 'negative'; Raw = -5 }
         @{ Name = 'a fraction'; Raw = 20.5 }
+        @{ Name = 'a huge number'; Raw = 1e100 }
+        @{ Name = 'a huge negative number'; Raw = -1e100 }
+        @{ Name = 'infinity'; Raw = [double]::PositiveInfinity }
+        @{ Name = 'a huge decimal'; Raw = [decimal]::MaxValue }
+        @{ Name = 'a number beyond a long, as text'; Raw = '99999999999999999999' }
         @{ Name = 'text'; Raw = 'many' }
         @{ Name = 'null'; Raw = $null }
         @{ Name = 'a boolean'; Raw = $true }
@@ -215,6 +220,9 @@ Describe 'Get-SPSWeatherKerberosSpnSetting: the block itself' {
                 @{ KerberosSpn = @{ Exceptions = @(@{ Check = 'SpnMissing'; Spn = $null }) } }
                 @{ KerberosSpn = @{ Exceptions = @($null) } }
                 @{ KerberosSpn = @{ MaxQueries = [double]::NaN } }
+                @{ KerberosSpn = @{ MaxQueries = 1e100 } }
+                @{ KerberosSpn = @{ MaxQueries = [double]::NegativeInfinity } }
+                @{ KerberosSpn = @{ MaxQueries = [decimal]::MinValue } }
                 'text'
                 42
             )) {

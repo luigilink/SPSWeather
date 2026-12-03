@@ -130,7 +130,7 @@ Describe 'Get-SPSKerberosSpnRow: SpnMissing' {
         Get-Severity -Row $row | Should -Be 'warn'
         $row.Detail | Should -Match 'HTTP/portal\.contoso\.com'
         $row.Detail | Should -Match 'Default'
-        $row.Recommendation | Should -Match 'setspn -S HTTP/portal\.contoso\.com CONTOSO\\svcpool'
+        $row.Recommendation | Should -Match 'setspn -S HTTP/portal\.contoso\.com "CONTOSO\\svcpool"'
         $row.Recommendation | Should -Match 'NTLM'
     }
 
@@ -152,8 +152,8 @@ Describe 'Get-SPSKerberosSpnRow: SpnOnOtherAccount' {
         $row.Account | Should -Be 'CONTOSO\svcpool'
         $row.Detail | Should -Match 'svcother'
         $row.Detail | Should -Match 'contoso\.com'
-        $row.Recommendation | Should -Match 'setspn -D HTTP/portal\.contoso\.com svcother'
-        $row.Recommendation | Should -Match 'setspn -S HTTP/portal\.contoso\.com CONTOSO\\svcpool'
+        $row.Recommendation | Should -Match 'setspn -D HTTP/portal\.contoso\.com "contoso\.com\\svcother"'
+        $row.Recommendation | Should -Match 'setspn -S HTTP/portal\.contoso\.com "CONTOSO\\svcpool"'
     }
 
     It 'names every account that holds it' {
@@ -170,7 +170,20 @@ Describe 'Get-SPSKerberosSpnRow: SpnOnOtherAccount' {
         $rows = Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam $Sam -Domain 'fabrikam.com' -Sid $Sid)))))
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'SpnOnOtherAccount'
-        $rows[0].Detail | Should -Match 'fabrikam\.com'
+        $rows[0].Detail | Should -Match 'svcpool \(fabrikam\.com\)'
+    }
+
+    It 'gives the removal command with the domain of the account and quotes, and none for an account whose domain it does not know' {
+        $known = Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'svcother' -Domain 'fabrikam.com' -Sid $script:sidOther)))))
+        $known[0].Recommendation | Should -Match 'setspn -D HTTP/portal\.contoso\.com "fabrikam\.com\\svcother"'
+        $unknown = Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'svcother' -Domain '' -Sid $script:sidOther)))))
+        $unknown[0].Check | Should -Be 'SpnOnOtherAccount'
+        $unknown[0].Recommendation | Should -Not -Match 'setspn -D'
+        $unknown[0].Recommendation | Should -Match 'setspn -Q HTTP/portal\.contoso\.com'
+        $noName = Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam '' -Domain 'contoso.com' -Sid $script:sidOther), (New-Holder)))))
+        $noName[0].Check | Should -Be 'SpnDuplicate'
+        $noName[0].Recommendation | Should -Not -Match 'setspn -D'
+        $noName[0].Recommendation | Should -Match 'setspn -Q'
     }
 }
 
@@ -185,9 +198,9 @@ Describe 'Get-SPSKerberosSpnRow: SpnDuplicate' {
         Get-Severity -Row $row | Should -Be 'fail'
         $row.Account | Should -Be 'CONTOSO\svcpool'
         $row.Detail | Should -Match 'svcother'
-        $row.Recommendation | Should -Match 'setspn -D HTTP/portal\.contoso\.com svcother'
+        $row.Recommendation | Should -Match 'setspn -D HTTP/portal\.contoso\.com "contoso\.com\\svcother"'
         $row.Recommendation | Should -Match 'setspn -X'
-        $row.Recommendation | Should -Not -Match 'setspn -D HTTP/portal\.contoso\.com svcpool'
+        $row.Recommendation | Should -Not -Match 'setspn -D HTTP/portal\.contoso\.com "[^"]*svcpool"'
     }
 }
 
@@ -197,21 +210,29 @@ Describe 'Get-SPSKerberosSpnRow: which account is the same one' {
         (Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @($holder))))).Count | Should -Be 0
     }
 
-    It 'falls back to the name, whatever the case, when a side has no SID (<Name>)' -ForEach @(
-        @{ Name = 'the holder'; HolderSid = ''; AccountSid = 'S-1-5-21-1111111111-2222222222-3333333333-1101' }
-        @{ Name = 'the account of the pool'; HolderSid = 'S-1-5-21-1111111111-2222222222-3333333333-1101'; AccountSid = '' }
-        @{ Name = 'both'; HolderSid = ''; AccountSid = '' }
+    It 'does not guess when a side has no SID, whatever the names, and says what it could not tell (<Name>)' -ForEach @(
+        @{ Name = 'the holder, with the same name'; HolderSid = ''; HolderSam = 'svcpool'; AccountSid = 'S-1-5-21-1111111111-2222222222-3333333333-1101'; Where = 'holder' }
+        @{ Name = 'the holder, with another name'; HolderSid = ''; HolderSam = 'svcother'; AccountSid = 'S-1-5-21-1111111111-2222222222-3333333333-1101'; Where = 'holder' }
+        @{ Name = 'the account of the pool'; HolderSid = 'S-1-5-21-1111111111-2222222222-3333333333-1101'; HolderSam = 'svcpool'; AccountSid = ''; Where = 'account' }
+        @{ Name = 'both'; HolderSid = ''; HolderSam = 'svcpool'; AccountSid = ''; Where = 'account' }
     ) {
-        $dir = New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'SVCPOOL' -Sid $HolderSid)))) -Accounts @((New-DirAccount -Sid $AccountSid))
-        (Get-Rows -Directory $dir).Count | Should -Be 0
-    }
-
-    It 'does not take another name for the same account when no SID can tell' {
-        $dir = New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'svcother' -Sid '')))) -Accounts @((New-DirAccount -Sid ''))
+        $dir = New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam $HolderSam -Sid $HolderSid)))) -Accounts @((New-DirAccount -Sid $AccountSid))
         $rows = Get-Rows -Directory $dir
         $rows.Count | Should -Be 1
-        $rows[0].Check | Should -Be 'SpnOnOtherAccount'
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'SID'
+        $rows[0].Detail | Should -Not -Match 'setspn'
+        $rows[0].WebApplication | Should -Be $(if ($Where -eq 'account') { 'Intranet' } else { '' })
     }
+
+    It 'does not guess either when the SID of the account of the pool is not known at all, because the directory never gave the account' {
+        $dir = New-Dir -Accounts @((New-DirAccount -Account 'CONTOSO\svcfarm' -Sid $script:sidFarm))
+        $rows = Get-Rows -Directory $dir
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'no SID is known for the account CONTOSO\\svcpool'
+    }
+
 
     It 'counts an account that the directory gave twice once' {
         (Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder), (New-Holder)))))).Count | Should -Be 0
@@ -278,6 +299,13 @@ Describe 'Get-SPSKerberosSpnRow: SpnDuplicateUnused' {
         $row.Detail | Should -Match 'does not serve'
     }
 
+    It 'tells an account of another domain with the same name from the account of the farm by their SIDs' {
+        $other = New-Other -Owners @('CONTOSO\svcfarm') -Holders @((New-Holder -Sam 'svcfarm' -Sid $script:sidFarm), (New-Holder -Sam 'svcfarm' -Domain 'fabrikam.com' -Sid $script:sidOther))
+        $rows = Get-Rows -Directory (New-Dir -Others @($other))
+        $rows.Count | Should -Be 1
+        $rows[0].Detail | Should -Match 'also registered on svcfarm \(fabrikam\.com\)'
+    }
+
     It 'says nothing when only the account of the farm holds it' {
         $other = New-Other -Holders @((New-Holder -Sam 'svcfarm' -Sid $script:sidFarm))
         (Get-Rows -Directory (New-Dir -Others @($other))).Count | Should -Be 0
@@ -306,6 +334,39 @@ Describe 'Get-SPSKerberosSpnRow: SpnDuplicateUnused' {
 }
 
 Describe 'Get-SPSKerberosSpnRow: NotChecked' {
+    It 'says that the SPNs of an account of the farm could not be read, with the account and the reason, and keeps the other rows' {
+        $accounts = @((New-DirAccount), (New-DirAccount -Account 'CONTOSO\svcfarm' -Sid '' -Found $false -Error 'the query timed out'))
+        $rows = Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @())) -Accounts $accounts)
+        @($rows | ForEach-Object -Process { $_.Check } | Sort-Object) | Should -Be @('NotChecked', 'SpnMissing')
+        $notChecked = $rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }
+        $notChecked.WebApplication | Should -Be ''
+        $notChecked.Detail | Should -Match 'CONTOSO\\svcfarm'
+        $notChecked.Detail | Should -Match 'timed out'
+        $notChecked.Recommendation | Should -Not -Be ''
+        Get-Severity -Row $notChecked | Should -Be 'warn'
+    }
+
+    It 'says it too when an account of the farm is not in the directory, and not twice for the account of a web application that is said already' {
+        $accounts = @((New-DirAccount), (New-DirAccount -Account 'CONTOSO\svcfarm' -Sid '' -Found $false))
+        $rows = Get-Rows -Directory (New-Dir -Accounts $accounts)
+        $rows.Count | Should -Be 1
+        $rows[0].Detail | Should -Match 'CONTOSO\\svcfarm'
+        $rows[0].Detail | Should -Match 'not found'
+        $fact = New-Fact -WebApplications @((New-WebApp -Name 'Intranet'))
+        $gone = @((New-DirAccount -Found $false -Sid ''), (New-DirAccount -Account 'CONTOSO\svcfarm' -Sid $script:sidFarm))
+        $perApp = Get-Rows -Fact $fact -Directory (New-Dir -Accounts $gone)
+        $perApp.Count | Should -Be 1
+        $perApp[0].WebApplication | Should -Be 'Intranet'
+    }
+
+    It 'gives the reason that the directory gave when the account of a web application could not be identified' {
+        $accounts = @((New-DirAccount -Found $false -Sid '' -Error 'the account CONTOSO\svcpool could not be identified: it is held twice'))
+        $rows = Get-Rows -Directory (New-Dir -Accounts $accounts)
+        $rows.Count | Should -Be 1
+        $rows[0].WebApplication | Should -Be 'Intranet'
+        $rows[0].Detail | Should -Match 'could not be identified'
+    }
+
     It 'is the only row, a warning and never a failure, when the directory could not be read at all' {
         $rows = Get-Rows -Directory (New-Dir -Spn @() -Accounts @() -Error 'the global catalog does not answer')
         $rows.Count | Should -Be 1

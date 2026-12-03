@@ -20,7 +20,11 @@
         NotChecked (warning): the directory could not be read, or not for every name, or the account of a web application cannot be looked
         up. It says what was not checked and cannot be turned off: what could not be read is never reported as having no problem.
 
-        An account is the same one by its SID when both sides have one, else by its name. A name is HTTP/<host name> in lower case.
+        An account is the same one by its SID, and only by its SID: a name is only unique in its domain, so when a side has no SID the
+        judgement does not guess, and says in a NotChecked row what it could not tell. A name is HTTP/<host name> in lower case. The
+        commands that a recommendation gives are quoted and name the account with its domain (setspn accepts DOMAIN\name and
+        <DNS domain>\name); for an account whose domain is not known the recommendation says how to find it (setspn -Q) and gives no
+        removal command.
 
         The configuration turns checks off (Disabled) and excludes rows (Exceptions, by SPN and web application). Every row has the same
         columns. The rows are sorted by severity, then by check, web application and SPN.
@@ -75,12 +79,6 @@
         return $property.Value
     }
     function Test-SameText { param($Left, $Right) return ("$Left".Trim() -ieq "$Right".Trim()) }
-    function Get-SamName {
-        param([string]$Account)
-        $slash = $Account.IndexOf('\')
-        if ($slash -ge 0) { return $Account.Substring($slash + 1).Trim() }
-        return $Account.Trim()
-    }
     # A domain account is DOMAIN\name; the accounts that Windows gives to a service, or none, have no SPN of their own
     function Test-DomainAccount {
         param([string]$Account)
@@ -113,10 +111,9 @@
         return , $list
     }
     function Test-SameAccount {
-        param($Holder, [string]$Account, [string]$AccountSid)
+        param($Holder, [string]$AccountSid)
         $holderSid = "$(Get-Value -Object $Holder -Name 'Sid')".Trim()
-        if ($holderSid.Length -gt 0 -and $AccountSid.Length -gt 0) { return ($holderSid -ieq $AccountSid) }
-        return (Test-SameText -Left (Get-Value -Object $Holder -Name 'Sam') -Right (Get-SamName -Account $Account))
+        return ($holderSid -ieq $AccountSid)
     }
 
     $findings = New-Object -TypeName System.Collections.ArrayList
@@ -180,6 +177,7 @@
 
         # The web applications whose account cannot be looked up are said once, and their names are not judged
         $skipped = @{}
+        $skippedAccounts = @{}
         foreach ($app in $applications) {
             if (-not (Test-DomainAccount -Account $app.Account)) {
                 $shown = if ($app.Account.Length -gt 0) { $app.Account } else { 'no account' }
@@ -187,14 +185,25 @@
                     -Detail "The application pool of the web application runs as $shown, which is not a domain account: its SPNs were not checked." `
                     -Recommendation 'Kerberos for a web application is set on the domain account that runs its application pool. Run the pool as a domain account (a managed account), or turn the check off for this web application with an exception.'
                 $skipped[$app.Name] = $true
+                $skippedAccounts[$app.Account.ToLowerInvariant()] = $true
                 continue
             }
             $known = $byAccount[$app.Account.ToLowerInvariant()]
+            $knownWhy = "$(Get-Value -Object $known -Name 'Error')"
             if ($null -ne $known -and (Get-Value -Object $known -Name 'Found') -eq $false) {
-                Add-Finding -Check 'NotChecked' -Severity 'warn' -WebApplication $app.Name -Spn '' -Account $app.Account `
-                    -Detail "The account $($app.Account) of the application pool was not found in the directory: the SPNs of the web application were not checked." `
+                $detail = if ($knownWhy.Length -gt 0) { "The account $($app.Account) of the application pool could not be looked up in the directory ($knownWhy): the SPNs of the web application were not checked." }
+                else { "The account $($app.Account) of the application pool was not found in the directory: the SPNs of the web application were not checked." }
+                Add-Finding -Check 'NotChecked' -Severity 'warn' -WebApplication $app.Name -Spn '' -Account $app.Account -Detail $detail `
                     -Recommendation 'Check that the account exists and that the domain it belongs to is reachable from the SharePoint servers (a trusted domain without a global catalog, or a local account).'
                 $skipped[$app.Name] = $true
+                $skippedAccounts[$app.Account.ToLowerInvariant()] = $true
+            }
+            elseif ($null -ne $known -and "$(Get-Value -Object $known -Name 'Sid')".Trim().Length -eq 0) {
+                Add-Finding -Check 'NotChecked' -Severity 'warn' -WebApplication $app.Name -Spn '' -Account $app.Account `
+                    -Detail "The SID of the account $($app.Account) of the application pool could not be read from the directory: the SPNs of the web application were not checked, since an account is only told from another by its SID." `
+                    -Recommendation 'Check that the account can be read in the global catalog from the SharePoint server that reads it.'
+                $skipped[$app.Name] = $true
+                $skippedAccounts[$app.Account.ToLowerInvariant()] = $true
             }
         }
 
@@ -214,26 +223,44 @@
             $accountEntry = $byAccount[$item.Account.ToLowerInvariant()]
             $accountSid = "$(Get-Value -Object $accountEntry -Name 'Sid')".Trim()
             $holders = Get-Holders -Raw (Get-Value -Object $entry -Name 'Holders')
-            $mine = @($holders | Where-Object -FilterScript { Test-SameAccount -Holder $_ -Account $item.Account -AccountSid $accountSid })
-            $others = @($holders | Where-Object -FilterScript { -not (Test-SameAccount -Holder $_ -Account $item.Account -AccountSid $accountSid) })
+            # Without the SID of a holder, or of the account of the pool, nobody can tell whether they are the same account
+            $noSid = @($holders | Where-Object -FilterScript { "$(Get-Value -Object $_ -Name 'Sid')".Trim().Length -eq 0 })
+            if ($accountSid.Length -eq 0 -or $noSid.Count -gt 0) {
+                if ($unchecked -notcontains $item.Spn) { [void]$unchecked.Add($item.Spn) }
+                $missing = if ($noSid.Count -gt 0) { "the directory gave no SID for $(Get-HolderLabel -Holder $noSid[0])" } else { "no SID is known for the account $($item.Account)" }
+                if ($reasons -notcontains $missing) { [void]$reasons.Add($missing) }
+                continue
+            }
+            $mine = @($holders | Where-Object -FilterScript { Test-SameAccount -Holder $_ -AccountSid $accountSid })
+            $others = @($holders | Where-Object -FilterScript { -not (Test-SameAccount -Holder $_ -AccountSid $accountSid) })
             $where = "the web application '$($item.WebApplication)' (zone $($item.Zones -join ', '))"
             $otherLabels = @($others | ForEach-Object -Process { Get-HolderLabel -Holder $_ }) -join ', '
-            $removals = @($others | ForEach-Object -Process { "setspn -D $($item.Spn) $("$(Get-Value -Object $_ -Name 'Sam')")" }) -join '; '
+            $removeCommands = New-Object -TypeName System.Collections.ArrayList
+            $unknownHolder = $false
+            foreach ($holder in $others) {
+                $holderDomain = "$(Get-Value -Object $holder -Name 'Domain')".Trim()
+                $holderSam = "$(Get-Value -Object $holder -Name 'Sam')".Trim()
+                if ($holderDomain.Length -gt 0 -and $holderSam.Length -gt 0) { [void]$removeCommands.Add("setspn -D $($item.Spn) `"$holderDomain\$holderSam`"") }
+                else { $unknownHolder = $true }
+            }
+            $removals = $removeCommands -join '; '
+            $findIt = if ($unknownHolder) { "Find the account that holds the name with setspn -Q $($item.Spn) before removing it." } else { '' }
+            $registerCommand = "setspn -S $($item.Spn) `"$($item.Account)`""
 
             if ($holders.Count -eq 0) {
                 Add-Finding -Check 'SpnMissing' -Severity 'warn' -WebApplication $item.WebApplication -Spn $item.Spn -Account $item.Account `
                     -Detail "$($item.Spn) is registered on no account, and $where serves it with the application pool account $($item.Account)." `
-                    -Recommendation "Without it the clients fall back to NTLM, or fail when NTLM is not allowed. Register the name on the account of the application pool, with an account that may write SPNs: setspn -S $($item.Spn) $($item.Account). setspn -S checks for a duplicate first. SPSWeather never registers an SPN."
+                    -Recommendation "Without it the clients fall back to NTLM, or fail when NTLM is not allowed. Register the name on the account of the application pool, with an account that may write SPNs: $registerCommand. setspn -S checks for a duplicate first. SPSWeather never registers an SPN."
             }
             elseif ($mine.Count -eq 0) {
                 Add-Finding -Check 'SpnOnOtherAccount' -Severity 'fail' -WebApplication $item.WebApplication -Spn $item.Spn -Account $item.Account `
                     -Detail "$($item.Spn) is registered on $otherLabels and not on $($item.Account), the application pool account of $where." `
-                    -Recommendation "Kerberos for this name cannot work: the ticket is made for the other account. If $otherLabels should not serve the name, remove it there and register it on the account of the application pool: $removals; setspn -S $($item.Spn) $($item.Account). If it should, the application pool of the web application must run as that account. SPSWeather never changes an SPN."
+                    -Recommendation "Kerberos for this name cannot work: the ticket is made for the other account. If $otherLabels should not serve the name, remove it there and register it on the account of the application pool: $(@($removals, $registerCommand | Where-Object -FilterScript { $_ }) -join '; '). $findIt If it should, the application pool of the web application must run as that account. SPSWeather never changes an SPN."
             }
             elseif ($others.Count -gt 0) {
                 Add-Finding -Check 'SpnDuplicate' -Severity 'fail' -WebApplication $item.WebApplication -Spn $item.Spn -Account $item.Account `
                     -Detail "$($item.Spn) is registered on $($item.Account), the application pool account of $where, and also on $otherLabels." `
-                    -Recommendation "Kerberos cannot work for a name that is registered on two accounts. Keep it on the account of the application pool and remove it from the other: $removals. setspn -X lists every duplicate of the forest. SPSWeather never changes an SPN."
+                    -Recommendation "Kerberos cannot work for a name that is registered on two accounts. Keep it on the account of the application pool and remove it from the other: $removals. $findIt setspn -X lists every duplicate of the forest. SPSWeather never changes an SPN."
             }
         }
 
@@ -250,24 +277,50 @@
             $holders = Get-Holders -Raw (Get-Value -Object $other -Name 'Holders')
             if ($holders.Count -lt 2) { continue }
             $owners = @(Get-Value -Object $other -Name 'Owners' | Where-Object -FilterScript { $_ } | ForEach-Object -Process { "$_" })
-            $foreign = @($holders | Where-Object -FilterScript { $sam = "$(Get-Value -Object $_ -Name 'Sam')"; @($owners | Where-Object -FilterScript { Test-SameText -Left (Get-SamName -Account $_) -Right $sam }).Count -eq 0 })
+            # An account of the farm is told from another by its SID, which the lookup of that account gave
+            $ownerSids = New-Object -TypeName System.Collections.ArrayList
+            foreach ($owner in $owners) {
+                $ownerSid = "$(Get-Value -Object $byAccount[$owner.ToLowerInvariant()] -Name 'Sid')".Trim()
+                if ($ownerSid.Length -gt 0) { [void]$ownerSids.Add($ownerSid) }
+            }
+            $foreign = New-Object -TypeName System.Collections.ArrayList
+            foreach ($holder in $holders) {
+                $holderSid = "$(Get-Value -Object $holder -Name 'Sid')".Trim()
+                if ($holderSid.Length -eq 0 -or @($ownerSids | Where-Object -FilterScript { $_ -ieq $holderSid }).Count -eq 0) { [void]$foreign.Add($holder) }
+            }
             $ownerText = $owners -join ', '
             if ($foreign.Count -gt 0) { $detail = "$spn, which $ownerText holds (an account of the farm), is also registered on $(@($foreign | ForEach-Object -Process { Get-HolderLabel -Holder $_ }) -join ', '). SharePoint does not serve this name, so it is reported for information only." }
             else { $detail = "$spn is registered on $(@($holders | ForEach-Object -Process { Get-HolderLabel -Holder $_ }) -join ', '), accounts of the farm. SharePoint does not serve this name, so it is reported for information only." }
             Add-Finding -Check 'SpnDuplicateUnused' -Severity 'info' -WebApplication '' -Spn $spn -Account $ownerText -Detail $detail -Recommendation ''
         }
 
-        if ($unchecked.Count -gt 0 -or [System.Boolean](Get-Value -Object $Directory -Name 'Truncated')) {
+        # An account of the farm that could not be read: its SPNs were not looked at for duplicates. The accounts that are said already are left out
+        $unread = New-Object -TypeName System.Collections.ArrayList
+        foreach ($entry in @(Get-Value -Object $Directory -Name 'Accounts' | Where-Object -FilterScript { $null -ne $_ })) {
+            $accountName = "$(Get-Value -Object $entry -Name 'Account')".Trim()
+            if ($accountName.Length -eq 0 -or $skippedAccounts.ContainsKey($accountName.ToLowerInvariant())) { continue }
+            $accountWhy = "$(Get-Value -Object $entry -Name 'Error')"
+            if ($accountWhy.Length -gt 0) { [void]$unread.Add("$accountName ($accountWhy)") }
+            elseif ((Get-Value -Object $entry -Name 'Found') -eq $false) { [void]$unread.Add("$accountName (not found in the directory)") }
+        }
+
+        if ($unchecked.Count -gt 0 -or $unread.Count -gt 0 -or [System.Boolean](Get-Value -Object $Directory -Name 'Truncated')) {
             $shown = @($unchecked | Select-Object -First 5) -join ', '
             if ($unchecked.Count -gt 5) { $shown += " and $($unchecked.Count - 5) more" }
-            $detail = if ($unchecked.Count -gt 0) { "$($unchecked.Count) SPN(s) were not checked: $shown." } else { 'Some SPNs were not checked.' }
+            $detail = if ($unchecked.Count -gt 0) { "$($unchecked.Count) SPN(s) were not checked: $shown." } elseif ($unread.Count -eq 0) { 'Some SPNs were not checked.' } else { '' }
+            if ($unread.Count -gt 0) {
+                $unreadShown = @($unread | Select-Object -First 5) -join ', '
+                if ($unread.Count -gt 5) { $unreadShown += " and $($unread.Count - 5) more" }
+                $detail = (@($detail, "The SPNs of $($unread.Count) account(s) of the farm were not read, so their duplicates were not looked for: $unreadShown.") | Where-Object -FilterScript { $_ }) -join ' '
+            }
             $advice = @()
+            if ($unread.Count -gt 0) { $advice += 'Check that those accounts exist and that the global catalog answers for their domain.' }
             if ([System.Boolean](Get-Value -Object $Directory -Name 'Truncated')) {
                 $detail += " The queries to the directory stopped at the limit of $maxQueries queries."
                 $advice += "Raise KerberosSpn.MaxQueries (from 10 to 1000, it is $maxQueries) so that the run can ask for all of them."
             }
             if ($reasons.Count -gt 0) {
-                $detail += " The directory answered: $(@($reasons | Select-Object -First 2) -join '; ')."
+                $detail += " Reason: $(@($reasons | Select-Object -First 2) -join '; ')."
                 $advice += 'Check that the global catalog answers from the SharePoint server that reads it.'
             }
             if ($advice.Count -eq 0) { $advice += 'Check that the global catalog answers from the SharePoint server that reads it.' }

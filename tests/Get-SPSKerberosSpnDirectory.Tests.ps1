@@ -15,10 +15,15 @@ BeforeAll {
             'System.DirectoryServices.DirectoryEntry' {
                 $path = "$($ArgumentList[0])"
                 [void]$global:DirTest.Entries.Add($path)
-                if ($path -eq 'LDAP://RootDSE' -and $global:DirTest.RootThrow) { throw 'The server is not operational' }
-                [PSCustomObject]@{ Path = $path; Properties = @{ rootDomainNamingContext = @($global:DirTest.Root) } }
+                $entry = Microsoft.PowerShell.Utility\New-Object -TypeName PSObject -Property @{ Path = $path }
+                if ($path -eq 'GC:') {
+                    if ($global:DirTest.RootThrow) { throw 'The server is not operational' }
+                    $entry | Add-Member -MemberType NoteProperty -Name Children -Value @($global:DirTest.GcChildren)
+                }
+                $entry
             }
             'System.DirectoryServices.DirectorySearcher' {
+                [void]$global:DirTest.SearchRoots.Add("$($ArgumentList[0].Path)")
                 $searcher = Microsoft.PowerShell.Utility\New-Object -TypeName PSObject -Property @{ Filter = ''; ServerTimeLimit = $null; ClientTimeout = $null; SizeLimit = 0; PropertiesToLoad = $null }
                 $searcher.PropertiesToLoad = Microsoft.PowerShell.Utility\New-Object -TypeName PSObject
                 $searcher.PropertiesToLoad | Add-Member -MemberType ScriptMethod -Name AddRange -Value { param($names) }
@@ -78,7 +83,7 @@ BeforeAll {
         @{ Sam = $Sam; Sid = $Sid; Dn = $Dn; Spns = @($Spns); Class = $Class }
     }
     function script:Set-Directory {
-        param($Objects = $null, $Sids = $null, [string]$Root = 'DC=contoso,DC=com', [switch]$RootThrow, [scriptblock]$FailWhen = $null)
+        param($Objects = $null, $Sids = $null, [switch]$NoCatalog, [switch]$RootThrow, [scriptblock]$FailWhen = $null)
         if ($null -eq $Objects) {
             $Objects = @(
                 (New-Object-Directory -Sam 'svcpool' -Sid $script:sidPool -Spns @('HTTP/portal.contoso.com'))
@@ -86,7 +91,7 @@ BeforeAll {
                 (New-Object-Directory -Sam 'svcother' -Sid $script:sidOther -Spns @('HTTP/portal.contoso.com', 'MSSQLSvc/sql1.contoso.com:1433')))
         }
         if ($null -eq $Sids) { $Sids = @{ 'CONTOSO\svcpool' = $script:sidPool; 'CONTOSO\svcfarm' = $script:sidFarm } }
-        $global:DirTest = @{ Objects = @($Objects); Sids = $Sids; Root = $Root; RootThrow = [bool]$RootThrow; FailWhen = $FailWhen; Searches = (New-Object -TypeName System.Collections.ArrayList); Entries = (New-Object -TypeName System.Collections.ArrayList) }
+        $global:DirTest = @{ Objects = @($Objects); Sids = $Sids; GcChildren = $(if ($NoCatalog) { @() } else { @([PSCustomObject]@{ Path = '' }) }); RootThrow = [bool]$RootThrow; FailWhen = $FailWhen; Searches = (New-Object -TypeName System.Collections.ArrayList); Entries = (New-Object -TypeName System.Collections.ArrayList); SearchRoots = (New-Object -TypeName System.Collections.ArrayList) }
     }
     function script:Invoke-Directory {
         param([string[]]$Names = @('HTTP/portal.contoso.com'), [string[]]$Accounts = @('CONTOSO\svcpool', 'CONTOSO\svcfarm'), [int]$MaxQueries = 200, [int]$Seconds = 120)
@@ -135,10 +140,15 @@ Describe 'Get-SPSKerberosSpnDirectory: who holds the names that SharePoint serve
         $holder.Class | Should -Be 'msDS-GroupManagedServiceAccount'
     }
 
-    It 'reads the global catalog of the root of the forest' {
-        Set-Directory -Root 'DC=corp,DC=example'
+    It 'searches the whole global catalog, from the root of its namespace, and not the domain of the forest root (<Name>)' -ForEach @(
+        @{ Name = 'the names' }
+    ) {
+        Set-Directory
         $null = Invoke-Directory
-        @($global:DirTest.Entries) | Should -Contain 'GC://DC=corp,DC=example'
+        @($global:DirTest.Entries) | Should -Contain 'GC:'
+        @($global:DirTest.Entries | Where-Object -FilterScript { $_ -like 'GC://*' -or $_ -like 'LDAP://*' }).Count | Should -Be 0
+        $global:DirTest.SearchRoots.Count | Should -BeGreaterThan 0
+        @($global:DirTest.SearchRoots | Where-Object -FilterScript { $_ -ne '' }).Count | Should -Be 0
     }
 
     It 'escapes what an LDAP filter does not allow in a name (<Name>)' -ForEach @(
@@ -164,12 +174,38 @@ Describe 'Get-SPSKerberosSpnDirectory: the accounts of the farm' {
         $pool.Error | Should -Be ''
     }
 
-    It 'falls back to the name of the account when its SID cannot be found, and takes the SID of what it finds' {
+    It 'falls back to the name of the account when its SID cannot be found, and takes the SID of what it finds in its domain' {
         Set-Directory -Sids @{}
         $answer = Invoke-Directory -Names @() -Accounts @('CONTOSO\svcpool')
         @($global:DirTest.Searches) | Should -Contain '(sAMAccountName=svcpool)'
         $answer.Accounts[0].Found | Should -BeTrue
         $answer.Accounts[0].Sid | Should -Be $sidPool
+        $answer.Accounts[0].Error | Should -Be ''
+    }
+
+    It 'picks the account of its own domain among accounts of the same name in several domains' {
+        $objects = @(
+            (New-Object-Directory -Sam 'svcpool' -Sid $sidOther -Dn 'CN=svcpool,CN=Users,DC=fabrikam,DC=com' -Spns @('HTTP/x.fabrikam.com'))
+            (New-Object-Directory -Sam 'svcpool' -Sid $sidPool -Dn 'CN=svcpool,CN=Users,DC=contoso,DC=com' -Spns @('HTTP/portal.contoso.com')))
+        Set-Directory -Objects $objects -Sids @{}
+        $account = (Invoke-Directory -Names @() -Accounts @('CONTOSO\svcpool')).Accounts[0]
+        $account.Found | Should -BeTrue
+        $account.Sid | Should -Be $sidPool
+        @($account.Spns) | Should -Be @('HTTP/portal.contoso.com')
+    }
+
+    It 'does not take the account of another domain for the one that it was asked for (<Name>)' -ForEach @(
+        @{ Name = 'the only one is in another domain'; Domains = @('fabrikam') }
+        @{ Name = 'two in the domain asked for, none to choose'; Domains = @('contoso', 'contoso') }
+    ) {
+        $objects = @($Domains | ForEach-Object -Begin { $n = 0 } -Process { $n++; New-Object-Directory -Sam 'svcpool' -Sid ("S-1-5-21-9-9-9-$n") -Dn "CN=svcpool$n,CN=Users,DC=$_,DC=com" -Spns @('HTTP/x.contoso.com') })
+        Set-Directory -Objects $objects -Sids @{}
+        $account = (Invoke-Directory -Names @() -Accounts @('CONTOSO\svcpool')).Accounts[0]
+        $account.Found | Should -BeFalse
+        $account.Sid | Should -Be ''
+        @($account.Spns).Count | Should -Be 0
+        $account.Error | Should -Match 'could not be identified'
+        $account.Error | Should -Match 'svcpool'
     }
 
     It 'says that an account is not in the directory, with no SID' {
@@ -296,9 +332,9 @@ Describe 'Get-SPSKerberosSpnDirectory: when the directory does not answer' {
         @($answer.Others).Count | Should -Be 0
     }
 
-    It 'gives an Error when the root of the forest is not found' {
-        Set-Directory -Root ''
-        (Invoke-Directory).Error | Should -Match 'root of the forest'
+    It 'gives an Error when no global catalog is found' {
+        Set-Directory -NoCatalog
+        (Invoke-Directory).Error | Should -Match 'no global catalog'
     }
 
     It 'gives an Error when the remote side hands back an error record, as Invoke-Command does' {

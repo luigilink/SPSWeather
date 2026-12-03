@@ -74,7 +74,7 @@
             $rawQueries = $block['MaxQueries']
             $number = $null
             if ($rawQueries -is [System.Int32] -or $rawQueries -is [System.Int64] -or $rawQueries -is [System.Int16] -or $rawQueries -is [System.Byte]) { $number = [System.Int64]$rawQueries }
-            elseif (($rawQueries -is [System.Double] -or $rawQueries -is [System.Decimal]) -and [System.Math]::Floor($rawQueries) -eq $rawQueries) { $number = [System.Int64]$rawQueries }
+            elseif (($rawQueries -is [System.Double] -or $rawQueries -is [System.Decimal]) -and $rawQueries -ge 10 -and $rawQueries -le 1000 -and [System.Math]::Floor($rawQueries) -eq $rawQueries) { $number = [System.Int64]$rawQueries }
             elseif ($rawQueries -is [System.String]) {
                 $parsed = [System.Int64]0
                 if ([System.Int64]::TryParse($rawQueries.Trim(), [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) { $number = $parsed }
