@@ -149,6 +149,7 @@
         IISWorkerProcessStatus  = @{ Label = @('Server'); Detail = @('ApplicationPool') }
         IISWebSiteCertStatus    = @{ Label = @('Server', 'WebSiteName'); Detail = @('Status', 'ExpirationDate') }
         IISDriftStatus          = @{ Label = @('Server', 'Site'); Detail = @('Detail') }
+        OfficeOnlineStatus      = @{ Label = @('Server', 'Target'); Detail = @('Detail') }
         SYSDiskUsageStatus      = @{ Label = @('Server', 'DriveLetter'); Detail = @('FreePercent', 'Status') }
         SYSEventViewerAppErrors = @{ Label = @('Server', 'Name'); Detail = @('Count') }
         SPSContentDBStatus      = @{ Label = @('DatabaseName', 'Name'); Detail = @('Upgrade', 'Status') }

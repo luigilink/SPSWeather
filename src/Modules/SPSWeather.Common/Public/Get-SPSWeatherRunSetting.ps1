@@ -31,6 +31,11 @@
         a site, a server or a binding), and the checks that are turned off join the excluded names (IisDrift.<Check>). Without it the record has
         none of them.
 
+        .PARAMETER OfficeOnlineSetting
+        The result of Get-SPSWeatherOfficeOnlineSetting. The number of its exceptions joins the thresholds of the record (OfficeOnline.Exceptions,
+        never a server, a web application or an Office Online Server), and the checks that are turned off join the excluded names
+        (OfficeOnline.<Check>). Without it the record has none of them.
+
         .EXAMPLE
         $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile
     #>
@@ -58,7 +63,11 @@
 
         [Parameter()]
         [AllowNull()]
-        $IisDriftSetting
+        $IisDriftSetting,
+
+        [Parameter()]
+        [AllowNull()]
+        $OfficeOnlineSetting
     )
 
     $definitions = @(
@@ -73,7 +82,7 @@
     $knownExclusions = @(
         'None', 'APIHttpStatus', 'SPSiteHttpStatus', 'EvtViewerStatus', 'IISW3WPStatus', 'HealthStatus', 'WSPStatus',
         'FailedTimerJob', 'TimerServiceStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus',
-        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus'
+        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus'
     )
 
     $messages = New-Object -TypeName System.Collections.ArrayList
@@ -139,6 +148,11 @@
     if ($null -ne $IisDriftSetting -and $null -ne $IisDriftSetting.Record) {
         foreach ($property in $IisDriftSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
         foreach ($off in @($IisDriftSetting.Record.disabled)) { [void]$names.Add("$off") }
+    }
+
+    if ($null -ne $OfficeOnlineSetting -and $null -ne $OfficeOnlineSetting.Record) {
+        foreach ($property in $OfficeOnlineSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
+        foreach ($off in @($OfficeOnlineSetting.Record.disabled)) { [void]$names.Add("$off") }
     }
 
     return [PSCustomObject]@{
