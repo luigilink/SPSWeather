@@ -17,11 +17,33 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-RESOURCE_ATTRS = {"src", "srcset", "data", "poster", "action"}
+RESOURCE_ATTRS = {"src", "data", "poster", "action"}
+HREF_ATTRS = {"href", "xlink:href"}
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 # The data:/# exclusion sits right after "url(" and takes the spaces and quotes itself,
 # so that the regex cannot backtrack into flagging an embedded url("data:...").
 CSS_EXTERNAL = re.compile(r"url\((?!\s*['\"]?\s*(?:data:|#))[^)]*\)|@import", re.IGNORECASE)
+
+
+def is_embedded(url, local_fragment=False):
+    url = url.strip().lower()
+    return url.startswith("data:") or (local_fragment and url.startswith("#"))
+
+
+def srcset_urls(value):
+    """The URL of every candidate: it is the first word, a comma inside a data: URL does not end it."""
+    rest = value.strip()
+    while rest:
+        url, rest = (rest.split(None, 1) + [""])[:2]
+        if url.endswith(","):
+            url = url.rstrip(",")
+        elif "," in rest:
+            rest = rest.partition(",")[2]
+        else:
+            rest = ""
+        if url:
+            yield url
+        rest = rest.strip()
 
 
 class PageParser(HTMLParser):
@@ -46,8 +68,16 @@ class PageParser(HTMLParser):
             self.problems.append(f"<link href={attrs['href']!r}>")
         for name in RESOURCE_ATTRS & attrs.keys():
             value = (attrs[name] or "").strip()
-            if not value.lower().startswith("data:"):
+            if not is_embedded(value):
                 self.problems.append(f"<{tag} {name}={value[:60]!r}>")
+        for url in srcset_urls(attrs.get("srcset") or ""):
+            if not is_embedded(url):
+                self.problems.append(f"<{tag} srcset={url[:60]!r}>")
+        if tag not in ("a", "link"):
+            for name in HREF_ATTRS & attrs.keys():
+                value = (attrs[name] or "").strip()
+                if not is_embedded(value, local_fragment=True):
+                    self.problems.append(f"<{tag} {name}={value[:60]!r}>")
         if tag == "style":
             self._in_style = True
         if attrs.get("style") and CSS_EXTERNAL.search(attrs["style"]):
