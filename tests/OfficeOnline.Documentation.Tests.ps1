@@ -18,9 +18,22 @@ Describe 'Documentation of the Office Online Server check' {
         $script:checks = @((Get-SPSWeatherOfficeOnlineSetting -Config @{}).Checks)
     }
 
-    It 'describes every check of the code in its table, and only those' {
-        $inWiki = @([regex]::Matches($wiki, '(?m)^\| `(\w+)` \| (Failure|\*\*Failure\*\*|Warning)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-        $inWiki | Should -Be @($checks | Sort-Object)
+    It 'describes every check of the code in its table, and only those, with NotChecked and Verified next to them' {
+        $inWiki = @([regex]::Matches($wiki, '(?m)^\| `(\w+)` \| (Failure|\*\*Failure\*\*|Warning|Information) \|') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $inWiki | Should -Be @(@($checks) + 'NotChecked' + 'Verified' | Sort-Object)
+    }
+
+    It 'gives NotChecked and Verified the severity that the code gives them, and says that a healthy farm is shown' {
+        $wiki | Should -Match '(?m)^\| `NotChecked` \| Warning \|'
+        $wiki | Should -Match '(?m)^\| `Verified` \| Information \|'
+        $wiki | Should -Match 'cannot be turned off'
+        $wiki | Should -Match 'no WOPI binding'
+    }
+
+    It 'says when a proof key that could not be compared, or a discovery that no server reached, is a NotChecked row' {
+        $wiki | Should -Match 'proof key could not be compared'
+        $wiki | Should -Match 'no server reached the discovery'
+        $wiki | Should -Match 'and in a `NotChecked` row when nothing else was'
     }
 
     It 'lists the checks that can be turned off, as the code knows them' {

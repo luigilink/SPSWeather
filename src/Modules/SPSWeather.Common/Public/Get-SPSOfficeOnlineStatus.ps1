@@ -16,9 +16,11 @@
         (Get-SPSOfficeOnlineProbe, read-only, one direct session each), and judges the facts with Get-SPSOfficeOnlineRow. No session is opened
         when the checks that need the discovery are off. Nothing is ever changed, and no key leaves a server: only a fingerprint does.
 
-        A server that could not test gives an Unreachable row. Whatever goes wrong, the run is never stopped: what could not be read is left
-        out and written as a warning, and when the proof keys of SharePoint cannot be read (the object that keeps them is not public) their
-        check is left out with a warning.
+        A server that could not test gives an Unreachable row. When SharePoint cannot be read, or the facts cannot be judged, a NotChecked row
+        (a warning, which cannot be turned off) says so: what could not be read is never taken for a farm that is fine. A farm that is fine gives
+        Verified rows that say what was judged (see Get-SPSOfficeOnlineRow). Whatever goes wrong, the run is never stopped: what could not be read
+        is also written as a warning in the transcript, and when the proof keys of SharePoint cannot be read (the object that keeps them is not
+        public) their check is left out with a warning and the Verified row says that the keys were not compared.
 
         .PARAMETER Server
         FQDN of the farm entry point.
@@ -69,18 +71,33 @@
     # Nothing to read when every check is off
     if (@($Setting.Disabled).Count -ge @($Setting.Checks).Count) { return @() }
 
+    # What could not be read is a row of the report, so that it is not taken for a farm that is fine
+    function Get-NotCheckedRow {
+        param([string]$Detail, [string]$Recommendation)
+        return [PSCustomObject][ordered]@{
+            Farm           = $Farm
+            Server         = ''
+            Check          = 'NotChecked'
+            Target         = ''
+            Detail         = $Detail
+            Recommendation = $Recommendation
+            IsInfo         = $true
+        }
+    }
+    $notReadAdvice = 'SPSWeather reads SharePoint from the farm entry point with the account of the run, over CredSSP, like the other checks: Test-SPSWeatherReadiness.ps1 tells what is missing, and the other checks of this run say the same when the farm cannot be read. If this farm does not use Office Online Server, turn the check off with OfficeOnlineStatus in ExclusionRules.'
+
     $fact = $null
     try {
         $fact = Get-SPSOfficeOnlineFact -Server $Server -InstallAccount $InstallAccount -Farm $Farm
         if ($null -eq $fact -or -not [string]::IsNullOrEmpty("$($fact.Error)")) {
             $reason = if ($null -ne $fact) { "$($fact.Error)" } else { 'no answer' }
             Write-Warning -Message "Office Online Server of farm '$Farm': SharePoint could not be read ($reason); the check is left out."
-            return @()
+            return @(Get-NotCheckedRow -Detail "SharePoint could not be read ($reason): the link with Office Online Server was not checked." -Recommendation $notReadAdvice)
         }
     }
     catch {
         Write-Warning -Message "Office Online Server of farm '$Farm': SharePoint could not be read ($($_.Exception.Message)); the check is left out."
-        return @()
+        return @(Get-NotCheckedRow -Detail "SharePoint could not be read ($($_.Exception.Message)): the link with Office Online Server was not checked." -Recommendation $notReadAdvice)
     }
     # No WOPI binding: SharePoint does not use Office Online Server, and there is nothing to say
     if (@($fact.Bindings).Count -eq 0) { return @() }
@@ -134,6 +151,7 @@
     }
     catch {
         Write-Warning -Message "Office Online Server of farm '$Farm': the link with Office Online Server could not be judged ($($_.Exception.Message))."
+        [void]$rows.Add((Get-NotCheckedRow -Detail "The link with Office Online Server could not be judged ($($_.Exception.Message)): it was not checked." -Recommendation 'This is not a finding about the farm: the transcript of the run has the details. Report it if it keeps happening.'))
     }
     return @($rows)
 }

@@ -66,6 +66,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Office Online Server: a healthy farm is shown, and what could not be read is a row.** The Office Online Server area only appeared when something was
+  wrong, so a farm that is fine could not be told from a check that was turned off, that did not run, or a farm that does not use Office Online Server.
+  On a farm with WOPI bindings the area is now always there: a `Verified` row (information, no recommendation, so it counts as healthy and never raises
+  an alert or appears in the short alert email) says what was judged for each Office Online Server (the servers that reached its discovery, the
+  fingerprint of the key that matches, the zone that it answers for) and for the settings of SharePoint (`AllowOAuthOverHttp`, the web applications that
+  use claims). It only says what a check really judged: a check that is turned off, a finding (even one that an exception drops) and a key that could not
+  be compared are never said to be fine, and a key that could not be compared, or a discovery that no server reached while its check is turned off, is a
+  `NotChecked` warning row when nothing else can be said for that Office Online Server. When SharePoint cannot be read, or the facts cannot be judged, a
+  `NotChecked` warning row says so, besides the warning of the transcript; it cannot be turned off. A farm with no WOPI binding still adds nothing (#165).
 - The reading of a remote answer (an error record that `Invoke-Command` returns as output, an answer with no result) is shared by the readers of
   the IIS drift and the Office Online Server checks (`Get-SPSRemoteAnswer`); nothing changes for the IIS drift check (#155).
 

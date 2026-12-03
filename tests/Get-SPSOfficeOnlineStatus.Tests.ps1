@@ -1,6 +1,7 @@
 ﻿# Tests of the collector of the Office Online Server check (#155): Get-SPSOfficeOnlineStatus. The readers are mocked: what it reads and when
 # (a farm with no binding reads nothing more, the checks that need the discovery are the only reason to open a session to a server), which
-# servers it asks (the ones that should host the web application, MinRole, or all of them), the Unreachable row, and that it never stops a run.
+# servers it asks (the ones that should host the web application, MinRole, or all of them), the Unreachable row, the NotChecked row when what it
+# needs cannot be read (#165), and that it never stops a run. Invoke-Status gives the findings; Invoke-Status -All also gives the Verified rows.
 
 BeforeAll {
     $repoRoot = Split-Path -Path $PSScriptRoot -Parent
@@ -21,7 +22,7 @@ BeforeAll {
         [PSCustomObject]@{ Endpoint = $Endpoint; Reached = $true; Status = $Status; Ms = 100; Valid = ($Status -eq 200); Apps = $(if ($Status -eq 200) { 10 } else { 0 }); Zones = @('internal-http', 'external-https'); ProofCurrent = $Current; ProofOld = 'BBBBBBBBBBBB2222'; Error = '' }
     }
     function script:Invoke-Status {
-        param($Fact = (New-Fact), $Setting = $null, [string[]]$Servers = @('WFE1', 'WFE2', 'APP1'), [switch]$FactThrows, $Unreachable = @(), $Endpoints = @{}, [switch]$JudgeThrows)
+        param($Fact = (New-Fact), $Setting = $null, [string[]]$Servers = @('WFE1', 'WFE2', 'APP1'), [switch]$FactThrows, $Unreachable = @(), $Endpoints = @{}, [switch]$JudgeThrows, [switch]$All)
         $global:OosStatusTest = @{ Fact = $Fact; FactThrows = [bool]$FactThrows; Unreachable = @($Unreachable); Endpoints = $Endpoints; JudgeThrows = [bool]$JudgeThrows; NewEp = (Get-Command -Name New-Ep).ScriptBlock; FactCalls = 0; ProbeCalls = New-Object -TypeName System.Collections.ArrayList; Warnings = @() }
         $global:OosStatusSetting = $Setting
         $global:OosStatusServers = $Servers
@@ -44,6 +45,7 @@ BeforeAll {
         # One row is not an array on Windows PowerShell 5.1: hand back a real array
         $list = @()
         if ($null -ne $found) { $list = @($found) }
+        if (-not $All) { $list = @($list | Where-Object -FilterScript { $_.Check -ne 'Verified' }) }
         , $list
     }
 }
@@ -157,6 +159,30 @@ Describe 'Get-SPSOfficeOnlineStatus: what it reads' {
 }
 
 Describe 'Get-SPSOfficeOnlineStatus: what it reports' {
+    It 'shows that everything is fine, with a Verified row for each Office Online Server and one for the settings, so that a healthy farm is not silent' {
+        $rows = Invoke-Status -All
+        @($rows | ForEach-Object -Process { "$($_.Check)/$($_.Target)" }) | Should -Be @('Verified/oos.contoso.com', 'Verified/SharePoint')
+        $rows[0].Farm | Should -Be 'CONTENT'
+        $rows[0].Detail | Should -Match 'discovery was reached from 2 servers \(WFE1, WFE2\)'
+        @($rows[0].PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Check', 'Target', 'Detail', 'Recommendation', 'IsInfo')
+    }
+
+    It 'shows nothing for a farm with no WOPI binding, even with -All' {
+        (Invoke-Status -All -Fact (New-Fact -Bindings @() -OAuth $true)).Count | Should -Be 0
+    }
+
+    It 'shows nothing when every check is turned off, even with -All' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable', 'ProofKeyMismatch', 'ZoneMismatch', 'OAuthOverHttp', 'ClassicAuthentication') } }
+        (Invoke-Status -All -Setting $setting).Count | Should -Be 0
+    }
+
+    It 'does not say that the discovery was reached from a server that could not test' {
+        $rows = Invoke-Status -All -Unreachable @('WFE2')
+        $verified = $rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'oos.contoso.com' }
+        $verified.Detail | Should -Match 'from 1 server \(WFE1\)'
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Unreachable' }).Count | Should -Be 1
+    }
+
     It 'reports what differs, with the farm and the columns of the section' {
         $rows = Invoke-Status -Endpoints @{ $script:url = (New-Ep -Current 'CCCCCCCCCCCC3333') }
         $rows.Count | Should -Be 1
@@ -183,16 +209,39 @@ Describe 'Get-SPSOfficeOnlineStatus: what it reports' {
 }
 
 Describe 'Get-SPSOfficeOnlineStatus: when it cannot read, it never stops the run' {
-    It 'leaves the check out, with a warning, when SharePoint cannot be read (<Name>)' -ForEach @(
-        @{ Name = 'an error of the read'; Arguments = @{ Fact = ([PSCustomObject]@{ Farm = 'CONTENT'; Bindings = @(); Zone = ''; AllowOAuthOverHttp = $null; ProofKey = @(); ProofKeyError = ''; WebApplications = @(); Server = @(); Error = 'the farm is not reachable' }) } }
-        @{ Name = 'a session that fails'; Arguments = @{ Fact = $null; FactThrows = $true } }
-        @{ Name = 'no answer'; Arguments = @{ Fact = $null } }
+    It 'gives a NotChecked warning row, and a warning in the transcript, when SharePoint cannot be read (<Name>)' -ForEach @(
+        @{ Name = 'an error of the read'; Arguments = @{ Fact = ([PSCustomObject]@{ Farm = 'CONTENT'; Bindings = @(); Zone = ''; AllowOAuthOverHttp = $null; ProofKey = @(); ProofKeyError = ''; WebApplications = @(); Server = @(); Error = 'the farm is not reachable' }) }; Reason = 'the farm is not reachable' }
+        @{ Name = 'a session that fails'; Arguments = @{ Fact = $null; FactThrows = $true }; Reason = 'no CredSSP' }
+        @{ Name = 'no answer'; Arguments = @{ Fact = $null }; Reason = 'no answer' }
     ) {
         $rows = Invoke-Status @Arguments
-        $rows.Count | Should -Be 0
         $global:OosStatusTest.ProbeCalls.Count | Should -Be 0
         @($global:OosStatusTest.Warnings).Count | Should -Be 1
         $global:OosStatusTest.Warnings[0] | Should -Match "Office Online Server of farm 'CONTENT'"
+        $rows.Count | Should -Be 1
+        $row = $rows[0]
+        @($row.PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Check', 'Target', 'Detail', 'Recommendation', 'IsInfo')
+        $row.Farm | Should -Be 'CONTENT'
+        $row.Check | Should -Be 'NotChecked'
+        $row.Server | Should -Be ''
+        $row.Target | Should -Be ''
+        $row.IsInfo | Should -BeTrue
+        $row.Detail | Should -Match $Reason
+        $row.Detail | Should -Match 'not checked'
+        $row.Recommendation | Should -Not -BeNullOrEmpty
+        InModuleScope SPSWeather.Common -Parameters @{ R = $row } { param($R) Get-SPSWeatherRowSeverity -Row $R } | Should -Be 'warn'
+    }
+
+    It 'gives no NotChecked row when every check is turned off, since nothing was to be read' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable', 'ProofKeyMismatch', 'ZoneMismatch', 'OAuthOverHttp', 'ClassicAuthentication') } }
+        (Invoke-Status -Fact $null -Setting $setting).Count | Should -Be 0
+    }
+
+    It 'cannot be turned off or excepted: NotChecked is not the name of a check' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Disabled = @('NotChecked'); Exceptions = @(@{ Check = 'NotChecked'; Target = 'x' }) } }
+        @($setting.Disabled).Count | Should -Be 0
+        @($setting.Exceptions).Count | Should -Be 0
+        (Invoke-Status -Fact $null -Setting $setting)[0].Check | Should -Be 'NotChecked'
     }
 
     It 'says in a warning that the proof keys could not be read, and goes on with the rest' {
@@ -204,7 +253,18 @@ Describe 'Get-SPSOfficeOnlineStatus: when it cannot read, it never stops the run
 
     It 'never stops the run when the judgement fails, and keeps the Unreachable rows' {
         $rows = Invoke-Status -Unreachable @('WFE2') -JudgeThrows
-        @($rows | ForEach-Object -Process { $_.Check }) | Should -Be @('Unreachable')
+        @($rows | ForEach-Object -Process { $_.Check } | Sort-Object) | Should -Be @('NotChecked', 'Unreachable')
         @($global:OosStatusTest.Warnings) | Should -Match 'could not be judged'
+    }
+
+    It 'says in a NotChecked row that the link could not be judged, with the reason, and not that it is fine' {
+        $rows = Invoke-Status -JudgeThrows -All
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Target | Should -Be ''
+        $rows[0].Detail | Should -Match 'could not be judged'
+        $rows[0].Detail | Should -Match 'broken'
+        $rows[0].IsInfo | Should -BeTrue
+        $rows[0].Recommendation | Should -Not -BeNullOrEmpty
     }
 }
