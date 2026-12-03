@@ -2,7 +2,8 @@
 # ones that the readers hand over: what SharePoint holds (Fact: the WOPI bindings, the zone, AllowOAuthOverHttp, the proof keys as short
 # fingerprints, the web applications) and what each tested server got from the discovery of the Office Online Server (Probe). The names are
 # neutral. The shapes follow what a Subscription Edition lab farm shows: the key of SharePoint is the one that the discovery publishes, and
-# the discovery lists the zones internal-http and external-https.
+# the discovery lists the zones internal-http and external-https. Get-Rows gives the findings only; Get-Rows -All also gives the Verified rows
+# (#165: what was judged and found fine, so that a healthy Office Online Server is visible).
 
 BeforeAll {
     $repoRoot = Split-Path -Path $PSScriptRoot -Parent
@@ -31,7 +32,7 @@ BeforeAll {
     }
     function script:Get-Setting { param($Config = @{}) Get-SPSWeatherOfficeOnlineSetting -Config $Config }
     function script:Get-Rows {
-        param($Fact = (New-Fact), $Probe = @((New-Probe), (New-Probe -Server 'SRVWFE2')), $Setting = $null)
+        param($Fact = (New-Fact), $Probe = @((New-Probe), (New-Probe -Server 'SRVWFE2')), $Setting = $null, [switch]$All)
         if ($null -eq $Setting) { $Setting = Get-Setting }
         $found = InModuleScope SPSWeather.Common -Parameters @{ A = @{ Farm = 'CONTENT'; Setting = $Setting; Fact = $Fact; Probe = @($Probe) } } {
             param($A)
@@ -40,6 +41,7 @@ BeforeAll {
         # One row is not an array on Windows PowerShell 5.1: hand back a real array
         $list = @()
         if ($null -ne $found) { $list = @($found) }
+        if (-not $All) { $list = @($list | Where-Object -FilterScript { $_.Check -ne 'Verified' }) }
         , $list
     }
     function script:Get-Severity {
@@ -47,10 +49,234 @@ BeforeAll {
         InModuleScope SPSWeather.Common -Parameters @{ R = $Row } { param($R) Get-SPSWeatherRowSeverity -Row $R }
     }
     $script:columns = @('Farm', 'Server', 'Check', 'Target', 'Detail', 'Recommendation', 'IsInfo')
+    $script:checks = @('DiscoveryUnreachable', 'ProofKeyMismatch', 'ZoneMismatch', 'OAuthOverHttp', 'ClassicAuthentication')
 }
 
 AfterAll {
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'Get-SPSOfficeOnlineRow: what is verified' {
+    It 'gives a Verified row for each Office Online Server and one for the settings of SharePoint when everything is fine' {
+        $rows = Get-Rows -All
+        @($rows | ForEach-Object -Process { "$($_.Check)/$($_.Server)/$($_.Target)" }) | Should -Be @('Verified//oos.contoso.com', 'Verified//SharePoint')
+        foreach ($row in $rows) {
+            @($row.PSObject.Properties.Name) | Should -Be $columns
+            $row.Farm | Should -Be 'CONTENT'
+            $row.IsInfo | Should -BeTrue
+            $row.Recommendation | Should -Be ''
+            Get-Severity -Row $row | Should -Be 'ok'
+        }
+    }
+
+    It 'says what was verified for an Office Online Server: the servers that reached the discovery, the key by its fingerprint, the zone' {
+        $row = (Get-Rows -All)[0]
+        $row.Detail | Should -MatchExactly '^The discovery was reached from 2 servers \(SRVWFE1, SRVWFE2\); the proof key matches \(AAAAAAAAAAAA\); the WOPI zone external-https is one that the Office Online Server answers for\.$'
+        $row.Detail | Should -Match 'discovery was reached from 2 servers \(SRVWFE1, SRVWFE2\)'
+        $row.Detail | Should -Match 'proof key matches \(AAAAAAAAAAAA\)'
+        $row.Detail | Should -Match 'WOPI zone external-https is one that the Office Online Server answers for'
+        $row.Detail | Should -Not -Match $script:keyA
+    }
+
+    It 'says what was verified for the settings of SharePoint' {
+        $row = (Get-Rows -All)[1]
+        $row.Detail | Should -MatchExactly '^AllowOAuthOverHttp is off; 1 web application uses claims authentication\.$'
+        $row.Detail | Should -Match 'AllowOAuthOverHttp is off'
+        $row.Detail | Should -Match '1 web application uses claims authentication'
+    }
+
+    It 'gives a row for each Office Online Server' {
+        $other = 'https://oos2.contoso.com/hosting/discovery'
+        $fact = New-Fact -Bindings @([PSCustomObject]@{ Server = 'oos.contoso.com'; Zone = 'external-https'; Count = 3 }, [PSCustomObject]@{ Server = 'oos2.contoso.com'; Zone = 'external-https'; Count = 3 }) -ProofKey @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $script:url; Current = $script:keyA; Old = $script:keyB }, [PSCustomObject]@{ Server = 'oos2.contoso.com'; Endpoint = $other; Current = $script:keyB; Old = '' })
+        $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep), (New-Ep -Endpoint $other -Current $script:keyB))))
+        $rows = Get-Rows -All -Fact $fact -Probe $probe
+        @($rows | ForEach-Object -Process { $_.Target }) | Should -Be @('oos.contoso.com', 'oos2.contoso.com', 'SharePoint')
+        $rows[1].Detail | Should -Match 'BBBBBBBBBBBB'
+        $rows[1].Detail | Should -Match 'from 1 server \(SRVWFE1\)'
+    }
+
+    It 'judges each Office Online Server on its own: a finding for one does not stop the other from being verified' {
+        $other = 'https://oos2.contoso.com/hosting/discovery'
+        $fact = New-Fact -Zone 'internal-https' -Bindings @([PSCustomObject]@{ Server = 'oos.contoso.com'; Zone = 'external-https'; Count = 3 }, [PSCustomObject]@{ Server = 'oos2.contoso.com'; Zone = 'external-https'; Count = 3 }) -ProofKey @()
+        $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Zones @('internal-http')), (New-Ep -Endpoint $other -Zones @('internal-https')))))
+        $rows = Get-Rows -All -Fact $fact -Probe $probe
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'ZoneMismatch' }).Count | Should -Be 1
+        $first = $rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'oos.contoso.com' }
+        $second = $rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'oos2.contoso.com' }
+        $first.Detail | Should -Not -Match 'WOPI zone'
+        $second.Detail | Should -Match 'WOPI zone internal-https is one that the Office Online Server answers for'
+    }
+
+    It 'lists a server once when it got two discovery documents from the same Office Online Server' {
+        $http = 'http://oos.contoso.com/hosting/discovery'
+        $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep), (New-Ep -Endpoint $http))))
+        (Get-Rows -All -Probe $probe)[0].Detail | Should -Match 'from 1 server \(SRVWFE1\)'
+    }
+
+    It 'does not say that the discovery was reached when the probe gives no name for the server that reached it' {
+        $probe = @((New-Probe -Server '' -Endpoints @((New-Ep))))
+        $detail = (Get-Rows -All -Probe $probe)[0].Detail
+        $detail | Should -Not -Match 'discovery was reached'
+        $detail | Should -Match 'proof key matches'
+    }
+
+    It 'gives no Verified row for a farm with no WOPI binding, a fact with an error or no fact' {
+        (Get-Rows -All -Fact (New-Fact -Bindings @())).Count | Should -Be 0
+        (Get-Rows -All -Fact (New-Fact -Error 'the farm is not reachable')).Count | Should -Be 0
+        (Get-Rows -All -Fact $null).Count | Should -Be 0
+    }
+
+    It 'says only what the facts allow when no server tested: the settings, and nothing about the discovery, the key or the zone' {
+        $rows = Get-Rows -All -Probe @()
+        $rows.Count | Should -Be 1
+        $rows[0].Target | Should -Be 'SharePoint'
+        $rows[0].Detail | Should -Not -Match 'discovery|proof key|zone'
+    }
+
+    It 'does not say that the discovery was reached from a server that could not be read' {
+        $probe = @((New-Probe -Server 'SRVWFE1' -Read $false -Endpoints @()), (New-Probe -Server 'SRVWFE2'))
+        (Get-Rows -All -Probe $probe)[0].Detail | Should -Match 'from 1 server \(SRVWFE2\)'
+    }
+
+    It 'does not verify what has a finding, and keeps verifying the rest (<Name>)' -ForEach @(
+        @{ Name = 'the discovery'; Probe = 'discovery'; Missing = 'discovery was reached'; Kept = @('proof key matches', 'WOPI zone') }
+        @{ Name = 'the proof key'; Probe = 'key'; Missing = 'proof key matches'; Kept = @('discovery was reached', 'WOPI zone') }
+        @{ Name = 'the zone'; Probe = 'zone'; Missing = 'WOPI zone'; Kept = @('discovery was reached', 'proof key matches') }
+    ) {
+        $probe = switch ($Probe) {
+            'discovery' { @((New-Probe -Server 'SRVWFE1'), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Status 503)))) }
+            'key' { @((New-Probe -Endpoints @((New-Ep -Current $script:keyC)))) }
+            'zone' { @((New-Probe -Endpoints @((New-Ep -Zones @('internal-http'))))) }
+        }
+        $fact = if ($Probe -eq 'zone') { New-Fact -Zone 'internal-https' } else { New-Fact }
+        $rows = Get-Rows -All -Fact $fact -Probe $probe
+        $hostRow = $rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'oos.contoso.com' }
+        $hostRow.Detail | Should -Not -Match $Missing
+        foreach ($text in $Kept) { $hostRow.Detail | Should -Match $text }
+        @($rows | Where-Object -FilterScript { $_.Check -ne 'Verified' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'gives no row for an Office Online Server when every check of it has a finding' {
+        $fact = New-Fact -Zone 'internal-https'
+        $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Current $script:keyC -Zones @('internal-http')))), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Status 503))))
+        $rows = Get-Rows -All -Fact $fact -Probe $probe
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'oos.contoso.com' }).Count | Should -Be 0
+    }
+
+    It 'does not verify what an exception drops, since a finding was there (<Check>)' -ForEach @(
+        @{ Check = 'ProofKeyMismatch'; Missing = 'proof key matches' }
+        @{ Check = 'ZoneMismatch'; Missing = 'WOPI zone' }
+        @{ Check = 'DiscoveryUnreachable'; Missing = 'discovery was reached' }
+    ) {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = $Check; Target = 'oos.contoso.com' }) } }
+        $fact = New-Fact -Zone 'internal-https'
+        $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Current $script:keyC -Zones @('internal-http')))), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Current $script:keyC -Zones @('internal-http')))))
+        if ($Check -eq 'DiscoveryUnreachable') { $probe = @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Status 503)))) }
+        $rows = Get-Rows -All -Fact $fact -Probe $probe -Setting $setting
+        @($rows | Where-Object -FilterScript { $_.Check -ne 'Verified' -and $_.Check -eq $Check }).Count | Should -Be 0
+        $hostRow = $rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'oos.contoso.com' }
+        if ($hostRow) { $hostRow.Detail | Should -Not -Match $Missing }
+    }
+
+    It 'does not verify a check that is turned off (<Check>)' -ForEach @(
+        @{ Check = 'DiscoveryUnreachable'; Target = 'oos.contoso.com'; Missing = 'discovery was reached' }
+        @{ Check = 'ProofKeyMismatch'; Target = 'oos.contoso.com'; Missing = 'proof key matches' }
+        @{ Check = 'ZoneMismatch'; Target = 'oos.contoso.com'; Missing = 'WOPI zone' }
+        @{ Check = 'OAuthOverHttp'; Target = 'SharePoint'; Missing = 'AllowOAuthOverHttp' }
+        @{ Check = 'ClassicAuthentication'; Target = 'SharePoint'; Missing = 'claims authentication' }
+    ) {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @($Check) } }
+        $row = (Get-Rows -All -Setting $setting) | Where-Object -FilterScript { $_.Target -eq $Target }
+        $row.Detail | Should -Not -Match $Missing
+    }
+
+    It 'gives no Verified row when every check is turned off' {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = $script:checks } }
+        (Get-Rows -All -Setting $setting).Count | Should -Be 0
+    }
+
+    It 'says that the proof keys were not compared when SharePoint could not read them, with the reason, and does not say that they match' {
+        $fact = New-Fact -ProofKey @() -ProofKeyError 'the proof keys of SharePoint could not be read: the type was not found'
+        $row = (Get-Rows -All -Fact $fact)[0]
+        $row.Detail | Should -Not -Match 'proof key matches'
+        $row.Detail | Should -Match 'proof key was not compared'
+        $row.Detail | Should -Match 'the type was not found'
+        $row.Detail | Should -Match 'discovery was reached'
+    }
+
+    It 'says that the proof key was not compared when one side has none, and does not say that it matches (<Name>)' -ForEach @(
+        @{ Name = 'SharePoint holds none'; Fact = 'none'; Ep = 'key' }
+        @{ Name = 'the Office Online Server publishes none'; Fact = 'key'; Ep = 'none' }
+    ) {
+        $fact = if ($Fact -eq 'none') { New-Fact -ProofKey @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $script:url; Current = ''; Old = '' }) } else { New-Fact }
+        $ep = if ($Ep -eq 'none') { New-Ep -Current '' -Old '' } else { New-Ep }
+        $row = (Get-Rows -All -Fact $fact -Probe @((New-Probe -Endpoints @($ep))))[0]
+        $row.Detail | Should -Not -Match 'proof key matches'
+        $row.Detail | Should -Match 'proof key was not compared'
+    }
+
+    It 'does not say that the proof key was not compared when the check is turned off' {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @('ProofKeyMismatch') } }
+        $row = (Get-Rows -All -Fact (New-Fact -ProofKey @() -ProofKeyError 'x') -Setting $setting)[0]
+        $row.Detail | Should -Not -Match 'proof key'
+    }
+
+    It 'says nothing about the zone when SharePoint does not give it or the discovery lists none' {
+        (Get-Rows -All -Fact (New-Fact -Zone ''))[0].Detail | Should -Not -Match 'zone'
+        (Get-Rows -All -Probe @((New-Probe -Endpoints @((New-Ep -Zones @())))))[0].Detail | Should -Not -Match 'zone'
+    }
+
+    It 'says that AllowOAuthOverHttp is on when it is, and the zone is not an HTTPS one (<Name>)' -ForEach @(
+        @{ Name = 'on, HTTP zone'; OAuth = $true; Zone = 'internal-http'; Expected = 'AllowOAuthOverHttp is on' }
+        @{ Name = 'off'; OAuth = $false; Zone = 'external-https'; Expected = 'AllowOAuthOverHttp is off' }
+        @{ Name = 'off, HTTP zone'; OAuth = $false; Zone = 'internal-http'; Expected = 'AllowOAuthOverHttp is off' }
+    ) {
+        $row = (Get-Rows -All -Fact (New-Fact -OAuth $OAuth -Zone $Zone))[-1]
+        $row.Target | Should -Be 'SharePoint'
+        $row.Detail | Should -Match $Expected
+    }
+
+    It 'says nothing about AllowOAuthOverHttp when it is on and the zone is an HTTPS one (a finding), or not known' {
+        $on = Get-Rows -All -Fact (New-Fact -OAuth $true)
+        ($on | Where-Object -FilterScript { $_.Target -eq 'SharePoint' }).Detail | Should -Not -Match 'AllowOAuthOverHttp'
+        $unknown = Get-Rows -All -Fact (New-Fact -OAuth $null -Zone 'internal-http')
+        ($unknown | Where-Object -FilterScript { $_.Target -eq 'SharePoint' }).Detail | Should -Not -Match 'AllowOAuthOverHttp'
+        $noZone = Get-Rows -All -Fact (New-Fact -OAuth $true -Zone '')
+        ($noZone | Where-Object -FilterScript { $_.Target -eq 'SharePoint' }).Detail | Should -Not -Match 'AllowOAuthOverHttp'
+    }
+
+    It 'counts only the web applications that use claims, and not the ones that have a finding or an exception' {
+        $apps = @([PSCustomObject]@{ Name = 'A'; Claims = $true }, [PSCustomObject]@{ Name = 'B'; Claims = $true }, [PSCustomObject]@{ Name = 'Legacy'; Claims = $false })
+        $rows = Get-Rows -All -Fact (New-Fact -WebApplications $apps)
+        ($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'SharePoint' }).Detail | Should -Match '2 web applications use claims authentication'
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'ClassicAuthentication' }).Count | Should -Be 1
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = 'ClassicAuthentication'; Target = 'Legacy' }) } }
+        $dropped = Get-Rows -All -Fact (New-Fact -WebApplications $apps) -Setting $setting
+        ($dropped | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'SharePoint' }).Detail | Should -Match '2 web applications use claims authentication'
+        $unknown = Get-Rows -All -Fact (New-Fact -WebApplications @([PSCustomObject]@{ Name = 'A'; Claims = $true }, [PSCustomObject]@{ Name = 'Unknown'; Claims = $null }))
+        ($unknown | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'SharePoint' }).Detail | Should -Match '1 web application uses claims authentication'
+        $classic = Get-Rows -All -Fact (New-Fact -WebApplications @([PSCustomObject]@{ Name = 'Legacy'; Claims = $false }))
+        ($classic | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'SharePoint' }).Detail | Should -Not -Match 'claims authentication'
+    }
+
+    It 'gives no settings row when nothing about the settings can be said' {
+        $fact = New-Fact -OAuth $null -WebApplications @([PSCustomObject]@{ Name = 'Legacy'; Claims = $false })
+        @((Get-Rows -All -Fact $fact) | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Target -eq 'SharePoint' }).Count | Should -Be 0
+    }
+
+    It 'lists the Verified rows after the failures and the warnings' {
+        $fact = New-Fact -Zone 'internal-https' -OAuth $true -WebApplications @([PSCustomObject]@{ Name = 'Legacy'; Claims = $false })
+        $rows = Get-Rows -All -Fact $fact -Probe @((New-Probe -Server 'SRVWFE1' -Endpoints @((New-Ep -Current $script:keyC))))
+        $order = @($rows | ForEach-Object -Process { if ($_.Check -eq 'Verified') { 'ok' } elseif ($_.IsInfo) { 'warn' } else { 'fail' } })
+        $order | Should -Contain 'ok'
+        $firstOk = [array]::IndexOf($order, 'ok')
+        @($order[$firstOk..($order.Count - 1)] | Where-Object -FilterScript { $_ -ne 'ok' }).Count | Should -Be 0
+        $order[0] | Should -Be 'fail'
+    }
+
+    It 'never shows more than a fingerprint of a key' {
+        ((Get-Rows -All) | ForEach-Object -Process { $_.PSObject.Properties.Value -join '|' }) -join '|' | Should -Not -Match '1111111111|2222222222'
+    }
 }
 
 Describe 'Get-SPSOfficeOnlineRow: nothing differs' {

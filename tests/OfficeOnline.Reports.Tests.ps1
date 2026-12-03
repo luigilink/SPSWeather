@@ -9,6 +9,10 @@ BeforeAll {
         param([string]$Server = 'SRVWFE2', [string]$Check = 'DiscoveryUnreachable', [string]$Target = 'oos.contoso.com', [bool]$IsInfo = $false, [string]$Detail = 'This server did not get the discovery of the Office Online Server at https://oos.contoso.com/hosting/discovery: HTTP 503.', [string]$Recommendation = 'Check that the address answers from this server')
         [PSCustomObject][ordered]@{ Farm = 'CONTENT'; Server = $Server; Check = $Check; Target = $Target; Detail = $Detail; Recommendation = $Recommendation; IsInfo = $IsInfo }
     }
+    function script:New-VerifiedRow {
+        param([string]$Target = 'oos.contoso.com', [string]$Detail = 'The discovery was reached from 2 servers (SRVWFE1, SRVWFE2); the proof key matches (AAAAAAAAAAAA); the WOPI zone external-https is one that the Office Online Server answers for.')
+        [PSCustomObject][ordered]@{ Farm = 'CONTENT'; Server = ''; Check = 'Verified'; Target = $Target; Detail = $Detail; Recommendation = ''; IsInfo = $true }
+    }
     function script:Get-DashboardHtml {
         param($Report, [string]$Language = 'en-US')
         $file = Join-Path -Path $TestDrive -ChildPath ('dash-' + [guid]::NewGuid().ToString('N') + '.html')
@@ -51,6 +55,64 @@ Describe 'An Office Online Server row in the severity model' {
         $none.Summary.Fail | Should -Be 0
         $none.Summary.Warn | Should -Be 0
         $none.IsAlert | Should -BeFalse
+    }
+}
+
+Describe 'A healthy Office Online Server in what a run produces (#165)' {
+    It 'counts a Verified row as healthy, never as an alert, so that the area shows a farm that is fine' {
+        $sections = [ordered]@{
+            SPAPIHttpStatus    = @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'u'; Status = 'OK'; IsInfo = $true })
+            OfficeOnlineStatus = @((New-VerifiedRow), (New-VerifiedRow -Target 'SharePoint' -Detail 'AllowOAuthOverHttp is off.'))
+        }
+        $report = ConvertTo-SPSWeatherReport -Section $sections
+        $report.Summary.Fail | Should -Be 0
+        $report.Summary.Warn | Should -Be 0
+        $report.Summary.Ok | Should -Be 3
+        $report.IsAlert | Should -BeFalse
+    }
+
+    It 'shows the area and the section in the dashboard, with what was verified' {
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VerifiedRow)))
+        $html | Should -Match 'Office Online Server - Link with SharePoint'
+        $html | Should -Match '<h4>Office Online Server</h4>'
+        $html | Should -Match 'Verified'
+        $html | Should -Match 'discovery was reached from 2 servers'
+        $html | Should -Match 'proof key matches'
+    }
+
+    It 'speaks French in the dashboard and keeps the values untouched' {
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VerifiedRow))) -Language 'fr-FR'
+        $html | Should -Match 'Office Online Server - Liaison avec SharePoint'
+        $html | Should -Match 'Verified'
+    }
+
+    It 'does not put a Verified row in the short alert email: nothing is wrong' {
+        $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-VerifiedRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $html | Should -Not -Match 'Office Online Server'
+        $html | Should -Not -Match 'Verified'
+    }
+
+    It 'lists a failure next to Verified rows in the email, and only the failure' {
+        $rows = @((New-OosRow), (New-VerifiedRow))
+        $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows $rows) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $html | Should -Match 'Office Online Server &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Not -Match 'Verified'
+    }
+
+    It 'does not list a Verified row as an item to watch in the cockpit' {
+        $res = Join-Path -Path $TestDrive -ChildPath ('res-' + [guid]::NewGuid().ToString('N'))
+        New-Item -Path $res -ItemType Directory -Force | Out-Null
+        $now = [datetime]'2026-12-03T09:00:00'
+        $file = Join-Path -Path $res -ChildPath 'zebes-PROD-CONTENT.json'
+        [System.IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject (New-ReportWith -Rows @((New-VerifiedRow), (New-OosRow))) -Depth 6))
+        (Get-Item -LiteralPath $file).LastWriteTime = $now.AddHours(-1)
+        $data = InModuleScope SPSWeather.Common -Parameters @{ R = $res; N = $now } {
+            param($R, $N)
+            Get-SPSWeatherCockpitData -ResultsFolder $R -Application 'zebes' -Environment 'PROD' -FarmName @('CONTENT') -RetentionDays 30 -Now $N -MaxItemsPerFarm 300 -MaxSnapshotsPerFarm 400 -WarningAction SilentlyContinue
+        }
+        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'OfficeOnlineStatus' })
+        $items.Count | Should -Be 1
+        $items[0].name | Should -Be 'SRVWFE2 / DiscoveryUnreachable / oos.contoso.com'
     }
 }
 
