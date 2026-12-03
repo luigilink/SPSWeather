@@ -16,7 +16,9 @@ know (`Invalid Proof Signature` in the ULS logs), a WOPI zone that is not the on
 Since **3.8.0** SPSWeather checks this link from the SharePoint servers. It only **reads**: nothing is ever changed, in SharePoint or in the Office
 Online Server, and **no key leaves a server**: only a fingerprint (a hash) of each key is read and compared.
 
-The check is **on by default** and says nothing for a farm that has no WOPI binding, which is a farm that does not use Office Online Server.
+The check is **on by default** and says nothing for a farm that has no WOPI binding, which is a farm that does not use Office Online Server. On a farm
+that uses it, the area is **always there**: a healthy farm shows what was verified (see *What a healthy farm shows*), so that "everything is fine" is not
+the same as "not checked".
 
 ## What is read
 
@@ -41,7 +43,7 @@ Server.
 
 `AllServers = $true` in the `OfficeOnline` block tests from **every** server of the farm.
 
-A server that cannot be asked at all is shown as `Unreachable` (a failure). A farm where no server has to be tested has no row for the discovery.
+A server that cannot be asked at all is shown as `Unreachable` (a failure). A farm where no server has to be tested has no `Verified` row for the discovery.
 
 ## The checks
 
@@ -54,6 +56,27 @@ A server that cannot be asked at all is shown as `Unreachable` (a failure). A fa
 | `ClassicAuthentication` | Warning | A web application uses classic mode authentication, and SharePoint has WOPI bindings. Office Online needs claims authentication. |
 
 `Unreachable` (a failure) is not a check that can be turned off: it says that the others could not be judged from that server.
+
+Two rows are not findings. They cannot be turned off and are not an exception:
+
+| Row | Severity | What it says |
+|---|---|---|
+| `Verified` | Information | What was judged and found fine (see below). It has no recommendation, so it counts as healthy and never raises an alert. |
+| `NotChecked` | Warning | SharePoint **could not be read**, or the facts could not be judged: the link with Office Online Server was **not checked**. The row gives the reason and what to look at. A farm that does not use Office Online Server and cannot be read at all gets it too: turn the check off with `OfficeOnlineStatus` in `ExclusionRules`. |
+
+### What a healthy farm shows
+
+On a farm that has WOPI bindings, a `Verified` row says what was judged and found fine:
+
+- **One row for each Office Online Server** (target: its host name): the servers that reached its discovery (`The discovery was reached from 2 servers (WFE1,
+  WFE2)`), the **fingerprint** of the proof key that matches, and the WOPI zone that it answers for.
+- **One row for the settings of SharePoint** (target: `SharePoint`): `AllowOAuthOverHttp` when it is off (or on with an HTTP zone, which needs it), and the
+  number of web applications that use claims authentication.
+
+A row only says what a check **really judged**. A check that is turned off (`Disabled`), a check that has a finding (even one that an exception drops, since the
+finding was there), and what could not be compared are **never** said to be fine: the row of an Office Online Server whose three checks all have a finding
+is not there, and the key that could not be compared is said so (`The proof key was not compared (the proof keys of SharePoint could not be read: ...)`, or
+`SharePoint or the Office Online Server gave no key`).
 
 The row of a check of the farm (`ProofKeyMismatch`, `ZoneMismatch`, `OAuthOverHttp`, `ClassicAuthentication`) has no server. One row is one
 **check, server and target**: the target is the Office Online Server, the web application, or the setting.
@@ -121,11 +144,12 @@ Exceptions = @(
 ## In the report, the cockpit and the journal
 
 - The dashboard has a section **Office Online Server - Link with SharePoint** in its own **Office Online Server** area, with the columns `Farm`,
-  `Server`, `Check`, `Target`, `Detail` and `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks. The
-  area is absent when there is no row (en-US, fr-FR).
-- The short alert email lists the rows under **Office Online Server**, with the server and the target, and the detail.
+  `Server`, `Check`, `Target`, `Detail` and `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks; the
+  `Verified` rows count as healthy. The area is absent for a farm with no WOPI binding, or when every check is turned off (en-US, fr-FR).
+- The short alert email lists the rows under **Office Online Server**, with the server and the target, and the detail. A `Verified` row is not listed:
+  nothing is wrong. A `NotChecked` row is a warning and is.
 - The cockpit follows a row from one run to the next by its **server, its check and its target**: a status or a key that changes in the detail stays
-  the same item.
+  the same item. A `Verified` row is not an item to watch.
 - The journal of the runs records the **number** of exceptions (`OfficeOnline.Exceptions`) and the checks that are off (`OfficeOnline.<Check>`),
   never a server, a target or a reason.
 
