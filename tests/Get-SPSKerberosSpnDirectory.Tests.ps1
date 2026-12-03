@@ -100,7 +100,7 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Item -Path 'Function:\global:New-Object' -ErrorAction SilentlyContinue
+    Remove-Item -Path 'Function:\New-Object' -ErrorAction SilentlyContinue
     Remove-Variable -Name DirTest, DirArgs -Scope Global -ErrorAction SilentlyContinue
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
 }

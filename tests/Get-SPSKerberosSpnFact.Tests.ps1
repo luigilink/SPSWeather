@@ -55,7 +55,7 @@ BeforeAll {
 }
 
 AfterAll {
-    foreach ($name in 'Get-SPWebApplication', 'Get-SPFarm') { Remove-Item -Path "Function:\global:$name" -ErrorAction SilentlyContinue }
+    foreach ($name in 'Get-SPWebApplication', 'Get-SPFarm') { Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue }
     Remove-Variable -Name KerbTest -Scope Global -ErrorAction SilentlyContinue
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
 }
