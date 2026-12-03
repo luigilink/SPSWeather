@@ -127,11 +127,9 @@
         }
     }
     # Invoke-Command hands back the error of the remote side as an output, it does not throw: only the facts count
-    $answer = @($result | Where-Object -FilterScript { $null -ne $_ -and $_ -isnot [System.Management.Automation.ErrorRecord] -and $null -ne $_.PSObject.Properties['Expected'] })[0]
-    if ($null -eq $answer) {
-        $remoteError = @($result | Where-Object -FilterScript { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object -Process { $_.Exception.Message })[0]
-        if (-not $remoteError) { $remoteError = 'no answer from the farm' }
-        return [PSCustomObject]@{ Farm = "$Farm"; Expected = @(); Server = @(); Error = "$remoteError" }
+    $read = Get-SPSRemoteAnswer -Result $result -Property 'Expected'
+    if ($null -eq $read.Answer) {
+        return [PSCustomObject]@{ Farm = "$Farm"; Expected = @(); Server = @(); Error = "$($read.Error)" }
     }
-    return $answer
+    return $read.Answer
 }
