@@ -194,6 +194,19 @@ Describe 'Get-SPSKerberosSpnDirectory: the accounts of the farm' {
         $answer.Queries | Should -Be 5
     }
 
+    It 'gives an account that holds no SPN an empty list of SPNs, and never asks for an SPN that is empty' {
+        Set-Directory -Objects @((New-Object-Directory -Sam 'svcpool' -Sid $sidPool -Spns @()), (New-Object-Directory -Sam 'svcfarm' -Sid $sidFarm -Spns @()))
+        $answer = Invoke-Directory
+        foreach ($account in $answer.Accounts) {
+            $account.Found | Should -BeTrue
+            $null -eq $account.Spns | Should -BeFalse
+            @($account.Spns).Count | Should -Be 0
+        }
+        @($answer.Others).Count | Should -Be 0
+        $answer.Queries | Should -Be 3
+        @($global:DirTest.Searches | Where-Object -FilterScript { $_ -eq '(servicePrincipalName=)' }).Count | Should -Be 0
+    }
+
     It 'asks for no other SPN when it is told not to' {
         $objects = @((New-Object-Directory -Sam 'svcpool' -Sid $sidPool -Spns @('HTTP/portal.contoso.com', 'MSSQLSvc/x')))
         Set-Directory -Objects $objects

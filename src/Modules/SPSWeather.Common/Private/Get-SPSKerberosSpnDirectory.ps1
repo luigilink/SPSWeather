@@ -159,11 +159,13 @@
                 $answer = if ($sid) { Search-Directory -Filter "(objectSid=$sid)" } else { Search-Directory -Filter "(sAMAccountName=$(Format-LdapValue -Text $sam))" }
                 if ($null -eq $answer) { continue }
                 $object = @($answer.Objects)[0]
+                $accountSpns = @()
+                if ($null -ne $object) { $accountSpns = @($object.Spns | Where-Object -FilterScript { $_ }) }
                 [void]$accounts.Add([PSCustomObject]@{
                         Account = "$name"
                         Sid     = $(if ($null -ne $object) { $object.Sid } else { '' })
                         Found   = ($null -ne $object)
-                        Spns    = $(if ($null -ne $object) { @($object.Spns) } else { @() })
+                        Spns    = @($accountSpns)
                         Error   = $answer.Error
                     })
             }
