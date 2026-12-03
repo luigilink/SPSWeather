@@ -18,7 +18,7 @@ The check is **on by default** and says nothing for a farm whose web application
 | What | From where |
 |---|---|
 | The web applications, the account of their application pool, the authentication of each zone and the host names that it serves | SharePoint, once for the farm (`Get-SPWebApplication`, with Central Administration) |
-| Who holds each SPN that SharePoint serves, what the accounts of the farm hold, and who holds the SPNs that SharePoint does not serve | The **global catalog** of the forest, with LDAP, once, from the SharePoint server that runs SPSWeather, with the account of the run (over CredSSP, like the other checks): no `setspn.exe` and no right in the directory beyond reading |
+| Who holds each SPN that SharePoint serves, what the accounts of the farm hold, and who holds the SPNs that SharePoint does not serve | The **global catalog** of the forest, with LDAP, once, from the **entry point of the farm** (a SharePoint server), with the account of the run (over CredSSP, like the other checks): no `setspn.exe` and no right in the directory beyond reading |
 
 ## What is judged
 
