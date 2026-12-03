@@ -708,3 +708,80 @@ Describe 'Entry script IIS drift' {
         }
     }
 }
+
+Describe 'Entry script Office Online Server' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the OfficeOnline block once, before the run setting that records it, and shows the messages in the transcript' {
+        $setting = $entrySource.IndexOf('$officeOnlineSetting = Get-SPSWeatherOfficeOnlineSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('-IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting')
+        $setting | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $setting
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherOfficeOnlineSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$officeOnlineMessage in \$officeOnlineSetting\.Messages\) \{ Write-Warning -Message \$officeOnlineMessage \}'
+    }
+
+    It 'records the messages of the OfficeOnline block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$officeOnlineMessage in \$officeOnlineSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather Office Online Server configuration: \$officeOnlineMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    It 'adds the section to the report, with its table started empty' {
+        $entrySource | Should -Match '\$tbOfficeOnlineStatus = @\(\)'
+        $entrySource | Should -Match 'OfficeOnlineStatus\s+= \$tbOfficeOnlineStatus'
+    }
+
+    Context 'the block that checks the link with the Office Online Server' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''OfficeOnlineStatus''\)\)\) \{.*?-Setting \$officeOnlineSetting\s*\r?\n\s*\})')
+            $script:oosBlock = $match.Groups[1].Value
+            function script:Invoke-OosBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $spServers = @('APP1', 'WFE1'); $officeOnlineSetting = 'setting'
+                    $tbOfficeOnlineStatus = @('already')
+                    function Write-Output { param($InputObject) }
+                    function Get-SPSOfficeOnlineStatus {
+                        param($Server, $InstallAccount, $Farm, $Servers, $Setting)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Servers = @($Servers); Setting = $Setting })
+                        [PSCustomObject]@{ Server = ''; Check = 'ProofKeyMismatch' }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbOfficeOnlineStatus
+                } $Exclusions $oosBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls) }
+            }
+        }
+
+        It 'finds the block, in the part of the run that has the servers of the farm' {
+            $oosBlock | Should -Match 'Get-SPSOfficeOnlineStatus -Server \$spTargetServer'
+            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
+            $inside | Should -BeGreaterThan 0
+            $entrySource.IndexOf($oosBlock) | Should -BeGreaterThan $inside
+            $entrySource.IndexOf($oosBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+        }
+
+        It 'calls the collector once for the farm, with its servers and the resolved setting, and adds the rows to the table' {
+            $r = Invoke-OosBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            $r.Calls[0].Servers | Should -Be @('APP1', 'WFE1')
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].Check | Should -Be 'ProofKeyMismatch'
+        }
+
+        It 'does nothing when OfficeOnlineStatus is excluded, and is not turned off by the other exclusions' {
+            $off = Invoke-OosBlock -Exclusions @('OfficeOnlineStatus')
+            $off.Calls.Count | Should -Be 0
+            $off.Rows.Count | Should -Be 1
+            (Invoke-OosBlock -Exclusions @('LimitStatus', 'IISDriftStatus', 'EvtViewerStatus')).Calls.Count | Should -Be 1
+        }
+    }
+}

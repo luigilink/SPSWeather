@@ -48,7 +48,7 @@
     # ExclusionRules : checks to skip. Authorized values: None, APIHttpStatus,
     # SPSiteHttpStatus, EvtViewerStatus, IISW3WPStatus, HealthStatus, WSPStatus,
     # FailedTimerJob, TimerServiceStatus, SQLInstanceStatus, SQLDatabaseStatus,
-    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus.
+    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus.
     ExclusionRules    = @(
         'SPSiteHttpStatus'
         'EvtViewerStatus'
@@ -162,6 +162,28 @@
     IisDrift                    = @{
         Disabled   = @()
         Exceptions = @()
+    }
+
+    # OfficeOnline (optional): the Office Online Server check, which is ON by default. When SharePoint
+    # has WOPI bindings (New-SPWOPIBinding), it reads the discovery that each Office Online Server
+    # publishes, from the SharePoint servers that host the web applications, and compares the proof key
+    # that SharePoint holds with the one that is published, the WOPI zone, AllowOAuthOverHttp and the
+    # authentication mode of the web applications. It only reads, no key leaves a server, and a farm
+    # with no WOPI binding adds nothing to the report. The values below are the defaults.
+    #   Disabled   : checks to turn off, among DiscoveryUnreachable, ProofKeyMismatch, ZoneMismatch,
+    #                OAuthOverHttp, ClassicAuthentication; OfficeOnlineStatus in ExclusionRules turns
+    #                them all off.
+    #   Exceptions : deliberate differences. A table with Check and at least one of Server (a
+    #                SharePoint server, short name) and Target (the Office Online Server, or the web
+    #                application); Reason is for the people who read this file. Example:
+    #                @{ Check = 'ClassicAuthentication'; Target = 'SharePoint - legacy.contoso.com80'; Reason = 'does not use Office Online' }
+    #   AllServers : $true tests the discovery from every server, and not only from those that host
+    #                the web applications.
+    # A value that cannot be used is reported and ignored. See the wiki page Office Online Server.
+    OfficeOnline                = @{
+        Disabled   = @()
+        Exceptions = @()
+        AllServers = $false
     }
 
     # Dashboard : where the per-farm dashboard HTML is written and how the email CTA

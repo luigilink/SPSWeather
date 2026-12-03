@@ -71,7 +71,7 @@ Describe 'Documentation of the IIS drift check' {
 
     It 'documents IISDriftStatus where the other exclusions are listed' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $example | Should -Match 'LimitStatus, IISDriftStatus\.'
+        $example | Should -Match 'LimitStatus, IISDriftStatus, OfficeOnlineStatus\.'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '`IISDriftStatus`'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw) | Should -Match '`IISDriftStatus`'
         $wiki | Should -Match '`IISDriftStatus`'

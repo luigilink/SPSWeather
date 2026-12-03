@@ -5,6 +5,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Office Online Server: check the link between SharePoint and the Office Online Server.** SharePoint opens the documents in the browser through
+  an Office Online Server farm, and two things tie the farms together: the **discovery** that the Office Online Server publishes (SharePoint binds the
+  file types to its applications with it) and the **proof key** that signs its requests (SharePoint checks the signature of each one). When one of
+  them goes wrong the documents stop opening, and nothing in the farm tells why. SPSWeather now reads, **read-only** (nothing is changed, and no
+  key leaves a server: only a fingerprint is compared), the bindings, the WOPI zone and the proof keys of SharePoint once for the farm, then asks
+  for the discovery of each Office Online Server from each server that hosts the web applications (the MinRole rule of the IIS drift check, or every
+  server with `AllServers`), and reports a failure when a server does not get the discovery (`DiscoveryUnreachable`, a server that cannot test is
+  shown as `Unreachable`) or when the key that SharePoint holds is not the published one (`ProofKeyMismatch`, which says when SharePoint holds the
+  previous key), and a warning for a WOPI zone that the Office Online Server does not answer for (`ZoneMismatch`), `AllowOAuthOverHttp` on an HTTPS zone
+  (`OAuthOverHttp`) and a web application in classic mode authentication (`ClassicAuthentication`). A farm with no WOPI binding adds nothing. The
+  rows have their own area in the dashboard, the short alert email, the cockpit and the journal (en-US, fr-FR). An optional `OfficeOnline` block
+  turns checks off (`Disabled`), lists deliberate differences (`Exceptions`, by `Server` and `Target`) and asks for every server to test
+  (`AllServers`); `OfficeOnlineStatus` in `ExclusionRules` turns the whole check off, and `Test-SPSWeatherReadiness.ps1` reports each problem of
+  the block as a `[WARN]`. The proof keys are kept in an object that SharePoint does not expose, read by reflection and verified on build
+  16.0.20326.20278 of SharePoint Server Subscription Edition: on a build that changes it, the check of the keys turns itself off with a warning in the
+  transcript, and the others go on. New wiki page *Office Online Server* (#155).
+
+### Changed
+
+- The reading of a remote answer (an error record that `Invoke-Command` returns as output, an answer with no result) is shared by the readers of
+  the IIS drift and the Office Online Server checks (`Get-SPSRemoteAnswer`); nothing changes for the IIS drift check (#155).
+
 ## [3.7.0] - 2026-12-03
 
 ### Added

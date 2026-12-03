@@ -320,6 +320,45 @@ $Extra
             (Get-CheckLine -Lines $driftAbsent -Key 'IisDrift') | Should -BeNullOrEmpty
         }
     }
+
+    Context 'OfficeOnline' {
+        BeforeAll {
+            $script:oosOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    OfficeOnline = @{ Disabled = @('ZoneMismatch'); AllServers = `$true; Exceptions = @(@{ Check = 'ClassicAuthentication'; Target = 'Legacy'; Reason = 'planned' }) }"
+            $script:oosEmpty = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    OfficeOnline = @{}"
+            $script:oosBad = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    OfficeOnline = @{ Disabled = @('NoSuchCheck'); AllServers = 'yes'; Exceptions = @(@{ Check = 'ZoneMismatch' }); Foo = 1 }"
+            $script:oosNotATable = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    OfficeOnline = 'yes'"
+            $script:oosAbsent = Invoke-Readiness -Extra "    SMTPEnabled = `$false"
+        }
+
+        It 'reports a valid block with the checks that are off and the exceptions' {
+            $line = Get-CheckLine -Lines $oosOk -Key 'OfficeOnline'
+            $line | Should -Match '^\[ OK \]'
+            $line | Should -Match '1 check\(s\) turned off, 1 exception\(s\)'
+        }
+
+        It 'accepts an empty block, which is the check with its defaults' {
+            (Get-CheckLine -Lines $oosEmpty -Key 'OfficeOnline') | Should -Match '^\[ OK \].*0 check\(s\) turned off, 0 exception\(s\)'
+        }
+
+        It 'warns, never fails, for a value that cannot be used, and says which one' {
+            $lines = @($oosBad | Where-Object { $_ -match "Key 'OfficeOnline'" })
+            $lines.Count | Should -BeGreaterThan 0
+            foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+            ($lines -join "`n") | Should -Match 'NoSuchCheck'
+            ($lines -join "`n") | Should -Match 'AllServers'
+            ($lines -join "`n") | Should -Match 'Exceptions\[1\]'
+            ($lines -join "`n") | Should -Match 'Foo'
+            ($oosBad -join "`n") | Should -Not -Match "\[FAIL\]\s+Key 'OfficeOnline'"
+        }
+
+        It 'warns, never fails, when the block is not a table' {
+            (Get-CheckLine -Lines $oosNotATable -Key 'OfficeOnline') | Should -Match '^\[WARN\]'
+        }
+
+        It 'says nothing when no block is configured' {
+            (Get-CheckLine -Lines $oosAbsent -Key 'OfficeOnline') | Should -BeNullOrEmpty
+        }
+    }
 }
 
 Describe 'Readiness script cockpit page (Dashboard.Cockpit)' {
