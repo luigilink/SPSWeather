@@ -51,6 +51,7 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | Crawl status | Last crawl status per content source | _(always)_ |
 | Crawl logs | Crawl log error/warning counts | _(always)_ |
 | Search topology | State of the search topology components | _(always)_ |
+| Crawl settings | The crawl settings of each content source against the Microsoft best practices: a schedule or continuous crawl, the age of the last crawl, the number of content sources of one type (see [Search crawl settings](Search-Crawl)) | `SearchCrawlStatus` |
 
 ## System / IIS checks
 

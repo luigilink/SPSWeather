@@ -234,6 +234,23 @@ if ($null -ne $cfg) {
         }
     }
 
+    # SearchCrawl (optional): the checks of the Search crawl settings check that are turned off, its exceptions and its two thresholds.
+    # A value that cannot be used is a WARN, never a FAIL: the run ignores it and says so (Event ID 2001).
+    if ($cfg.Contains('SearchCrawl')) {
+        if (Get-Command -Name Get-SPSWeatherSearchCrawlSetting -ErrorAction SilentlyContinue) {
+            $searchCrawlCheck = Get-SPSWeatherSearchCrawlSetting -Config $cfg
+            if (@($searchCrawlCheck.Messages).Count -gt 0) {
+                foreach ($searchCrawlMessage in @($searchCrawlCheck.Messages)) { Add-CheckResult -Section 'Config' -Name "Key 'SearchCrawl'" -Status 'WARN' -Detail $searchCrawlMessage }
+            }
+            else {
+                Add-CheckResult -Section 'Config' -Name "Key 'SearchCrawl'" -Status 'PASS' -Detail "$(@($searchCrawlCheck.Disabled).Count) check(s) turned off, $(@($searchCrawlCheck.Exceptions).Count) exception(s), stale after $($searchCrawlCheck.StaleAfterDays) day(s), $($searchCrawlCheck.MaxContentSourcesPerType) content source(s) per type"
+            }
+        }
+        else {
+            Add-CheckResult -Section 'Config' -Name "Key 'SearchCrawl'" -Status 'SKIP' -Detail 'SPSWeather.Common is not loaded'
+        }
+    }
+
     # Limits (optional): the thresholds, the checks turned off and the exceptions of the supported-limit checks. A value that cannot be
     # used is a WARN, never a FAIL: the run keeps the default of that check and says so (Event ID 2001).
     if ($cfg.Contains('Limits')) {

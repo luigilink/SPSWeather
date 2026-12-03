@@ -10,6 +10,7 @@
 - [📜 Event log](Event-Log)
 - [🔀 IIS drift](IIS-Drift)
 - [📄 Office Online Server](Office-Online)
+- [🔍 Search crawl settings](Search-Crawl)
 - [📊 Dashboard](Dashboard)
 - [🗂 Cockpit data](Cockpit-Data)
 - [🧭 Cockpit page](Cockpit-Page)

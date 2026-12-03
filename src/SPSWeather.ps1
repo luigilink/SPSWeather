@@ -160,6 +160,7 @@ $tbSPSolutions = @()
 $tbSPSSearchEntCrawlStatus = @()
 $tbSPSSearchEntCrawlLogs = @()
 $tbSPSSearchEntTopology = @()
+$tbSearchCrawlStatus = @()
 $tbAppFabricStatus = @()
 $tbUSPAudienceStatus = @()
 $tbIISApplicationPoolStatus = @()
@@ -272,12 +273,14 @@ else {
         $eventLogSetting = Get-SPSWeatherEventLogSetting -Config $envCfg
         $iisDriftSetting = Get-SPSWeatherIisDriftSetting -Config $envCfg
         $officeOnlineSetting = Get-SPSWeatherOfficeOnlineSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting
+        $searchCrawlSetting = Get-SPSWeatherSearchCrawlSetting -Config $envCfg
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -SearchCrawlSetting $searchCrawlSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
         foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
         foreach ($iisDriftMessage in $iisDriftSetting.Messages) { Write-Warning -Message $iisDriftMessage }
         foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) { Write-Warning -Message $officeOnlineMessage }
+        foreach ($searchCrawlMessage in $searchCrawlSetting.Messages) { Write-Warning -Message $searchCrawlMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
         $sqlDiskThreshold = $runSetting.Value.SQLDiskFreeThresholdPercent
@@ -317,6 +320,9 @@ else {
         }
         foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather Office Online Server configuration: $officeOnlineMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($searchCrawlMessage in $searchCrawlSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather Search crawl settings configuration: $searchCrawlMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($cockpitMessage in $cockpitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather cockpit configuration: $cockpitMessage" -EntryType 'Warning' -EventID 2001
@@ -414,6 +420,15 @@ else {
             $tbSPSSearchEntTopology += Get-SPSSearchEntTopology -Server $spTargetServer `
                 -InstallAccount $ADM `
                 -Farm "$($spFarm.Name)"
+
+            # The crawl settings of the content sources against the Microsoft best practices (read-only)
+            if (-not($ExclusionRules.Contains('SearchCrawlStatus'))) {
+                Write-Output 'Checking the Search crawl settings'
+                $tbSearchCrawlStatus += Get-SPSSearchCrawlStatus -Server $spTargetServer `
+                    -InstallAccount $ADM `
+                    -Farm "$($spFarm.Name)" `
+                    -Setting $searchCrawlSetting
+            }
 
             # Get Distributed Cache Service
             Write-Output 'Getting SharePoint Distributed Cache Status'
@@ -568,6 +583,7 @@ else {
             SPSearchLastCrawlStatus  = $tbSPSSearchEntCrawlStatus
             SPSearchCrawlLogs        = $tbSPSSearchEntCrawlLogs
             SPSSearchEntTopology     = $tbSPSSearchEntTopology
+            SearchCrawlStatus        = $tbSearchCrawlStatus
             AppFabricStatus          = $tbAppFabricStatus
             USPAudienceStatus        = $tbUSPAudienceStatus
             IISApplicationPoolStatus = $tbIISApplicationPoolStatus

@@ -48,7 +48,7 @@
     # ExclusionRules : checks to skip. Authorized values: None, APIHttpStatus,
     # SPSiteHttpStatus, EvtViewerStatus, IISW3WPStatus, HealthStatus, WSPStatus,
     # FailedTimerJob, TimerServiceStatus, SQLInstanceStatus, SQLDatabaseStatus,
-    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus.
+    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, SearchCrawlStatus.
     ExclusionRules    = @(
         'SPSiteHttpStatus'
         'EvtViewerStatus'
@@ -184,6 +184,29 @@
         Disabled   = @()
         Exceptions = @()
         AllServers = $false
+    }
+
+    # SearchCrawl (optional): the Search crawl settings check, which is ON by default. For each content
+    # source of the Search service application it reads the schedules, the continuous crawl flag, the
+    # date of the last crawl and the start addresses, and compares them with the Microsoft best
+    # practices. It only reads (a content source, a schedule or a crawl is never changed), and a farm
+    # with no Search service application adds nothing to the report. The values below are the defaults.
+    #   Disabled                 : checks to turn off, among NoCrawlSchedule, ContinuousCrawlOff,
+    #                              StaleCrawl, TooManyContentSources; SearchCrawlStatus in
+    #                              ExclusionRules turns them all off.
+    #   Exceptions               : deliberate differences. A table with Check and Source (the name of a
+    #                              content source); Reason is for the people who read this file. For
+    #                              TooManyContentSources the source is left out of the count. Example:
+    #                              @{ Check = 'StaleCrawl'; Source = 'Archive'; Reason = 'crawled by hand' }
+    #   StaleAfterDays           : age, in days, from which the last crawl of a source is stale.
+    #   MaxContentSourcesPerType : number of content sources of one type from which
+    #                              TooManyContentSources is raised.
+    # A value that cannot be used is reported and ignored. See the wiki page Search crawl settings.
+    SearchCrawl                 = @{
+        Disabled                 = @()
+        Exceptions               = @()
+        StaleAfterDays           = 7
+        MaxContentSourcesPerType = 1
     }
 
     # Dashboard : where the per-farm dashboard HTML is written and how the email CTA
