@@ -28,6 +28,7 @@
         'Get-SPSHealthStatusFromCA'
         'Get-SPSIisDriftStatus'
         'Get-SPSInstalledProductVersion'
+        'Get-SPSKerberosSpnStatus'
         'Get-SPSLimitStatus'
         'Get-SPSOfficeOnlineStatus'
         'Get-SPSScheduledTaskSmtpCheck'
