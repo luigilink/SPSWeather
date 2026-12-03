@@ -62,7 +62,7 @@ Two rows are not findings. They cannot be turned off and are not an exception:
 | Row | Severity | What it says |
 |---|---|---|
 | `Verified` | Information | What was judged and found fine (see below). It has no recommendation, so it counts as healthy and never raises an alert. |
-| `NotChecked` | Warning | SharePoint **could not be read**, or the facts could not be judged: the link with Office Online Server was **not checked**. The row gives the reason and what to look at. A farm that does not use Office Online Server and cannot be read at all gets it too: turn the check off with `OfficeOnlineStatus` in `ExclusionRules`. |
+| `NotChecked` | Warning | What **could not be checked**, with the reason and what to look at. Three cases: SharePoint **could not be read**, or the facts could not be judged (the whole link; a farm that does not use Office Online Server and cannot be read at all gets it too: turn the check off with `OfficeOnlineStatus` in `ExclusionRules`); the **proof key could not be compared** of an Office Online Server for which nothing else was verified (SharePoint could not read its keys, or one side has none: its target is that Office Online Server); and **no server reached the discovery** of an Office Online Server while `DiscoveryUnreachable` is turned off and the proof key or the zone is checked, so that what needs the discovery could not run. |
 
 ### What a healthy farm shows
 
@@ -75,8 +75,10 @@ On a farm that has WOPI bindings, a `Verified` row says what was judged and foun
 
 A row only says what a check **really judged**. A check that is turned off (`Disabled`), a check that has a finding (even one that an exception drops, since the
 finding was there), and what could not be compared are **never** said to be fine: the row of an Office Online Server whose three checks all have a finding
-is not there, and the key that could not be compared is said so (`The proof key was not compared (the proof keys of SharePoint could not be read: ...)`, or
-`SharePoint or the Office Online Server gave no key`).
+is not there, and the key that could not be compared is said so: in its `Verified` row when something else was verified for that Office Online Server
+(`The proof key was not compared (the proof keys of SharePoint could not be read: ...)`, `SharePoint holds no key for this Office Online Server` or `the Office
+Online Server published no key`), and in a `NotChecked` row when nothing else was, for instance because the other checks are turned off, so that it is never
+silence.
 
 The row of a check of the farm (`ProofKeyMismatch`, `ZoneMismatch`, `OAuthOverHttp`, `ClassicAuthentication`) has no server. One row is one
 **check, server and target**: the target is the Office Online Server, the web application, or the setting.

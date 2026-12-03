@@ -21,7 +21,9 @@
         that matches, the zone that it answers for) and one for the settings of SharePoint (AllowOAuthOverHttp, the web applications that use
         claims). They only say what a check really judged: a check that is turned off, a finding (even one that an exception drops) and what could
         not be compared (the proof keys that SharePoint could not read, a key that one side does not have) are never said to be fine, and the
-        proof key that was not compared is said so. A farm with no WOPI binding gives no row at all.
+        proof key that was not compared is said so, in the Verified row when something else was verified for that Office Online Server, and else in a
+        NotChecked row (a warning, which cannot be turned off) so that it is not silence. The same row says that no server reached a discovery
+        when the check that would report it is turned off and the proof key or the zone is checked. A farm with no WOPI binding gives no row at all.
 
         The proof key and the zone are only judged from the servers that got the discovery: a discovery that could not be read says nothing
         about them. A server that could not be reached at all (Read $false) is not judged here: the collector reports it. A key is only
@@ -204,6 +206,8 @@
         return ($text.Substring(0, 1).ToUpperInvariant() + $text.Substring(1) + '.')
     }
     $verified = New-Object -TypeName System.Collections.ArrayList
+    $unchecked = New-Object -TypeName System.Collections.ArrayList
+    $turnOffKey = "OfficeOnline.Disabled = 'ProofKeyMismatch' turns this check off."
     foreach ($name in @($results | ForEach-Object -Process { $_.Name } | Where-Object -FilterScript { $_ } | Sort-Object -Unique)) {
         $reached = @($good | Where-Object -FilterScript { Test-SameText -Left $_.Name -Right $name })
         $said = New-Object -TypeName System.Collections.ArrayList
@@ -214,19 +218,36 @@
             if ($servers.Count -gt 0) { [void]$said.Add("the discovery was reached from $($servers.Count) $(if ($servers.Count -eq 1) { 'server' } else { 'servers' }) ($($servers -join ', '))") }
         }
 
-        if ($disabled -notcontains 'ProofKeyMismatch' -and -not (Test-Finding -Check 'ProofKeyMismatch' -Target $name)) {
-            if (-not [string]::IsNullOrEmpty($keyError)) { [void]$notes.Add("The proof key was not compared ($keyError).") }
+        if ($disabled -notcontains 'ProofKeyMismatch' -and -not (Test-Finding -Check 'ProofKeyMismatch' -Target $name) -and $reached.Count -gt 0) {
+            if (-not [string]::IsNullOrEmpty($keyError)) {
+                [void]$notes.Add([PSCustomObject]@{ Text = "The proof key was not compared ($keyError)."; Advice = "SPSWeather reads the proof keys of SharePoint by reflection, on an object that SharePoint does not make public and that was verified on build 16.0.20326.20278 only: another build may have changed it. The other checks go on. $turnOffKey" })
+            }
             else {
                 $compared = New-Object -TypeName System.Collections.ArrayList
+                $held = $false
                 foreach ($stored in @(Get-Value -Object $Fact -Name 'ProofKey' | Where-Object -FilterScript { $null -ne $_ })) {
                     $endpoint = "$(Get-Value -Object $stored -Name 'Endpoint')"
                     $current = "$(Get-Value -Object $stored -Name 'Current')".Trim()
+                    if ($current.Length -gt 0 -and @($reached | Where-Object -FilterScript { Test-SameText -Left $_.Url -Right $endpoint }).Count -gt 0) { $held = $true }
                     $published = @($reached | Where-Object -FilterScript { (Test-SameText -Left $_.Url -Right $endpoint) -and $_.Current.Length -gt 0 })
                     if ($current.Length -eq 0 -or $published.Count -eq 0) { continue }
                     [void]$compared.Add((Format-Key $current))
                 }
                 if ($compared.Count -gt 0) { [void]$said.Add("the proof key matches ($(@($compared | Select-Object -Unique) -join ', '))") }
-                else { [void]$notes.Add('The proof key was not compared: SharePoint or the Office Online Server gave no key.') }
+                elseif (-not $held) {
+                    [void]$notes.Add([PSCustomObject]@{ Text = 'The proof key was not compared: SharePoint holds no key for this Office Online Server.'; Advice = "Check with Get-SPWOPIBinding that SharePoint is bound to it: Update-SPWOPIProofKey -ServerName $name makes SharePoint read its key again, and SPSWeather never runs it. $turnOffKey" })
+                }
+                else {
+                    [void]$notes.Add([PSCustomObject]@{ Text = 'The proof key was not compared: the Office Online Server published no key.'; Advice = "Check the Office Online Server farm (Get-OfficeWebAppsFarm) and open its discovery in a browser: the proof key is in it. $turnOffKey" })
+                }
+            }
+        }
+
+        # No server reached the discovery, and the check that would say so is turned off: what needs it cannot run, and that is not fine
+        if ($reached.Count -eq 0 -and $disabled -contains 'DiscoveryUnreachable') {
+            $needs = @(@(if ($disabled -notcontains 'ProofKeyMismatch') { 'its proof key' }) + @(if ($disabled -notcontains 'ZoneMismatch' -and $zone.Length -gt 0) { 'its WOPI zone' }))
+            if ($needs.Count -gt 0) {
+                [void]$unchecked.Add([PSCustomObject]@{ Target = $name; Detail = "No server reached the discovery of the Office Online Server $name, so $($needs -join ' and ') could not be checked."; Recommendation = 'The check that reports an unreachable discovery (DiscoveryUnreachable) is turned off, so nothing else says that no server could read it. Turn it back on, or check the address from the SharePoint servers.' })
             }
         }
 
@@ -234,7 +255,8 @@
             if (@($reached | Where-Object -FilterScript { @($_.Zones).Count -gt 0 }).Count -gt 0) { [void]$said.Add("the WOPI zone $zone is one that the Office Online Server answers for") }
         }
 
-        if ($said.Count -gt 0) { [void]$verified.Add([PSCustomObject]@{ Target = $name; Detail = ((@((Get-Sentence -Part $said)) + @($notes)) -join ' ') }) }
+        if ($said.Count -gt 0) { [void]$verified.Add([PSCustomObject]@{ Target = $name; Detail = ((@((Get-Sentence -Part $said)) + @($notes | ForEach-Object -Process { $_.Text })) -join ' ') }) }
+        elseif ($notes.Count -gt 0) { [void]$unchecked.Add([PSCustomObject]@{ Target = $name; Detail = (@($notes | ForEach-Object -Process { $_.Text }) -join ' '); Recommendation = (@($notes | ForEach-Object -Process { $_.Advice }) -join ' ') }) }
     }
 
     $saidSettings = New-Object -TypeName System.Collections.ArrayList
@@ -278,6 +300,18 @@
                 Target         = $item.Target
                 Detail         = $item.Detail
                 Recommendation = ''
+                IsInfo         = $true
+            })
+    }
+    # What could not be checked is a warning that nothing turns off, and no exception drops: it is never silence
+    foreach ($item in $unchecked) {
+        [void]$rows.Add([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                Server         = ''
+                Check          = 'NotChecked'
+                Target         = $item.Target
+                Detail         = $item.Detail
+                Recommendation = $item.Recommendation
                 IsInfo         = $true
             })
     }

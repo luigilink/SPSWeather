@@ -30,6 +30,12 @@ Describe 'Documentation of the Office Online Server check' {
         $wiki | Should -Match 'no WOPI binding'
     }
 
+    It 'says when a proof key that could not be compared, or a discovery that no server reached, is a NotChecked row' {
+        $wiki | Should -Match 'proof key could not be compared'
+        $wiki | Should -Match 'no server reached the discovery'
+        $wiki | Should -Match 'and in a `NotChecked` row when nothing else was'
+    }
+
     It 'lists the checks that can be turned off, as the code knows them' {
         $disabled = [regex]::Match($wiki, '(?m)^\| `Disabled` \| (?<cell>.*) \|$').Groups['cell'].Value
         foreach ($check in $checks) { $disabled | Should -Match ('`' + $check + '`') }

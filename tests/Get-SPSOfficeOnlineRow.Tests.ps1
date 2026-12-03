@@ -221,6 +221,89 @@ Describe 'Get-SPSOfficeOnlineRow: what is verified' {
         $row.Detail | Should -Not -Match 'proof key'
     }
 
+    It 'gives a NotChecked warning row, and not silence, when only the proof key is checked and it could not be compared (<Name>)' -ForEach @(
+        @{ Name = 'SharePoint could not read the keys'; Case = 'error'; Detail = 'the type was not found'; Advice = 'reflection' }
+        @{ Name = 'SharePoint holds none'; Case = 'sharepoint'; Detail = 'SharePoint holds no key'; Advice = 'Update-SPWOPIProofKey' }
+        @{ Name = 'the Office Online Server publishes none'; Case = 'oos'; Detail = 'Office Online Server published no key'; Advice = 'Office Online Server farm' }
+    ) {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable', 'ZoneMismatch', 'OAuthOverHttp', 'ClassicAuthentication') } }
+        $fact = switch ($Case) {
+            'error' { New-Fact -ProofKey @() -ProofKeyError 'the proof keys of SharePoint could not be read: the type was not found' }
+            'sharepoint' { New-Fact -ProofKey @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = $script:url; Current = ''; Old = '' }) }
+            'oos' { New-Fact }
+        }
+        $ep = if ($Case -eq 'oos') { New-Ep -Current '' -Old '' } else { New-Ep }
+        $rows = Get-Rows -All -Fact $fact -Probe @((New-Probe -Endpoints @($ep))) -Setting $setting
+        $rows.Count | Should -Be 1
+        $row = $rows[0]
+        $row.Check | Should -Be 'NotChecked'
+        $row.Target | Should -Be 'oos.contoso.com'
+        $row.Server | Should -Be ''
+        $row.IsInfo | Should -BeTrue
+        @($row.PSObject.Properties.Name) | Should -Be $columns
+        Get-Severity -Row $row | Should -Be 'warn'
+        $row.Detail | Should -Match 'proof key was not compared'
+        $row.Detail | Should -Match $Detail
+        $row.Recommendation | Should -Match $Advice
+        $row.Recommendation | Should -Match 'ProofKeyMismatch'
+    }
+
+    It 'says that SharePoint holds no key for this address when the key that it holds is for another address of the same Office Online Server' {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable', 'ZoneMismatch', 'OAuthOverHttp', 'ClassicAuthentication') } }
+        $fact = New-Fact -ProofKey @([PSCustomObject]@{ Server = 'oos.contoso.com'; Endpoint = 'https://oos.contoso.com/other/discovery'; Current = $script:keyA; Old = '' })
+        $rows = Get-Rows -All -Fact $fact -Setting $setting
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'SharePoint holds no key for this Office Online Server'
+    }
+
+    It 'gives a Verified row, and no NotChecked, when only the proof key is checked and it matches' {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable', 'ZoneMismatch', 'OAuthOverHttp', 'ClassicAuthentication') } }
+        $rows = Get-Rows -All -Setting $setting
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Verified'
+        $rows[0].Detail | Should -MatchExactly '^The proof key matches \(AAAAAAAAAAAA\)\.$'
+    }
+
+    It 'does not add a NotChecked row for the proof key of an Office Online Server whose discovery was not reached, since DiscoveryUnreachable says it' {
+        $fact = New-Fact -ProofKey @() -ProofKeyError 'the proof keys of SharePoint could not be read: the type was not found'
+        $rows = Get-Rows -All -Fact $fact -Probe @((New-Probe -Endpoints @((New-Ep -Status 503))))
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }).Count | Should -Be 0
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'DiscoveryUnreachable' }).Count | Should -Be 1
+    }
+
+    It 'gives a NotChecked warning row, and not silence, when no server reached the discovery and the check that reports it is turned off (<Name>)' -ForEach @(
+        @{ Name = 'the proof key and the zone are checked'; Disabled = @('DiscoveryUnreachable'); Match = 'its proof key and its WOPI zone could not be checked'; Not = '' }
+        @{ Name = 'only the proof key is checked'; Disabled = @('DiscoveryUnreachable', 'ZoneMismatch'); Match = 'its proof key could not be checked'; Not = 'zone' }
+        @{ Name = 'only the zone is checked'; Disabled = @('DiscoveryUnreachable', 'ProofKeyMismatch'); Match = 'its WOPI zone could not be checked'; Not = 'proof key' }
+    ) {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = $Disabled } }
+        $rows = Get-Rows -All -Probe @((New-Probe -Endpoints @((New-Ep -Status 503)))) -Setting $setting
+        $row = $rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }
+        @($row).Count | Should -Be 1
+        $row.Target | Should -Be 'oos.contoso.com'
+        $row.IsInfo | Should -BeTrue
+        Get-Severity -Row $row | Should -Be 'warn'
+        $row.Detail | Should -Match 'No server reached the discovery'
+        $row.Detail | Should -Match $Match
+        if ($Not) { $row.Detail | Should -Not -Match $Not }
+        $row.Recommendation | Should -Match 'DiscoveryUnreachable'
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'DiscoveryUnreachable' }).Count | Should -Be 0
+    }
+
+    It 'says nothing for an Office Online Server whose discovery was not reached when nothing that needs it is checked, or when a server reached it' {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable', 'ProofKeyMismatch', 'ZoneMismatch') } }
+        @((Get-Rows -All -Probe @((New-Probe -Endpoints @((New-Ep -Status 503)))) -Setting $setting) | Where-Object -FilterScript { $_.Target -eq 'oos.contoso.com' }).Count | Should -Be 0
+        $partial = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable') } }
+        $probe = @((New-Probe -Server 'SRVWFE1'), (New-Probe -Server 'SRVWFE2' -Endpoints @((New-Ep -Status 503))))
+        @((Get-Rows -All -Probe $probe -Setting $partial) | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }).Count | Should -Be 0
+    }
+
+    It 'does not ask about the zone when SharePoint does not give it, even when no server reached the discovery and DiscoveryUnreachable is off' {
+        $setting = Get-Setting -Config @{ OfficeOnline = @{ Disabled = @('DiscoveryUnreachable', 'ProofKeyMismatch') } }
+        @((Get-Rows -All -Fact (New-Fact -Zone '') -Probe @((New-Probe -Endpoints @((New-Ep -Status 503)))) -Setting $setting) | Where-Object -FilterScript { $_.Target -eq 'oos.contoso.com' }).Count | Should -Be 0
+    }
+
     It 'says nothing about the zone when SharePoint does not give it or the discovery lists none' {
         (Get-Rows -All -Fact (New-Fact -Zone ''))[0].Detail | Should -Not -Match 'zone'
         (Get-Rows -All -Probe @((New-Probe -Endpoints @((New-Ep -Zones @())))))[0].Detail | Should -Not -Match 'zone'
