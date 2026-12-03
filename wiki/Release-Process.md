@@ -76,15 +76,44 @@ git push origin v2.0.0
 
 The `.github/workflows/release.yml` workflow runs automatically. It:
 
-1. Packages the **contents** of `src/` into `SPSWeather-v2.0.0.zip` (the archive extracts straight to `SPSWeather.ps1`, `Config\` and `Modules\`, with no `src/` wrapper).
-2. Publishes a GitHub Release using `RELEASE-NOTES.md` as the body.
-3. Attaches the ZIP and `LICENSE` to the release.
+1. Builds the **offline documentation** from `wiki/` into `src/` (`README.html` and `docs\`) and checks it (see [Offline documentation](#offline-documentation)).
+2. Packages the **contents** of `src/` into `SPSWeather-v2.0.0.zip` (the archive extracts straight to `README.html`, `docs\`, `SPSWeather.ps1`, `Config\` and `Modules\`, with no `src/` wrapper).
+3. Publishes a GitHub Release using `RELEASE-NOTES.md` as the body.
+4. Attaches the ZIP and `LICENSE` to the release.
 
 ### 7. Verify
 
-- **Releases**: <https://github.com/luigilink/SPSWeather/releases> — the new release is listed with the expected body and ZIP.
+- **Releases**: <https://github.com/luigilink/SPSWeather/releases> — the new release is listed with the expected body and ZIP, and the ZIP holds `README.html` and `docs\index.html`.
 - **Actions**: <https://github.com/luigilink/SPSWeather/actions> — `release.yml` and `pester.yml` ran green.
 - **Wiki**: <https://github.com/luigilink/SPSWeather/wiki> — `wiki.yml` synced any `wiki/` changes pushed in the same release.
+
+## Offline documentation
+
+The servers that run SPSWeather often have no Internet access and cannot reach this wiki, so the release package carries an HTML copy of it. The wiki stays the **only source**: the copy is generated at release time, is git-ignored (`src/docs/` and `src/README.html`) and is never edited by hand.
+
+| In the package | What it is |
+|---|---|
+| `README.html` | Next to `SPSWeather.ps1`: gives the version of the release and opens `docs\index.html`. A `README.md` would not open with a double click on a Windows server. |
+| `docs\` | One standalone page per wiki page (`Home` becomes `index.html`), with `_Sidebar.md` as the menu of every page and the version in the footer. |
+
+The pages need no network: the CSS is inlined and there is no script, web font or CDN. The links that start with `https://` (issues, releases) only work when the reader has a connection.
+
+### How it is built
+
+- `.github/scripts/build-offline-docs.sh [package-dir] [version-label]` converts the pages with [pandoc](https://pandoc.org/) (installed from apt on the runner), the filter `.github/offline-docs/rewrite-links.lua` (turns `Page` and `Page#anchor` into `Page.html`, and stops the build on a link to an unknown page), the template `template.html` and the style `style.css` of the same folder.
+- `.github/scripts/check-offline-docs.py <package-dir> <wiki-dir>` fails, with a message of its own, on a missing page or `README.html`, a broken internal link, a broken anchor, and a resource that needs the network (`<script>`, `<link>`, `src`, CSS `url()` or `@import`; an embedded `data:` URL is fine).
+- `release.yml` runs both before it zips `src/`. `docs.yml` runs both on the pull requests that touch `wiki/` or the generator, then builds the ZIP like `release.yml` without publishing it, and checks that `README.html`, `docs/index.html` and `SPSWeather.ps1` are inside: a broken link fails the pull request instead of a release.
+
+### Build it by hand
+
+Needs `pandoc` and `python3`, on Linux or macOS (or WSL):
+
+```bash
+.github/scripts/build-offline-docs.sh src v2.0.0
+python3 .github/scripts/check-offline-docs.py src wiki
+```
+
+Open `src/README.html` in a browser. To try it in a copy of the package, give another folder as the first argument.
 
 ## Undoing a release
 
