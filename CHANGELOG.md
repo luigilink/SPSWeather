@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Settings*), the short alert email, the cockpit and the journal (en-US, fr-FR). An optional `SearchCrawl` block turns checks off (`Disabled`), lists
   deliberate differences (`Exceptions`, by `Check` and `Source`) and sets `StaleAfterDays` and `MaxContentSourcesPerType`; `SearchCrawlStatus` in
   `ExclusionRules` turns the whole check off, and `Test-SPSWeatherReadiness.ps1` reports each problem of the block as a `[WARN]`. The properties of a
-  content source are read in one place (`Get-SPSSearchCrawlFact`), and the names of the properties were read on a lab farm. New wiki page *Search crawl
-  settings* (#161).
+  content source are read in one place (`Get-SPSSearchCrawlFact`), and the names of the properties were read on a lab farm. The end date of a crawl that has
+  not finished (a source that crawls for the first time) is empty on SharePoint, and is read as no date. New wiki page *Search crawl settings* (#161).
 
 - **Office Online Server: check the link between SharePoint and the Office Online Server.** SharePoint opens the documents in the browser through
   an Office Online Server farm, and two things tie the farms together: the **discovery** that the Office Online Server publishes (SharePoint binds the

@@ -74,6 +74,17 @@
             function Test-Deadline {
                 if ($clock.Elapsed.TotalSeconds -gt [int]$params.TimeoutSeconds) { throw "the read of the content sources took more than $([int]$params.TimeoutSeconds) seconds" }
             }
+            # SharePoint gives the date of a crawl that has not finished as an empty text, not as $null: no date. A text that is not a date is an error, not a source that never crawled
+            function ConvertTo-CrawlDate {
+                param($Raw, [string]$Property)
+                if ($null -eq $Raw) { return $null }
+                if ($Raw -is [System.DateTime]) { return $Raw }
+                $text = "$Raw".Trim()
+                if ($text.Length -eq 0) { return $null }
+                $date = [System.DateTime]::MinValue
+                if ([System.DateTime]::TryParse($text, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeLocal, [ref]$date)) { return $date }
+                throw "a content source gives $Property as '$text', which is not a date"
+            }
             function Read-ContentSource {
                 param($Source, [string]$ServiceName)
                 $missing = @($required | Where-Object -FilterScript { $null -eq $Source.PSObject.Properties[$_] })
@@ -91,8 +102,8 @@
                     Name                = "$($Source.Name)"
                     Type                = "$($Source.Type)"
                     CrawlState          = "$($Source.CrawlState)"
-                    CrawlStarted        = $(if ($null -ne $Source.CrawlStarted) { [System.DateTime]$Source.CrawlStarted } else { $null })
-                    CrawlCompleted      = $(if ($null -ne $Source.CrawlCompleted) { [System.DateTime]$Source.CrawlCompleted } else { $null })
+                    CrawlStarted        = (ConvertTo-CrawlDate -Raw $Source.CrawlStarted -Property 'CrawlStarted')
+                    CrawlCompleted      = (ConvertTo-CrawlDate -Raw $Source.CrawlCompleted -Property 'CrawlCompleted')
                     ContinuousCrawl     = $(if ($isSharePoint) { [System.Boolean]$Source.EnableContinuousCrawls } else { $false })
                     IncrementalSchedule = ($null -ne $Source.IncrementalCrawlSchedule)
                     FullSchedule        = ($null -ne $Source.FullCrawlSchedule)
