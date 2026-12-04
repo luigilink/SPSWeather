@@ -150,6 +150,36 @@ Describe 'Get-SPSSearchCrawlFact: what it reads' {
         @($fact.Sources[0].StartAddresses).Count | Should -Be 0
     }
 
+    It 'reads a date that SharePoint gives as an empty text, as no date, and not as a failed read (<Name>)' -ForEach @(
+        @{ Name = 'empty'; Raw = '' }
+        @{ Name = 'blank'; Raw = '   ' }
+    ) {
+        # A source that is crawling for the first time has no end date: the lab gave it as an empty text, the read stopped on it
+        $source = New-RawSource -Name 'SharePoint Profiles' -State 'CrawlStarting' -Completed $Raw
+        Set-Farm -Sources @((New-RawSource), $source)
+        $fact = Invoke-Fact
+        $fact.Error | Should -BeNullOrEmpty
+        @($fact.Sources).Count | Should -Be 2
+        $fact.Sources[1].CrawlState | Should -Be 'CrawlStarting'
+        $fact.Sources[1].CrawlCompleted | Should -BeNullOrEmpty
+        $fact.Sources[1].CrawlStarted | Should -BeNullOrEmpty
+        $fact.Sources[0].CrawlCompleted | Should -Be ([datetime]'2026-09-28T13:04:00')
+    }
+
+    It 'says so when a date is a text that is not a date, and does not take the source for one that never crawled' {
+        Set-Farm -Sources @((New-RawSource -Completed 'not a date'))
+        $fact = Invoke-Fact
+        $fact.Error | Should -Match "gives Crawl(Started|Completed) as 'not a date', which is not a date"
+        @($fact.Sources).Count | Should -Be 0
+    }
+
+    It 'reads a date that SharePoint gives as a text of the invariant format' {
+        Set-Farm -Sources @((New-RawSource -Completed '09/28/2026 13:04:02'))
+        $fact = Invoke-Fact
+        $fact.Error | Should -BeNullOrEmpty
+        $fact.Sources[0].CrawlCompleted | Should -Be ([datetime]'2026-09-28T13:04:02')
+    }
+
     It 'gives a farm with no Search service application as not present, with no error, so that it adds nothing (<Name>)' -ForEach @(
         @{ Name = 'no service application'; Other = $false }
         @{ Name = 'a service application of another type'; Other = $true }
