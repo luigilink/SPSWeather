@@ -46,13 +46,15 @@ one of these places shows new lines at its first run**: it is the check doing it
   *verified* row for the Office Online Server and one for the settings; a different proof key and zone, **simulated** between the probe and the judge, give
   `ProofKeyMismatch` and `ZoneMismatch`. **A real renewal of the proof key on the Office Online Server side has not been tried**; only build
   16.0.20326.20278 is verified.
-- **Kerberos SPNs**: the lab web applications use NTLM, so the real run shows no row. The directory read is real (global catalog, by SID), and with test
-  accounts in the lab directory the three cases that can be created (name registered on the pool account, on another account, nowhere) give the expected
-  result. **A duplicate cannot be created on the lab** (the domain controller refuses it), so `SpnDuplicate` and `SpnDuplicateUnused` are tested with fake
-  directory results; **a Kerberos web application and a second domain tree have not been tried**.
-- **Search crawl settings**: the properties of a content source were read on the lab farm and match the code; the lab gives no row, as expected. **The check
-  as a whole has not been run on a farm**, nor the cases of a source with neither schedule, a farm with no Search service application, and a continuous
-  crawl that has stopped (not detected).
+- **Kerberos SPNs**: on the lab, a web application was put in Kerberos for real (SPN on the pool account, `klist` shows the ticket): the run shows no
+  row. With the SPN removed, the run gives `SpnMissing` with the command to register it, and no row again once it is back. The directory read is real
+  (global catalog, by SID), and with test accounts in the lab directory the cases that can be created (name registered on the pool account, on another
+  account, nowhere) give the expected result. **A duplicate cannot be created on the lab** (the domain controller refuses it), so `SpnDuplicate` and
+  `SpnDuplicateUnused` are tested with fake directory results; **a second domain tree has not been tried**.
+- **Search crawl settings**: the properties of a content source were read on the lab farm and match the code, and the check was run on the farm, once
+  with a content source that was crawling (its end date is then an empty text: found by this test and fixed before this release). The lab gives no row,
+  as expected. **The cases of a source with neither schedule, a farm with no Search service application, and a continuous crawl that has stopped (not
+  detected) have not been tried on a farm.**
 - **The scheduled task path** (CredSSP with the account of the run) **of the new checks has not been tried**; a report of what worked and what did not is
   welcome (https://github.com/luigilink/SPSWeather/issues).
 - **Offline documentation**: built and checked on the continuous integration (every page present, links and anchors, no resource loaded from the network).
