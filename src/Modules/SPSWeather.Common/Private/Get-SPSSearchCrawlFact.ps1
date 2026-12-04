@@ -74,7 +74,7 @@
             function Test-Deadline {
                 if ($clock.Elapsed.TotalSeconds -gt [int]$params.TimeoutSeconds) { throw "the read of the content sources took more than $([int]$params.TimeoutSeconds) seconds" }
             }
-            # SharePoint gives the date of a crawl that has not finished as an empty text, not as $null: no date. A text that is not a date is an error, not a source that never crawled
+            # SharePoint gives the date of a crawl that is running as an empty String, not as $null (seen on the lab): no date. A text that is not a date is an error, not a source that never crawled
             function ConvertTo-CrawlDate {
                 param($Raw, [string]$Property)
                 if ($null -eq $Raw) { return $null }

@@ -29,7 +29,7 @@ All the properties of a content source are named in **one place** of the code (`
 
 | What | Property | Confirmed on a farm |
 |---|---|---|
-| Type, state and end of the last crawl | `Type`, `CrawlState`, `CrawlCompleted` | Yes (read on the lab farm: while a crawl has not finished, the end date is empty, not a date, and is read as no date) |
+| Type, state and end of the last crawl | `Type`, `CrawlState`, `CrawlCompleted` | Yes (read on the lab farm: a `DateTime`, and an empty `String` while a crawl is running, which is read as no date) |
 | Continuous crawl | `EnableContinuousCrawls` (SharePoint sources only: the other types have none, and no continuous crawl) | Yes (read on the lab farm) |
 | Incremental and full crawl schedules | `IncrementalCrawlSchedule`, `FullCrawlSchedule` | Yes (read on the lab farm: a schedule is an object, `$null` when there is none) |
 | Start addresses | `StartAddresses` | Yes (read on the lab farm: a collection of `StartAddress` objects, whose text is the address) |
