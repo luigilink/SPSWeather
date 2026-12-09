@@ -66,7 +66,7 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | Kerberos SPNs | The SPNs of the web applications that use Kerberos: the name that each serves, registered on the account of its application pool, and on no other, read from the global catalog (see [Kerberos SPNs](Kerberos-Spn)) | `KerberosSpnStatus` |
 | Version baseline | The versions that each server runs against a data file: Windows Server past the end of its extended support, a build under the one that fixes a critical CVE (.NET Framework, Windows, SharePoint), a SharePoint Public Update that is no longer supported (one year), and the minimum version of the Workflow Manager client; a server that is fine shows what was verified, with the date of the baseline (see [Version baseline](Version-Baseline)) | `VersionBaselineStatus` |
 | Last reboot | Last reboot time of each server | _(always)_ |
-| .NET version | Installed .NET Framework version | _(always)_ |
+| .NET version | Installed .NET Framework version, shown in the *Versions & support* area next to the version baseline (see [Version baseline](Version-Baseline)) | _(always)_ |
 | Application event errors | Recent errors in the Windows Application event log, or the event IDs that you choose, with what each event reports (see [Event log](Event-Log)) | `EvtViewerStatus` |
 | Disk usage | Drive size and free space | _(always)_ |
 

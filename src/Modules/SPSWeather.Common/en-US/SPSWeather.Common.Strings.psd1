@@ -146,7 +146,7 @@
     Section_SYSEventViewerAppErrors  = 'System - Event Log Errors'
     Section_SYSDiskUsageStatus       = 'System - Disk Usage'
     Section_SYSLastRebootStatus      = 'System - Last Reboot'
-    Section_SYSDOTNETVersion         = 'System - .NET Framework'
+    Section_SYSDOTNETVersion         = 'Versions - .NET Framework installed'
     Section_SPSContentDBStatus       = 'Content Databases'
     Section_SQLInstanceStatus        = 'SQL - Instances'
     Section_SQLDatabaseStatus        = 'SQL - Databases'

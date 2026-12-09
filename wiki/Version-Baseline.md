@@ -24,7 +24,8 @@ The check is **on by default**.
 | `Config\VersionBaseline.custom.json` | You | Optional. **Never replaced** by an update. Its entries are added to the shipped ones, and replace the shipped entry that has the same `Id` (see [How the two files merge](#how-the-two-files-merge)). |
 
 The shipped file that is **missing, not JSON, or in a schema that this version does not know** gives one `NotChecked` row and nothing else: nothing can be
-judged. An **entry that is not valid**, and a **custom file that cannot be used**, are **ignored**, so that one typo never stops the check, and each one is
+judged. An **entry that is not valid**, and a **custom file that cannot be used**, are **ignored** (every entry is read **apart from the others**: whatever is wrong with one
+is a message about that entry and never an exception that would discard the whole file), so that one typo never stops the check, and each one is
 reported as a **warning in the transcript of the run** (`Version baseline of farm 'CONTENT': ...`, once for each farm) and as a `[WARN]` line of
 `Test-SPSWeatherReadiness.ps1`. These messages are about the **data files**, not about the configuration file: unlike the messages about the `VersionBaseline`
 block (see [Configuration](#configuration)), they are **not written to the Event Log (Event ID 2001)**. Run `Test-SPSWeatherReadiness.ps1` after you edit the
@@ -39,10 +40,11 @@ One read-only remote session for each server of the farm, directly to it, with t
 | The Windows Server product name, build and revision (for instance 20348 and 5870) | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` (`ProductName`, `CurrentBuild`, `UBR`) |
 | The .NET Framework `Release` key, and the **file version of each file that a .NET Framework CVE of the baseline names** (`System.Web.dll` unless the advisory gives another file) | `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full`, and the folder `Microsoft.NET\Framework64\v4.0.30319` of the Windows folder. The registry key only says 4.8 or 4.8.1; the file is the one that the fix changes |
 | The SharePoint build | The file version of `Microsoft.SharePoint.dll` in the `ISAPI` folder of the SharePoint root of **each server** |
-| The SharePoint Workflow Manager client, when it is installed | The uninstall registry (`Workflow Manager Client`, the highest version). A server without the client has nothing to say |
+| The SharePoint Workflow Manager client, when it is installed | The uninstall registry (`Workflow Manager Client`, the highest version). The reader tells three cases apart: **Absent** (the list of the programs was read and holds no client: the server has nothing to say), **Installed** (with its version) and **Unreadable** (the list of the programs could not be read, or an entry of the client has no version) |
 
 A value that cannot be read is left out and the others are still given: the row says which one was not read. A server that cannot be reached gives one
-`NotChecked` row, and the other servers are still read.
+`NotChecked` row, and the other servers are still read. A farm whose **list of servers cannot be read** gets **one `NotChecked` row** (product `Versions`, no server: *The list
+of the servers of the farm could not be read: the versions of the servers were not checked*) instead of nothing, unless the check is excluded; it is done again at the next run.
 
 ## What is judged
 
@@ -61,11 +63,18 @@ that Microsoft gives as the last day: the server is judged from the day after.
 year** (the Microsoft servicing policy), and a farm must run a supported build. The end date is **computed** from the month of release, it is not typed in the
 file: the November 2026 Public Update (`16.0.20326.20278`) is supported until 2027-11-09. The build of a server is matched with the most recent Public Update
 of the file that is not above it. A build that is older than the oldest Public Update of the file is no longer supported. A build that is **newer** than the
-last Public Update of the file is not a problem: it only means that the file does not know that update yet (the age of the file says whether it matters).
+last Public Update of the file is supported **at least until the end of that last update**. A `Verified` row says so (*supported at least until 2027-12-14*) only while that
+day has not passed, and **never** when an exception or a check that is turned off covers the build. Once the end of the last update of the file has passed, the file is too old to
+tell until when the build is supported: the server gets a `NotInBaseline` warning (*the baseline is too old to tell*), see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline).
 
 **A CVE.** An advisory of the file gives the fixed build of each line and, for .NET Framework, the **file** that the fix changes (`File`, `System.Web.dll` by
 default): the version of that file on the server is compared with the fixed build of its line. A build below it is a failure for a Critical CVE and a warning
 for a CVE below Critical. `MinSeverity` sets the lowest severity that is judged.
+
+- **.NET Framework: one row for a file that is not read.** A file that cannot be read gives **one** `NotChecked` row for that file, however many CVE name it, and the CVE that
+  name another file are still judged.
+- **Windows Server: the revision is a number.** The build and the revision (`20348.5870`) are compared with the fixed build. A revision that is **not a number** is a
+  `NotChecked` row, it is never read as 0; `0` is a real revision and is judged like any other.
 
 **What is fine is said.** A row `Verified` says what was judged and found fine (see below), so that the number of checks done shows in the email and in the
 run history, and so that a silent report is not mistaken for a check that did not run.
@@ -80,9 +89,9 @@ run history, and so that a silent report is not mistaken for a check that did no
 | `BuildOutOfSupport` | Failure | The SharePoint build is **no longer supported**: its Public Update is past its end of support, or it is older than the oldest Public Update of the file. |
 | `BuildSupportEnding` | Warning | The support of the SharePoint build ends **within `WarnBeforeEndDays` days**. |
 | `BelowMinimum` | Warning, or Failure when the entry says `Critical` | A component is **under the minimum version** of an entry of the `Minimums` list (the Workflow Manager client under 16.0.19127.20336, KB5002799). The severity is the `Severity` of the entry. |
-| `NotInBaseline` | Warning | The baseline **cannot judge** something that a server runs: it has no lifecycle entry for the Windows build, no fixed build for a .NET Framework older than 4.8, or no SharePoint Public Update at all. What is not judged is said, never skipped in silence (see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline)). |
-| `BaselineStale` | Warning | The baseline is **older than `StaleAfterDays` days** (60 by default): a CVE or a Public Update published since is not in it, and what is said to be fine is only in line with that date. |
-| `NotChecked` | Warning | A version **could not be read** (a server that does not answer, a build or a file that cannot be read, including a file that a CVE names and that is not on the server, a text that is not a version), or the baseline could not be read. The check was not done: it is neither a problem found nor a clean result. |
+| `NotInBaseline` | Warning | The baseline **cannot judge** something that a server runs: it has no lifecycle entry for the Windows build, no fixed build for a .NET Framework older than 4.8, no SharePoint Public Update at all, or no Public Update that is recent enough for a SharePoint build that is newer than the last one of the file. What is not judged is said, never skipped in silence (see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline)). |
+| `BaselineStale` | Warning | The baseline is **older than `StaleAfterDays` days** (60 by default), or it has **no valid `UpdatedOn` date** (*no valid UpdatedOn*): a CVE or a Public Update published since is not in it, and what is said to be fine is only in line with that date. |
+| `NotChecked` | Warning | A version **could not be read** (a server that does not answer, a build, a revision or a file that cannot be read, including a file that a CVE names and that is not on the server, a Workflow Manager client that cannot be read, a text that is not a version), the **list of the servers of the farm** could not be read, or the baseline could not be read. The check was not done: it is neither a problem found nor a clean result. |
 | `Verified` | Information | What was judged and found fine (see below). It has no recommendation, so it counts as healthy and never raises an alert. |
 
 `NotChecked` cannot be turned off and cannot be an exception: what could not be read is never hidden. `VersionBaselineStatus` in `ExclusionRules` turns the
@@ -97,13 +106,13 @@ for a row of the baseline itself), the check, a **target**, the detail and the r
 | `AdvisoryNotFixed` | The `Id` of the CVE (`CVE-2026-142748`) |
 | `BuildOutOfSupport`, `BuildSupportEnding` | The SharePoint build (`16.0.19127.20100`) |
 | `BelowMinimum` | The `Id` of the minimum (`WorkflowManagerClient-KB5002799`) |
-| `NotInBaseline` | The Windows build (`build 30000`), `.NET Framework older than 4.8` or `SharePointBuilds` (see below) |
+| `NotInBaseline` | The Windows build (`build 30000`), `.NET Framework older than 4.8`, `SharePointBuilds`, or the SharePoint build (`16.0.20500.20000`) (see below) |
 | `BaselineStale` | `VersionBaseline.json` |
 | `NotChecked`, `Verified` | Nothing |
 
 ### Why a row says NotInBaseline
 
-`NotInBaseline` is the warning that says "the baseline cannot judge this", so that a gap in the baseline is seen and not mistaken for a clean server. It has three
+`NotInBaseline` is the warning that says "the baseline cannot judge this", so that a gap in the baseline is seen and not mistaken for a clean server. It has four
 causes, and each one is one warning row for each server that it concerns:
 
 | Cause | Product | Target | When | What to do |
@@ -111,8 +120,9 @@ causes, and each one is one warning row for each server that it concerns:
 | The Windows build is not known | `Windows Server` | `build 30000` | The `Lifecycle` list has no entry for the Windows build of the server (a new version of Windows Server) | Add a `Lifecycle` entry for the build to `VersionBaseline.custom.json`, or update SPSWeather |
 | .NET Framework older than 4.8 | `.NET Framework` | `.NET Framework older than 4.8` | The `Release` key is under 528040 (4.7.2 and older, which SharePoint Server Subscription Edition does not support) and at least one .NET Framework CVE is judged (`MinSeverity`) | Update .NET Framework to 4.8 or later: its CVE are judged from then on |
 | No SharePoint build in the baseline | `SharePoint Server` | `SharePointBuilds` | The `SharePointBuilds` list holds no Public Update, in the shipped file and the custom file together | Update SPSWeather, or add the Public Updates to `VersionBaseline.custom.json` |
+| The baseline is too old to tell | `SharePoint Server` | `16.0.20500.20000` | The build of the server is newer than the last Public Update of the baseline, and the support of that update **has ended** (today is after its end date): the file cannot say until when the build is supported | Update SPSWeather, or add the Public Updates that were published since to `VersionBaseline.custom.json` |
 
-An exception names the target, the product or the server of the row like any other, and `NotInBaseline` in `Disabled` turns the three causes off.
+An exception names the target, the product or the server of the row like any other, and `NotInBaseline` in `Disabled` turns the four causes off.
 
 ## What a Verified row means
 
@@ -121,16 +131,18 @@ A `Verified` row says that the servers it lists are **in line with the baseline 
 - `Windows Server 2022 is supported until 2031-10-14; mainstream support ended on 2026-10-13 (baseline of 2026-12-09)`
 - `.NET Framework 4.8: System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748 (baseline of 2026-12-09)`
 - `build 16.0.20326.20278 (the November 2026 Public Update, KB5002945) is supported until 2027-11-09 (baseline of 2026-12-09)`
+- `build 16.0.20500.20000 is newer than the last Public Update of the baseline (16.0.20326.20440, December 2026), supported at least until 2027-12-14 (baseline of 2026-12-09)`
 
 The servers that have the same statement **share one row**, which lists their names. A row `Verified` is an **OK**, never an "all clear": it means "in line
 with the baseline of that date", never "secure". A check that is **turned off**, a finding that an **exception** hides and a version that **was not read** are
-**never said to be fine**. The row says when the baseline is older than `StaleAfterDays`, so that nobody trusts a file that nobody updates.
+**never said to be fine**, and a build that is newer than the last Public Update of the file is said to be fine only until the end of that update. The row says when the baseline is older than `StaleAfterDays`, so that nobody trusts a file that nobody updates.
 
 ## The baseline file
 
 The shipped file and the file of your site have the same format: a JSON object with a `SchemaVersion` (`1`), an `UpdatedOn` date, an optional `Notes` text (ignored) and
 four lists. All the dates are text, `yyyy-MM-dd`. **The dates of the end of support are the last day of support, as Microsoft publishes them**: a server is judged
-from the day after. A list that is absent is an empty list. A file whose `SchemaVersion` is not the one that this version reads is not used.
+from the day after. A list that is absent is an empty list. A file whose `SchemaVersion` is not the one that this version reads is not used. What the loader accepts is
+summarised in [What is checked when the file is read](#what-is-checked-when-the-file-is-read).
 
 ### Lifecycle
 
@@ -148,7 +160,7 @@ The end of support of Windows Server, by Windows build.
 }
 ```
 
-`Id` (unique), `Product` (`WindowsServer`), `Name`, `WindowsBuild` (a number), `MainstreamEnd` and `ExtendedEnd` (the extended end is not before the mainstream end),
+`Id` (unique), `Product` (`WindowsServer`), `Name`, `WindowsBuild` (a whole number from 1 to 999999999), `MainstreamEnd` and `ExtendedEnd` (the extended end is not before the mainstream end),
 and an optional `Source`, which the recommendation of a row repeats. Windows Server 2016, 2019, 2022 and 2025 are in the shipped file.
 
 ### Advisories
@@ -174,7 +186,7 @@ A CVE, with the **fixed build of each line**.
 | `Id` | The CVE. It is the target of an exception. |
 | `Severity` | `Critical` (a failure), `Important`, `Moderate` or `Low` (a warning). |
 | `Product` | `DotNetFramework`, `WindowsServer` or `SharePointServer`. |
-| `Fixed` | The fixed build of **each line**, which is what the installed version is compared with. For `DotNetFramework` the lines are `4.8` and `4.8.1`. For `WindowsServer` the line is the Windows build (`"20348": "20348.5870"`, the build and the revision). For `SharePointServer` it is `SE` (`"SE": "16.0.20326.20440"`). A line that is not in the table is not judged. |
+| `Fixed` | The fixed build of **each line**, which is what the installed version is compared with. For `DotNetFramework` the lines are `4.8` and `4.8.1`. For `WindowsServer` the line is the Windows build (`"20348": "20348.5870"`, the build and the revision, **not** the `10.0.20348.5870` of the update guide). For `SharePointServer` it is `SE` (`"SE": "16.0.20326.20440"`). The builds are checked for their product when the file is read (see below). A line that is not in the table is not judged. |
 | `Kb` | Optional. The KB number to install, as a text. Its shape depends on the product (see below). The recommendation of the row names it. |
 | `File` | Optional, for a `DotNetFramework` CVE: the **name of the file** that the fix changes, read on every server. `System.Web.dll` when it is absent. It must be a plain DLL name (see below). |
 | `Title`, `Published`, `Source` | Optional. For the people who read the row. |
@@ -189,6 +201,20 @@ product:
 | `SharePointServer` | A table with the key `SE`, with the KB as a text | `"Kb": { "SE": "5002953" }` |
 
 A KB that the table does not give for the server is not an error: the recommendation then says "the update that fixes the CVE for this version" and names no KB.
+
+**`Fixed` for each product.** The builds are **checked for their product** when the file is read, because a line that the judge never asks for, or a build that no
+server can ever have, would switch the CVE off without a word:
+
+| Product | The key (the line) | The value (the fixed build) | Refused, for instance |
+|---|---|---|---|
+| `DotNetFramework` | Exactly `4.8` or `4.8.1` | A build that starts with 4 (`4.8.4813.0`) | the line `4.8.0` or `4.7.2`; the build `10.0.4813.0` |
+| `WindowsServer` | The Windows build, a whole number (`20348`) | `<build>.<revision>` (`20348.5900`): two numbers, the first one is the key | `10.0.20348.5900`; `20348.5900.1`; `17763.5000` under the key `20348` |
+| `SharePointServer` | `SE` | A build of 16.0 (`16.0.20326.20440`) | the line `2019`; the build `15.0.5000.1000` |
+
+**From the update guide to `Fixed` for Windows Server.** The Microsoft Security Response Center update guide gives the build of Windows as `10.0.20348.5900`: write
+`20348.5900`, that is **remove the leading `10.0.`** (the key `20348` is the build, and the value starts with it). Left as `10.0.20348.5900` the build would never match a
+server and the CVE would be switched off in silence, so the loader refuses it, with a message. A custom advisory that has the `Id` of a shipped one and a `Fixed` that is
+not valid is refused like any other: it does not replace the shipped one, which **stays**.
 
 **`File`: a name, never a path.** For a .NET Framework CVE the check reads the version of the file that the fix changes, in the folder
 `Microsoft.NET\Framework64\v4.0.30319` of the Windows folder of each server. The default is `System.Web.dll`, the file of CVE-2026-142748: a CVE that an update
@@ -206,7 +232,7 @@ advisory whose `File` is not such a name is **ignored**, with a message (the rea
 { "Version": "16.0.20326.20440", "Kb": "5002953", "Released": "2026-12-08" }
 ```
 
-`Version` is the file version of `Microsoft.SharePoint.dll` that the update gives, `Kb` is the KB number and `Released` is the date of release (`yyyy-MM-dd`, or
+`Version` is the file version of `Microsoft.SharePoint.dll` that the update gives (a build of 16.0, on four components: `16.0.20326` and `16.0.20326.0` are the same build), `Kb` is the KB number and `Released` is the date of release (`yyyy-MM-dd`, or
 `yyyy-MM` for a month). The support of the update ends on the **second Tuesday of the month of `Released`, one year later**: this entry is supported until 2027-12-14.
 An optional `SupportEnd` (`yyyy-MM-dd`) replaces the computed date for an update that Microsoft supports for a different time.
 
@@ -229,6 +255,21 @@ A minimum version that is neither a CVE nor an end of support, with its reason.
 `Id`, `Product` (`WorkflowManagerClient`), `Minimum` (a version), `Severity` (`Warning` or `Critical`; a `Critical` minimum that is not reached is a failure),
 and the optional `Kb`, `Reason` and `Source`. The first entry of the shipped file is the **SharePoint Workflow Manager client 16.0.19127.20336** (KB5002799): the
 client must be updated on every server of the Workflow Manager farm and of the SharePoint farm.
+
+### What is checked when the file is read
+
+Each entry is read **apart from the others**: an entry that does not follow the rules below is reported (a message, see [The two files](#the-two-files)) and **ignored**, and
+the other entries are used. A number that is out of range, a year that does not exist or a value of another type is such a message, never an exception.
+
+| Subject | Rule |
+|---|---|
+| The file | One JSON **object**: a file whose root is a **list** (`[ ... ]`) is refused. |
+| `SchemaVersion` | Exactly the whole number `1`. A text (`"1"`), a decimal (`1.0`) or another number is refused, and the file is not used. |
+| A date | `yyyy-MM-dd`, or `yyyy-MM` (the first day of that month: write the whole day for an end of support). The year is from **1990 to 2200**. A date that **has a time** (`2026-12-09T10:00:00`) is refused. |
+| `WindowsBuild` | A whole number from **1 to 999999999**. |
+| `Version` of a SharePoint build | A build of 16.0 (`16.0.x.y`), compared on four components: `16.0.20326` and `16.0.20326.0` are the same build, and the same entry. |
+| `Fixed` | The shape that its product needs (see above). |
+| `File` | A plain DLL name (see above). |
 
 ## Adding a CVE or a Public Update day to day
 
@@ -275,11 +316,19 @@ date that you checked the sources on, and the baseline is as recent as the later
 
 ## How the two files merge
 
-The entries of the custom file are **added** to the shipped ones. An entry of the custom file **replaces** the shipped entry that has the same key, as a whole:
-the `Id` for `Lifecycle`, `Advisories` and `Minimums`, and the `Version` for `SharePointBuilds`, without regard to case. So a site can correct a date, give a
-CVE another severity, or lower a minimum, without editing the shipped file. The shipped file has to be valid for the check to run; a custom file that is not valid is ignored as a whole, with a message.
+The entries of the custom file are **added** to the shipped ones. An entry of the custom file **replaces** the shipped entry that has the same key, as a whole, without regard to case:
 
-The `UpdatedOn` date of the baseline is the **later of the two dates** (the date of the shipped file when the custom file has none that is valid). It is the date that
+| List | The entry that is replaced |
+|---|---|
+| `Lifecycle` | The one that has the same `Id` **or the same `WindowsBuild`**: the judge looks a Windows build up by its build, so an entry for build 20348 replaces the shipped one for that build whatever its `Id` |
+| `Advisories`, `Minimums` | The one that has the same `Id` |
+| `SharePointBuilds` | The one that has the same `Version`, on four components (`16.0.20326` is `16.0.20326.0`) |
+
+So a site can correct a date, give a CVE another severity, or lower a minimum, without editing the shipped file. A replacement is an entry like any other: one that is not valid is
+ignored, and **does not replace** the shipped one, which stays. The shipped file has to be valid for the check to run; a custom file that is not valid is ignored as a whole, with a message.
+
+The `UpdatedOn` date of the baseline is the **later of the two dates** (the date of the shipped file when the custom file has none that is valid). A custom `UpdatedOn` that is **in the
+future** is **not used**, and a message says so (*has an UpdatedOn in the future ... the date is not used*): a date that is wrong would hide a baseline that is old. It is the date that
 `BaselineStale`, the `Verified` rows and `Test-SPSWeatherReadiness.ps1` use, so a custom file that you save with today's date makes the baseline look recent even
 when the shipped file is old: write a date in it only after you checked the sources on that day.
 
@@ -287,7 +336,7 @@ when the shipped file is old: write a date in it only after you checked the sour
 
 An exception is for a difference that is **deliberate**: a Windows Server 2016 server that goes on after the end of its extended support because an **Extended
 Security Update** subscription covers it, a Workflow Manager client that is updated next week. It is a table with **`Check`** and at least one of **`Target`**,
-**`Product`** (`Windows Server`, `.NET Framework`, `SharePoint Server` or `Workflow Manager client`) and **`Server`** (the short name or the FQDN), and an
+**`Product`** (`Windows Server`, `.NET Framework`, `SharePoint Server` or `Workflow Manager client`) and **`Server`** (a short name or a name with its domain, see below), and an
 optional **`Reason`** that is only for the people who read the file (it is never shown in the report or kept in the journal). Every part is matched **without
 regard to case**; the target is the one of the table above.
 
@@ -300,6 +349,9 @@ Exceptions = @(
 ```
 
 - An exception hides the finding, **and the statement that the subject is fine**: a server that an exception covers is not said to be in line with the baseline.
+- **A server is matched by its name.** A **short name** (`APP1`) matches the server whatever its domain (`app1.contoso.com`, `app1.fabrikam.com`), and a name with a domain matches its own
+  short name. Two names that **both have a domain**, or two **IPv4 addresses**, must be **identical**: `app1.contoso.com` does not cover `app1.fabrikam.com`, and `10.0.0.5` does not cover
+  `10.0.0.9`.
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
 - A value that cannot be used (a name that is not a check, a `Product` that is not one of the four, a text that is not text, `NotChecked`) is reported (transcript,
   Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and **ignored**; a run is never stopped by it.
@@ -343,17 +395,21 @@ Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and the default is 
 - **`BelowMinimum`.** Install the update that the row names: uninstall the old Workflow Manager client, install the new one, then the update.
 - **`NotInBaseline`.** The target says why (see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline)). For a Windows build, add a `Lifecycle` entry to
   `VersionBaseline.custom.json`, or update SPSWeather: a new version of Windows Server needs an entry. For `.NET Framework older than 4.8`, update .NET Framework on the
-  server. For `SharePointBuilds`, update SPSWeather or add the Public Updates to `VersionBaseline.custom.json`.
+  server. For `SharePointBuilds`, or for a SharePoint build that is newer than the last Public Update of a baseline that is too old to tell, update SPSWeather or add the Public Updates
+  to `VersionBaseline.custom.json`.
 - **`BaselineStale`.** Update SPSWeather (each release ships a new baseline), or add the recent entries to `VersionBaseline.custom.json` (see above).
 - **`NotChecked`.** The row says what was not read. Check that the account of the run can reach the server (CredSSP, `Test-SPSWeatherReadiness.ps1`) and read its registry
   and files; the check is done again at the next run. For a baseline that could not be read, restore `VersionBaseline.json` from the package, or check the custom file. For a file that a CVE names and that
-  is not found, check the `File` of the advisory: it must be a file of `Microsoft.NET\Framework64\v4.0.30319`.
+  is not found, check the `File` of the advisory: it must be a file of `Microsoft.NET\Framework64\v4.0.30319`. For a farm whose list of servers could not be read (product `Versions`, no
+  server), check that the account of the run can read the servers of the farm (`Get-SPServer`). For a Workflow Manager client that cannot be read, check the uninstall registry of the server.
 
 ## In the report, the cockpit and the journal
 
 - The dashboard has a section **Versions - Support and security updates** in its own **Versions & support** area, with the columns `Farm`, `Server`, `Product`,
   `Check`, `Target`, `Detail` and `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks; a `Verified` row counts as
-  healthy (an OK in the counts of the dashboard, the email and the run history). The area is absent when there is no row (en-US, fr-FR).
+  healthy (an OK in the counts of the dashboard, the email and the run history). A farm whose list of servers cannot be read shows one `NotChecked` row there (product `Versions`, no
+  server). The area also holds the section **Versions - .NET Framework installed**, which gives the .NET Framework version of each server: it used to be in the **System** area, and
+  only its place and its title changed (the data of the report, `SYSDOTNETVersion`, is the same). The area is absent when neither section has a row (en-US, fr-FR).
 - The short alert email lists the rows under **Versions**, with the server, the product and the check, and the detail. A `Verified` row is not listed: it has no
   recommendation.
 - The cockpit follows a row from one run to the next by its **server, its check, its product and its target**: a build that changes in the detail stays the same item.
@@ -362,10 +418,12 @@ Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and the default is 
   `VersionBaseline.StaleAfterDays`) and the checks that are off (`VersionBaseline.<Check>`), never a server or a CVE.
 - `Test-SPSWeatherReadiness.ps1` has a line `Key 'VersionBaseline'` when the block exists (a `[WARN]` for each value that cannot be used), and a line
   `Version baseline file` (in the `Config` folder next to the script):
-  - `[ OK ]` with the date of the baseline, its age and the number of entries of each list;
-  - `[WARN]` when the file is missing or not valid (`...: the versions are not checked`), once for each entry or custom file that is ignored, when the baseline is
-    **older than `StaleAfterDays`** (the value of the block, 60 by default), and when its `UpdatedOn` date is **in the future** (`which is in the future`, with
-    `(check the UpdatedOn date of the file)`: a date that is wrong would hide a baseline that is not updated);
+  - `[ OK ]` with the date of the baseline, its age and the number of entries of each list, **only when there is no message at all** (no entry and no custom file is
+    ignored) and the age is fine;
+  - `[WARN]` when the file is missing or not valid (`...: the versions are not checked`), and once for each entry or custom file that is ignored. **In addition**, a `[WARN]` says
+    that the baseline is **older than `StaleAfterDays`** (the value of the block, 60 by default), that its `UpdatedOn` date is **in the future** (`which is in the future`, with
+    `(check the UpdatedOn date of the file)`: a date that is wrong would hide a baseline that is not updated), or that its date is unknown (`on an unknown date`). An entry
+    that is ignored does not hide the age of the file: both are listed, one `[WARN]` line each;
   - `[SKIP]` when `VersionBaselineStatus` is in `ExclusionRules` (the file is not read: nothing is judged from it), and when `SPSWeather.Common` is not loaded.
 
 ## What it does not check yet

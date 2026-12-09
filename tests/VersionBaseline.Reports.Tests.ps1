@@ -40,6 +40,49 @@ AfterAll {
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
 }
 
+Describe 'The Versions & support card of the dashboard' {
+    BeforeAll {
+        function script:Get-Cards {
+            param([string]$Html)
+            # A card ends at its footer: what follows belongs to the next card or to the detail of the page
+            @($Html -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] })
+        }
+        function script:New-CardReport {
+            $report = New-ReportWith -Rows @((New-VerifiedRow))
+            $report | Add-Member -MemberType NoteProperty -Name SYSDOTNETVersion -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; NetVersion = '4.8.04161'; NetRequiredVersion = $true })
+            $report | Add-Member -MemberType NoteProperty -Name SYSDiskUsageStatus -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; DriveLetter = 'C:'; FreePercent = 40; Status = 'OK'; IsInfo = $true })
+            $report
+        }
+    }
+
+    It 'holds the installed .NET Framework version with the rows of the baseline, and the System card does not hold it any more (<Language>)' -ForEach @(
+        @{ Language = 'en-US'; Card = 'Versions &amp; support'; Support = 'Versions - Support and security updates'; Net = 'Versions - .NET Framework installed'; Old = 'System - .NET Framework'; System = 'System - Disk Usage' }
+        @{ Language = 'fr-FR'; Card = 'Versions et support'; Support = 'Versions - Support et mises &#224; jour de s&#233;curit&#233;'; Net = 'Versions - .NET Framework install&#233;'; Old = 'Syst&#232;me - .NET Framework'; System = 'Syst&#232;me - Utilisation des disques' }
+    ) {
+        $html = Get-DashboardHtml -Report (New-CardReport) -Language $Language
+        $cards = Get-Cards -Html $html
+        $versions = @($cards | Where-Object { $_ -match "<h4>$([regex]::Escape($Card))</h4>" })
+        $versions.Count | Should -Be 1
+        $versions[0] | Should -Match ([regex]::Escape($Support))
+        $versions[0] | Should -Match ([regex]::Escape($Net))
+        $system = @($cards | Where-Object { $_ -match '<h4>(System|Syst&#232;me)</h4>' })
+        $system.Count | Should -Be 1
+        $system[0] | Should -Not -Match '\.NET'
+        $html | Should -Not -Match ([regex]::Escape($Old))
+    }
+
+    It 'keeps the card when only the .NET Framework rows are there, as before the baseline, and shows no card for the baseline when it has no row' {
+        $report = [PSCustomObject]@{}
+        $report | Add-Member -MemberType NoteProperty -Name SPAPIHttpStatus -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'https://sp'; HTTPCode = 200; Status = 'OK'; IsInfo = $true })
+        $report | Add-Member -MemberType NoteProperty -Name SYSDOTNETVersion -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; NetVersion = '4.8.04161'; NetRequiredVersion = $true })
+        $cards = Get-Cards -Html (Get-DashboardHtml -Report $report)
+        $versions = @($cards | Where-Object { $_ -match '<h4>Versions &amp; support</h4>' })
+        $versions.Count | Should -Be 1
+        $versions[0] | Should -Match '\.NET Framework installed'
+        $versions[0] | Should -Not -Match 'Support and security updates'
+    }
+}
+
 Describe 'A version baseline row in the severity model' {
     It 'is a failure for a failing check, a warning when it has a recommendation, and healthy for a Verified row that has none' {
         InModuleScope SPSWeather.Common {
@@ -153,6 +196,18 @@ Describe 'Short alert email with version baseline rows' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @($row)) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
         $html | Should -Match '<b>Versions / BaselineStale</b>'
         $html | Should -Match 'The baseline is 75 days old\.'
+    }
+
+    It 'lists the row of a farm whose servers could not be listed as one warning of the area, with no server in its name, and counts it as a warning' {
+        $row = New-VbRow -Server '' -Product 'Versions' -Check 'NotChecked' -Target '' -IsInfo $true -Detail 'The list of the servers of the farm could not be read: the versions of the servers were not checked.' -Recommendation 'This is not a finding about the servers. Check that the account of the run can read the servers of the farm (Get-SPServer); the check is done again at the next run.'
+        $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @($row)) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '<b>Versions / NotChecked</b>'
+        $html | Should -Match 'The list of the servers of the farm could not be read'
+        $report = ConvertTo-SPSWeatherReport -Section ([ordered]@{ VersionBaselineStatus = @($row) })
+        $report.Summary.Fail | Should -Be 0
+        $report.Summary.Warn | Should -Be 1
+        $report.IsAlert | Should -BeTrue
     }
 
     It 'says nothing about it when there is no row, and nothing for a Verified row that has no recommendation' {

@@ -1017,4 +1017,61 @@ Describe 'Entry script version baseline' {
             (Invoke-BaselineBlock -Exclusions @('LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'SearchCrawlStatus')).Calls.Count | Should -Be 1
         }
     }
+
+    Context 'the farm whose servers cannot be listed' {
+        BeforeAll {
+            $start = $entrySource.IndexOf('elseif (-not($ExclusionRules.Contains(''VersionBaselineStatus''))) {')
+            $script:unlistedBlock = ''
+            if ($start -ge 0) {
+                $depth = 0
+                for ($i = $entrySource.IndexOf('{', $start); $i -lt $entrySource.Length; $i++) {
+                    if ($entrySource[$i] -eq '{') { $depth++ }
+                    elseif ($entrySource[$i] -eq '}') { $depth--; if ($depth -eq 0) { $script:unlistedBlock = $entrySource.Substring($start, $i - $start + 1); break } }
+                }
+            }
+            function script:Invoke-UnlistedBlock {
+                param($Exclusions = @('None'), $Servers = $null)
+                $rows = & {
+                    param($ExclusionRules, $block, $spServers)
+                    $spFarm = @{ Name = 'CONTENT' }
+                    $tbVersionBaselineStatus = @('already')
+                    . ([scriptblock]::Create('if ($null -ne $spServers) { $tbVersionBaselineStatus += ''collected'' }' + [Environment]::NewLine + $block)) | Out-Null
+                    $tbVersionBaselineStatus
+                } $Exclusions $unlistedBlock $Servers
+                @($rows)
+            }
+        }
+
+        It 'finds the block right after the part of the run that has the servers of the farm, and before the SQL Server part' {
+            $unlistedBlock | Should -Not -BeNullOrEmpty
+            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
+            $inside | Should -BeGreaterThan 0
+            $entrySource.IndexOf($unlistedBlock) | Should -BeGreaterThan $entrySource.IndexOf('-Servers $spServers `' + [Environment]::NewLine + '                    -WarningPercentage 20')
+            $entrySource.IndexOf($unlistedBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+        }
+
+        It 'adds one NotChecked row for the farm, told as not a finding about the servers, when the servers cannot be listed' {
+            $rows = Invoke-UnlistedBlock
+            $rows.Count | Should -Be 2
+            $rows[0] | Should -Be 'already'
+            $row = $rows[1]
+            $row.Farm | Should -Be 'CONTENT'
+            $row.Server | Should -Be ''
+            $row.Product | Should -Be 'Versions'
+            $row.Check | Should -Be 'NotChecked'
+            $row.Target | Should -Be ''
+            $row.IsInfo | Should -BeTrue
+            $row.Detail | Should -Match 'The list of the servers of the farm could not be read: the versions of the servers were not checked'
+            $row.Recommendation | Should -Match 'not a finding about the servers'
+            @($row.PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Product', 'Check', 'Target', 'Detail', 'Recommendation', 'IsInfo')
+        }
+
+        It 'adds nothing when VersionBaselineStatus is excluded, and nothing when the servers are listed' {
+            (Invoke-UnlistedBlock -Exclusions @('VersionBaselineStatus')).Count | Should -Be 1
+            $listed = Invoke-UnlistedBlock -Servers @('APP1')
+            $listed.Count | Should -Be 2
+            $listed[1] | Should -Be 'collected'
+            (Invoke-UnlistedBlock -Exclusions @('LimitStatus', 'KerberosSpnStatus', 'SearchCrawlStatus')).Count | Should -Be 2
+        }
+    }
 }
