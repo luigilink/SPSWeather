@@ -497,6 +497,23 @@ Describe 'Get-SPSVersionBaselineData: what a review found' {
         $data.Messages[0] | Should -Match 'SharePointBuilds\[2\]'
     }
 
+    It 'reads an entry apart even when something unforeseen throws while it is read: a message, and the other entries are kept' {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content (New-Doc -SharePointBuilds @((New-BuildEntry -Version '16.0.20326.20278' -Released '2026-11-10'), (New-BuildEntry -Version '16.0.19127.20338' -Released '2025-11-11'), (New-BuildEntry -Version '16.0.20326.20190' -Released '2026-10-13')) -Lifecycle @((New-LifecycleEntry)))
+        $data = InModuleScope SPSWeather.Common -Parameters @{ Folder = $folder } {
+            param($Folder)
+            $global:BlCalls = 0
+            Mock Get-SPSSecondTuesday { $global:BlCalls++; if ($global:BlCalls -eq 2) { throw 'boom' }; [datetime]'2027-11-09' }
+            Get-SPSVersionBaselineData -ConfigFolder $Folder
+        }
+        Remove-Variable -Name BlCalls -Scope Global -ErrorAction SilentlyContinue
+        $data.Error | Should -BeNullOrEmpty
+        @($data.Messages).Count | Should -Be 1
+        $data.Messages[0] | Should -Match 'SharePointBuilds\[2\] could not be read \(boom\): it is ignored'
+        @($data.Baseline.SharePointBuilds).Count | Should -Be 2
+        @($data.Baseline.Lifecycle).Count | Should -Be 1
+    }
+
     It 'refuses a file that is a list, as Windows PowerShell 5.1 does, and as PowerShell 7 would not without looking at the text' {
         $folder = New-Folder
         Write-Baseline -Folder $folder -Content '[ { "SchemaVersion": 1, "UpdatedOn": "2026-12-09" } ]' -Raw

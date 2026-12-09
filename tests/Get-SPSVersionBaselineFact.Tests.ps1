@@ -209,6 +209,37 @@ Describe 'Get-SPSVersionBaselineFact: what is read on a server' {
         $fact.WorkflowManagerClient | Should -Be $Version
     }
 
+    It 'asks the remote session for the plain DLL names only: a name that is a path never leaves the collector' {
+        $null = Invoke-Fact -Servers @('WFE1') -Files @('..\..\x.dll', 'C:\Windows\a.dll', 'ok.dll', 'sub/b.dll', 'OK.dll', 'a..b.dll')
+        $asked = @($global:FactTest.Calls[0].Arguments.DotNetFile)
+        $asked | Should -Be @('ok.dll', 'OK.dll')
+    }
+
+    It 'refuses a name that is a path again in the remote block, whatever the collector sent it (<Name>)' -ForEach @(
+        @{ Name = 'a relative path'; Sent = '..\..\secret.dll' }
+        @{ Name = 'a full path'; Sent = 'C:\Windows\System32\x.dll' }
+        @{ Name = 'a name with a slash'; Sent = 'sub/x.dll' }
+        @{ Name = 'two dots'; Sent = 'a..b.dll' }
+        @{ Name = 'not a DLL'; Sent = 'x.exe' }
+    ) {
+        $registry = New-Registry -Override @{ Files = @{ 'System.Web.dll' = @(4, 8, 4805, 0); 'secret.dll' = @(9, 9, 9, 9); 'x.dll' = @(9, 9, 9, 9); 'x.exe' = @(9, 9, 9, 9); 'b.dll' = @(9, 9, 9, 9) } }
+        $global:FactTest = @{ Registry = $registry; Calls = (New-Object -TypeName System.Collections.ArrayList); ServerThrows = @(); ServerAnswers = @{} }
+        $fact = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred; Sent = $Sent } {
+            param($Cred, $Sent)
+            Mock Get-SPSServerFqdn { "$Server.contoso.com" }
+            Mock Invoke-SPSCommand {
+                # The remote block receives what was sent, as if the collector had not filtered it
+                $Arguments[0].DotNetFile = @($Sent, 'System.Web.dll')
+                & $ScriptBlock @($Arguments)
+            }
+            Mock Get-ItemProperty { $registry = $global:FactTest.Registry; if ("$Path" -like '*Uninstall*') { return $registry.Apps }; if ("$Path" -like '*NET Framework Setup*') { return $registry.Net }; if ("$Path" -like '*Windows NT*') { return $registry.Windows }; $registry.Web }
+            Mock Test-Path { if ($Path) { return $true }; $global:FactTest.Registry.Files.ContainsKey(("$LiteralPath" -split '[\\/]')[-1]) }
+            Mock Get-Item { $parts = $global:FactTest.Registry.Files[("$LiteralPath" -split '[\\/]')[-1]]; [PSCustomObject]@{ VersionInfo = [PSCustomObject]@{ FileMajorPart = $parts[0]; FileMinorPart = $parts[1]; FileBuildPart = $parts[2]; FilePrivatePart = $parts[3] } } }
+            @(Get-SPSVersionBaselineFact -Server 'APP1.contoso.com' -InstallAccount $Cred -Farm 'CONTENT' -Servers @('WFE1'))
+        }
+        @($fact[0].DotNetFiles | ForEach-Object -Process { $_.Name }) | Should -Be @('System.Web.dll')
+    }
+
     It 'gives an empty version when the Workflow Manager client is not installed' {
         $registry = New-Registry -Override @{ Apps = @([PSCustomObject]@{ DisplayName = 'Microsoft Edge'; DisplayVersion = '1.0' }) }
         (Invoke-Fact -Servers @('WFE1') -Registry $registry)[0].WorkflowManagerClient | Should -BeNullOrEmpty

@@ -112,13 +112,11 @@
         return New-Object -TypeName System.Version -ArgumentList $version.Major, ([System.Math]::Max($version.Minor, 0)), ([System.Math]::Max($version.Build, 0)), ([System.Math]::Max($version.Revision, 0))
     }
     function Test-Enabled { param([string]$Check) return ($disabled -notcontains $Check) }
-    # A short name matches the host of a name that has a domain; two names that have a domain, or an address, must be the same name
+    # A short name matches the host of a name that has a domain; two names that have a domain (an address has dots too) must be the same name
     function Test-SameServer {
         param([string]$Left, [string]$Right)
         $Left = $Left.Trim(); $Right = $Right.Trim()
         if ($Left -ieq $Right) { return $true }
-        $isAddress = { param($Name) $Name -match '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' -or $Name -match ':' }
-        if ((& $isAddress $Left) -or (& $isAddress $Right)) { return $false }
         if ($Left.Contains('.') -and $Right.Contains('.')) { return $false }
         return ((($Left -split '\.')[0]) -ieq (($Right -split '\.')[0]))
     }
