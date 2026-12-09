@@ -138,10 +138,48 @@ Describe 'Get-SPSWeatherIisDriftSetting: Exceptions' {
         $setting.Messages[0] | Should -Match 'IisDrift\.Exceptions must be a list of tables'
     }
 
-    It 'reports a key of an exception that is not known, and still uses the exception' {
-        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'MissingSite'; Site = 'SharePoint'; Why = 'x' }) } }
+    It 'ignores an exception as a whole when it holds a key that is not known, and says so (<Name>)' -ForEach @(
+        @{ Name = 'a key that is no setting'; Exception = @{ Check = 'MissingSite'; Site = 'SharePoint'; Why = 'x' }; Key = 'Why' }
+        @{ Name = 'a Server written Sevrer'; Exception = @{ Check = 'UnexpectedSite'; Site = 'Intranet'; Sevrer = 'WFE1' }; Key = 'Sevrer' }
+        @{ Name = 'a Site written Sitee'; Exception = @{ Check = 'MissingSite'; Sitee = 'SharePoint' }; Key = 'Sitee' }
+        @{ Name = 'a Binding written Bidning'; Exception = @{ Check = 'UnknownBinding'; Bidning = '*:8081:probe.contoso.com' }; Key = 'Bidning' }
+        @{ Name = 'a Reason written Raison'; Exception = @{ Check = 'MissingSite'; Site = 'SharePoint'; Raison = 'x' }; Key = 'Raison' }
+    ) {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @($Exception) } }
+        @($setting.Exceptions).Count | Should -Be 0
+        @($setting.Messages).Count | Should -BeGreaterThan 0
+        $setting.Messages[0] | Should -Match ([regex]::Escape("IisDrift.Exceptions[1].$Key is not a known setting"))
+        $setting.Messages[0] | Should -Match 'the exception is ignored'
+        $setting.Record.thresholds.'IisDrift.Exceptions'.value | Should -Be 0
+    }
+
+    It 'does not widen an exception whose narrowing key is misspelled: the exception is gone, it is not applied to every server' {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'UnexpectedSite'; Site = 'Intranet'; Sevrer = 'WFE1' }) } }
+        @($setting.Exceptions | Where-Object -FilterScript { $_.Check -eq 'UnexpectedSite' }).Count | Should -Be 0
+        $setting.Messages[0] | Should -Match 'IisDrift\.Exceptions\[1\]\.Sevrer is not a known setting'
+    }
+
+    It 'keeps the exceptions of the list that are valid, in their order, around one that holds a key that is not known' {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'MissingSite'; Site = 'SharePoint' }, @{ Check = 'UnexpectedSite'; Site = 'Intranet'; Sevrer = 'WFE1' }, @{ Check = 'PoolMismatch'; Site = 'Intranet' }) } }
+        @($setting.Exceptions).Count | Should -Be 2
+        $setting.Exceptions[0].Check | Should -Be 'MissingSite'
+        $setting.Exceptions[1].Check | Should -Be 'PoolMismatch'
+        @($setting.Messages).Count | Should -Be 1
+        $setting.Messages[0] | Should -Match 'IisDrift\.Exceptions\[2\]\.Sevrer is not a known setting'
+    }
+
+    It 'gives one message for each key that is not known, and ignores the exception once' {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'MissingSite'; Site = 'SharePoint'; Nope = 1; Neither = 2 }) } }
+        @($setting.Exceptions).Count | Should -Be 0
+        @($setting.Messages | Where-Object -FilterScript { $_ -match 'is not a known setting' }).Count | Should -Be 2
+        @($setting.Messages | Where-Object -FilterScript { $_ -match 'Nope' }).Count | Should -Be 1
+        @($setting.Messages | Where-Object -FilterScript { $_ -match 'Neither' }).Count | Should -Be 1
+    }
+
+    It 'still uses an exception that holds the Reason key, which is known, without a message' {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'MissingSite'; Site = 'SharePoint'; Reason = 'monitoring' }) } }
         @($setting.Exceptions).Count | Should -Be 1
-        $setting.Messages[0] | Should -Match 'IisDrift\.Exceptions\[1\]\.Why is not a known setting'
+        @($setting.Messages).Count | Should -Be 0
     }
 
     It 'accepts an IPv6 address and a host in any case in a binding' {

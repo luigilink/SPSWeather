@@ -12,8 +12,9 @@
         empty address or '*' for all of them), and an optional Reason that is only for the people who read the configuration. An
         exception with a Binding takes that binding out of the rows of the checks that list bindings and drops the row when none is left.
 
-        A bad value (a name that is not one of the checks, an exception without anything to narrow it, a binding that is not
-        'address:port:host') is reported in Messages and ignored: it never stops a run. IISDriftStatus in ExclusionRules turns the
+        A bad value (a name that is not one of the checks, an exception without anything to narrow it, an exception that holds a key that
+        is not known such as a misspelled Server, a binding that is not 'address:port:host') is reported in Messages and ignored, the
+        exception as a whole: kept without that key it would apply to more than it was written for. It never stops a run. IISDriftStatus in ExclusionRules turns the
         whole check off.
 
         Returns Checks (the names of the checks), Disabled (the names of the checks that are off), Exceptions (Check, Site, Server, Binding, Reason; '' for a part that is
@@ -100,10 +101,13 @@
                     [void]$messages.Add("$label must be a table with Check and Site, Server or Binding (got $(Get-ShownValue -Raw $item)); it is ignored.")
                     continue
                 }
-                foreach ($key in @($item.Keys)) {
-                    if ($exceptionKeys -notcontains "$key") {
-                        [void]$messages.Add("$label.$key is not a known setting and is ignored ($($exceptionKeys -join ', ') are).")
+                # A key that is not known is most often a misspelled one: kept without it, the exception would apply to more than it was written for
+                $unknownKeys = @($item.Keys | Where-Object -FilterScript { $exceptionKeys -notcontains "$_" })
+                if ($unknownKeys.Count -gt 0) {
+                    foreach ($key in $unknownKeys) {
+                        [void]$messages.Add("$label.$key is not a known setting ($($exceptionKeys -join ', ') are): the exception is ignored, since without it the exception would apply more widely than written.")
                     }
+                    continue
                 }
                 $check = if ($item.Contains('Check') -and $item['Check'] -is [System.String]) { @($known | Where-Object -FilterScript { $_ -ieq $item['Check'].Trim() })[0] } else { $null }
                 if (-not $check) {

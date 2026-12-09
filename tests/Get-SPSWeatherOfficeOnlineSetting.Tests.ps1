@@ -159,10 +159,47 @@ Describe 'Get-SPSWeatherOfficeOnlineSetting: Exceptions' {
         $setting.Messages[0] | Should -Match 'OfficeOnline\.Exceptions must be a list of tables'
     }
 
-    It 'reports a key of an exception that is not known, and still uses the exception' {
-        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = 'ZoneMismatch'; Target = 'oos.contoso.com'; Why = 'x' }) } }
+    It 'ignores an exception as a whole when it holds a key that is not known, and says so (<Name>)' -ForEach @(
+        @{ Name = 'a key that is no setting'; Exception = @{ Check = 'ZoneMismatch'; Target = 'oos.contoso.com'; Why = 'x' }; Key = 'Why' }
+        @{ Name = 'a Server written Sevrer'; Exception = @{ Check = 'ZoneMismatch'; Target = 'wac.contoso.com'; Sevrer = 'WFE1' }; Key = 'Sevrer' }
+        @{ Name = 'a Target written Targt'; Exception = @{ Check = 'ZoneMismatch'; Targt = 'wac.contoso.com' }; Key = 'Targt' }
+        @{ Name = 'a Reason written Raison'; Exception = @{ Check = 'ZoneMismatch'; Target = 'oos.contoso.com'; Raison = 'x' }; Key = 'Raison' }
+    ) {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Exceptions = @($Exception) } }
+        @($setting.Exceptions).Count | Should -Be 0
+        @($setting.Messages).Count | Should -BeGreaterThan 0
+        $setting.Messages[0] | Should -Match ([regex]::Escape("OfficeOnline.Exceptions[1].$Key is not a known setting"))
+        $setting.Messages[0] | Should -Match 'the exception is ignored'
+        $setting.Record.thresholds.'OfficeOnline.Exceptions'.value | Should -Be 0
+    }
+
+    It 'does not widen an exception whose narrowing key is misspelled: the exception is gone, it is not applied to every server' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = 'ZoneMismatch'; Target = 'wac.contoso.com'; Sevrer = 'WFE1' }) } }
+        @($setting.Exceptions | Where-Object -FilterScript { $_.Check -eq 'ZoneMismatch' }).Count | Should -Be 0
+        $setting.Messages[0] | Should -Match 'OfficeOnline\.Exceptions\[1\]\.Sevrer is not a known setting'
+    }
+
+    It 'keeps the exceptions of the list that are valid, in their order, around one that holds a key that is not known' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = 'ZoneMismatch'; Target = 'oos.contoso.com' }, @{ Check = 'ZoneMismatch'; Target = 'wac.contoso.com'; Sevrer = 'WFE1' }, @{ Check = 'ProofKeyMismatch'; Server = 'OOS2' }) } }
+        @($setting.Exceptions).Count | Should -Be 2
+        $setting.Exceptions[0].Check | Should -Be 'ZoneMismatch'
+        $setting.Exceptions[1].Check | Should -Be 'ProofKeyMismatch'
+        @($setting.Messages).Count | Should -Be 1
+        $setting.Messages[0] | Should -Match 'OfficeOnline\.Exceptions\[2\]\.Sevrer is not a known setting'
+    }
+
+    It 'gives one message for each key that is not known, and ignores the exception once' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = 'ZoneMismatch'; Target = 'oos.contoso.com'; Nope = 1; Neither = 2 }) } }
+        @($setting.Exceptions).Count | Should -Be 0
+        @($setting.Messages | Where-Object -FilterScript { $_ -match 'is not a known setting' }).Count | Should -Be 2
+        @($setting.Messages | Where-Object -FilterScript { $_ -match 'Nope' }).Count | Should -Be 1
+        @($setting.Messages | Where-Object -FilterScript { $_ -match 'Neither' }).Count | Should -Be 1
+    }
+
+    It 'still uses an exception that holds the Reason key, which is known, without a message' {
+        $setting = Get-SPSWeatherOfficeOnlineSetting -Config @{ OfficeOnline = @{ Exceptions = @(@{ Check = 'ZoneMismatch'; Target = 'oos.contoso.com'; Reason = 'monitoring' }) } }
         @($setting.Exceptions).Count | Should -Be 1
-        $setting.Messages[0] | Should -Match 'OfficeOnline\.Exceptions\[1\]\.Why is not a known setting'
+        @($setting.Messages).Count | Should -Be 0
     }
 }
 

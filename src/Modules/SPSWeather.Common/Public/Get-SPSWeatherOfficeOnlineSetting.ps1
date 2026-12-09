@@ -13,8 +13,9 @@
         configuration. AllServers asks for the discovery to be tested from every server of the farm and not only from the ones that
         should host the web application.
 
-        A bad value (a name that is not one of the checks, an exception without anything to narrow it, a server with no name, AllServers
-        that is not a boolean) is reported in Messages and ignored: it never stops a run. OfficeOnlineStatus in ExclusionRules turns the
+        A bad value (a name that is not one of the checks, an exception without anything to narrow it, an exception that holds a key that
+        is not known such as a misspelled Server, a server with no name, AllServers that is not a boolean) is reported in Messages and
+        ignored, the exception as a whole: kept without that key it would apply to more than it was written for. It never stops a run. OfficeOnlineStatus in ExclusionRules turns the
         whole check off.
 
         Returns Checks (the names of the checks), Disabled, Exceptions (Check, Server, Target, Reason; '' for a part that is not given,
@@ -108,10 +109,13 @@
                     [void]$messages.Add("$label must be a table with Check and Server or Target (got $(Get-ShownValue -Raw $item)); it is ignored.")
                     continue
                 }
-                foreach ($key in @($item.Keys)) {
-                    if ($exceptionKeys -notcontains "$key") {
-                        [void]$messages.Add("$label.$key is not a known setting and is ignored ($($exceptionKeys -join ', ') are).")
+                # A key that is not known is most often a misspelled one: kept without it, the exception would apply to more than it was written for
+                $unknownKeys = @($item.Keys | Where-Object -FilterScript { $exceptionKeys -notcontains "$_" })
+                if ($unknownKeys.Count -gt 0) {
+                    foreach ($key in $unknownKeys) {
+                        [void]$messages.Add("$label.$key is not a known setting ($($exceptionKeys -join ', ') are): the exception is ignored, since without it the exception would apply more widely than written.")
                     }
+                    continue
                 }
                 $check = if ($item.Contains('Check') -and $item['Check'] -is [System.String]) { @($known | Where-Object -FilterScript { $_ -ieq $item['Check'].Trim() })[0] } else { $null }
                 if (-not $check) {

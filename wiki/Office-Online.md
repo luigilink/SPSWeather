@@ -140,6 +140,9 @@ Exceptions = @(
 ```
 
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
+- An exception that holds a **key that is not known** (`Sevrer` for `Server`, `Targt` for `Target`, for instance) is **ignored as a whole**, and the message says so: kept without
+  that key, an exception that was meant for one server or one target would apply to **every** one of them, and hide the difference everywhere. The difference is then reported
+  again, which is what a misspelled exception should do.
 - A value that cannot be used (a name that is not a check, a server with no name, `AllServers` that is not `$true` or `$false`, a text that is not text)
   is reported (transcript, Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and **ignored**; a run is never stopped by it.
 

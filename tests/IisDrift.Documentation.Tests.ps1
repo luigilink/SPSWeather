@@ -91,4 +91,26 @@ Describe 'Documentation of the IIS drift check' {
         # One entry of the list: from its title to the next entry
         $changelog | Should -Match '(?s)- \*\*IIS drift:(?:(?!\n- \*\*).)*?`IisDrift`(?:(?!\n- \*\*).)*?\(#138\)'
     }
+
+    It 'says that an exception with a key that is not known is ignored as a whole, as the code does (#174)' {
+        $flat = $wiki -replace '\s+', ' '
+        $flat | Should -Match 'An exception that holds a \*\*key that is not known\*\* \(`Sevrer` for `Server`, `Sitee` for `Site`, for instance\) is \*\*ignored as a whole\*\*, and the message says so'
+        $flat | Should -Match 'would apply to \*\*every\*\* one of them, and hide the difference everywhere'
+        foreach ($exception in @(@{ Check = 'UnexpectedSite'; Site = 'Intranet'; Sevrer = 'WFE1' }, @{ Check = 'MissingSite'; Sitee = 'SharePoint' })) {
+            $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @($exception) } }
+            @($setting.Exceptions).Count | Should -Be 0
+            $setting.Messages[0] | Should -Match 'the exception is ignored'
+        }
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $changelog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
+        # The entry of #174 alone, from its title to the next entry: another fix added to the same part must not change this test
+        $unreleased = [regex]::Match($changelog, '(?s)## \[Unreleased\](?<body>.*?)(?=\r?\n## \[\d)').Groups['body'].Value
+        $fixedPart = [regex]::Match($unreleased, '(?s)### Fixed(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
+        $found = [regex]::Match($fixedPart, '(?s)(?<entry>- \*\*An exception with a misspelled key hid more than it was written for\..*?)(?=\r?\n- \*\*|\r?\n#|\z)')
+        $entry = ($found.Groups['entry'].Value -replace '\s+', ' ').Trim()
+        $entry | Should -Not -BeNullOrEmpty
+        $entry | Should -Match 'In the `IisDrift`, `OfficeOnline` and `KerberosSpn` blocks'
+        $entry | Should -Match '`IisDrift`'
+        $entry | Should -Match '\(#174\)\.$'
+    }
 }
