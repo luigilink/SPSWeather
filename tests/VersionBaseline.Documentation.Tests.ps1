@@ -336,7 +336,7 @@ Describe 'Documentation of the version baseline file' {
         $statements = @([regex]::Matches($wiki, '(?m)^- `(?<text>[^`]+) \(baseline of \d{4}-\d{2}-\d{2}\)`$') | ForEach-Object { $_.Groups['text'].Value })
         $statements.Count | Should -Be 4
         $baseline = $loaded.Baseline
-        $fact = [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = 20348; OsUbr = 5870; DotNetRelease = 528449; DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4813.0' }); SharePointBuild = '16.0.20326.20278'; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent' }
+        $fact = [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = 20348; OsUbr = 5870; DotNetRelease = 528449; DotNetVersion = '4.8.04161'; DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4813.0' }); SharePointBuild = '16.0.20326.20278'; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent' }
         $newer = $fact | Select-Object -Property *
         $newer.Server = 'APP2'
         $newer.SharePointBuild = '16.0.20500.20000'
@@ -370,8 +370,8 @@ Describe 'Documentation of the rules of the version baseline' {
             $folder
         }
         function New-Fact {
-            param([int]$OsBuild = 20348, $OsUbr = 5870, [int]$DotNetRelease = 528449, $DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4813.0' }), [string]$SharePointBuild = '16.0.20326.20278', [string]$Server = 'APP1', [string]$WorkflowManagerClient = '', [string]$WorkflowManagerClientState = 'Absent')
-            [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = $OsBuild; OsUbr = $OsUbr; DotNetRelease = $DotNetRelease; DotNetFiles = $DotNetFiles; SharePointBuild = $SharePointBuild; WorkflowManagerClient = $WorkflowManagerClient; WorkflowManagerClientState = $WorkflowManagerClientState }
+            param([int]$OsBuild = 20348, $OsUbr = 5870, [int]$DotNetRelease = 528449, [string]$DotNetVersion = '4.8.04161', $DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4813.0' }), [string]$SharePointBuild = '16.0.20326.20278', [string]$Server = 'APP1', [string]$WorkflowManagerClient = '', [string]$WorkflowManagerClientState = 'Absent')
+            [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = $OsBuild; OsUbr = $OsUbr; DotNetRelease = $DotNetRelease; DotNetVersion = $DotNetVersion; DotNetFiles = $DotNetFiles; SharePointBuild = $SharePointBuild; WorkflowManagerClient = $WorkflowManagerClient; WorkflowManagerClientState = $WorkflowManagerClientState }
         }
         function Get-Rows {
             param($Baseline, $Fact, $Setting = $script:setting, [datetime]$Now = [datetime]'2026-12-10')
@@ -949,6 +949,428 @@ Describe 'Documentation of the rules of the version baseline' {
             $entry | Should -Match ([regex]::Escape($sentence))
             $flat | Should -Match ([regex]::Escape($sentence))
             $flat | Should -Match 'one `NotChecked` row\*\* \(product `Versions`, no server'
+        }
+    }
+}
+
+Describe 'Documentation of the sections of the version baseline' {
+    BeforeAll {
+        $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:wiki = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md') -Raw
+        $script:flat = $wiki -replace '\s+', ' '
+        $script:changeLog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
+        $script:healthChecks = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+        $script:moduleRoot = Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common'
+        $script:shippedPath = Join-Path -Path $repoRoot -ChildPath 'src/Config/VersionBaseline.json'
+        $script:products = @(InModuleScope SPSWeather.Common { Get-SPSVersionBaselineProduct })
+        $script:texts = InModuleScope SPSWeather.Common { @{ 'en-US' = (Get-SPSWeatherResource -Language 'en-US'); 'fr-FR' = (Get-SPSWeatherResource -Language 'fr-FR') } }
+        $script:productRows = @([regex]::Matches($wiki, '(?m)^\| `(?<product>[^`]+)` \| `(?<section>Version\w+Status)` \| (?<en>[^|]+?) \| (?<fr>[^|]+?) \| (?<holds>[^|]+?) \|$'))
+        $script:oldTable = [PSCustomObject]@{ En = $texts['en-US']['Section_SYSDOTNETVersion']; Fr = $texts['fr-FR']['Section_SYSDOTNETVersion'] }
+
+        # What the entry script decides before it reads the .NET table of before, taken from the script itself
+        $condition = [regex]::Match($entrySource, '(?s)if \((?<cond>[^\r\n]+)\) \{\s*Write-Output ''Getting \.Net Framework Version[^\r\n]*\r?\n\s*\$tbSYSDOTNETVersion \+= Get-SYSDOTNETVersion').Groups['cond'].Value
+        $script:condition = $condition
+        $script:readsOldTable = [scriptblock]::Create('param($ExclusionRules, $versionBaselineSetting) ' + $condition)
+
+        function Get-ChangeLogPart {
+            param([string]$Heading)
+            $unreleased = [regex]::Match($changeLog, '(?s)## \[Unreleased\](?<body>.*?)(?=\r?\n## \[\d)').Groups['body'].Value
+            [regex]::Match($unreleased, '(?s)### ' + $Heading + '(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
+        }
+        function Get-ChangeLogEntry {
+            param([string]$Part, [string]$Title)
+            $found = [regex]::Match($Part, '(?s)(?<entry>- \*\*' + [regex]::Escape($Title) + '.*?)(?=\r?\n- \*\*|\r?\n#|\z)')
+            ($found.Groups['entry'].Value -replace '\s+', ' ').Trim()
+        }
+        function New-DotNetFact {
+            param([string]$DotNetVersion = '4.8.04161', [int]$DotNetRelease = 528449, $DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4813.0' }))
+            [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = 20348; OsUbr = 5870; DotNetRelease = $DotNetRelease; DotNetVersion = $DotNetVersion; DotNetFiles = $DotNetFiles; SharePointBuild = '16.0.20326.20278'; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent' }
+        }
+        function Get-JudgedRow {
+            param($Fact, $Config = @{})
+            $folder = Join-Path -Path $TestDrive -ChildPath ('sections-' + [guid]::NewGuid().ToString('N'))
+            New-Item -Path $folder -ItemType Directory -Force | Out-Null
+            Copy-Item -Path $shippedPath -Destination (Join-Path -Path $folder -ChildPath 'VersionBaseline.json')
+            $baseline = (Get-SPSVersionBaselineData -ConfigFolder $folder).Baseline
+            $setting = Get-SPSWeatherVersionBaselineSetting -Config $Config
+            InModuleScope SPSWeather.Common -Parameters @{ S = $setting; B = $baseline; F = $Fact } {
+                param($S, $B, $F)
+                @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $S -Baseline $B -Fact @($F) -Now ([datetime]'2026-12-10'))
+            }
+        }
+        function New-SectionReport {
+            param($Row, $Extra = @{})
+            $report = [PSCustomObject]@{}
+            $report | Add-Member -MemberType NoteProperty -Name SPAPIHttpStatus -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'https://sp'; HTTPCode = 200; Status = 'OK'; IsInfo = $true })
+            foreach ($entry in (Get-SPSVersionBaselineSection -Row @($Row)).GetEnumerator()) { $report | Add-Member -MemberType NoteProperty -Name $entry.Key -Value @($entry.Value) }
+            foreach ($key in $Extra.Keys) { $report | Add-Member -MemberType NoteProperty -Name $key -Value @($Extra[$key]) }
+            $report
+        }
+        function Get-DashboardText {
+            param($Report, [string]$Language = 'en-US')
+            $file = Join-Path -Path $TestDrive -ChildPath ('sections-dash-' + [guid]::NewGuid().ToString('N') + '.html')
+            [void](Export-SPSWeatherReport -InputObject $Report -OutputFile $file -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD' -Version '3.9.0' -ExecutedBy 'DOM\jc' -Duration '00:01:00' -History @() -Language $Language)
+            [System.Net.WebUtility]::HtmlDecode([System.IO.File]::ReadAllText($file))
+        }
+        function New-VersionRow {
+            param([string]$Product, [string]$Check = 'Verified', [string]$Server = 'APP1', [string]$Target = '', [bool]$IsInfo = $true, [string]$Detail = 'x', [string]$Recommendation = '')
+            [PSCustomObject][ordered]@{ Farm = 'CONTENT'; Server = $Server; Product = $Product; Check = $Check; Target = $Target; Detail = $Detail; Recommendation = $Recommendation; IsInfo = $IsInfo }
+        }
+    }
+
+    Context 'the table of the products, the sections and their titles' {
+        It 'has in the wiki a line for each product of the registry, in its order, with the section and the title in each language that the code has' {
+            $productRows.Count | Should -Be $products.Count
+            for ($i = 0; $i -lt $products.Count; $i++) {
+                $productRows[$i].Groups['product'].Value | Should -Be $products[$i].Name
+                $productRows[$i].Groups['section'].Value | Should -Be $products[$i].Section
+                $productRows[$i].Groups['en'].Value | Should -Be $texts['en-US']["Section_$($products[$i].Section)"]
+                $productRows[$i].Groups['fr'].Value | Should -Be $texts['fr-FR']["Section_$($products[$i].Section)"]
+                $productRows[$i].Groups['holds'].Value | Should -Not -BeNullOrEmpty
+            }
+            $flat | Should -Match 'The sections are shown in this order'
+        }
+
+        It 'gives a French title that is not the English one only to the section that says the baseline, and every title starts with Versions - ' {
+            foreach ($product in $products) {
+                $en = $texts['en-US']["Section_$($product.Section)"]
+                $fr = $texts['fr-FR']["Section_$($product.Section)"]
+                $en | Should -Match '^Versions - '
+                $fr | Should -Match '^Versions - '
+                if ($product.Key -eq 'Versions') { $fr | Should -Not -Be $en } else { $fr | Should -Be $en }
+            }
+            $texts['en-US']['Section_VersionBaselineStatus'] | Should -Be 'Versions - Baseline and checks not done'
+            $texts['fr-FR']['Section_VersionBaselineStatus'] | Should -Be 'Versions - Référentiel et contrôles non faits'
+        }
+
+        It 'shows in the dashboard, in both languages, the title of the wiki for each section that has a row, and no line for a section that has none' {
+            foreach ($language in 'en-US', 'fr-FR') {
+                $rows = @($products | ForEach-Object -Process { New-VersionRow -Product $_.Name })
+                $shown = Get-DashboardText -Report (New-SectionReport -Row $rows) -Language $language
+                $column = if ($language -eq 'en-US') { 'en' } else { 'fr' }
+                foreach ($line in $productRows) { $shown | Should -Match ('>' + [regex]::Escape($line.Groups[$column].Value) + '<') -Because "$language $($line.Groups['section'].Value)" }
+
+                $one = Get-DashboardText -Report (New-SectionReport -Row @(New-VersionRow -Product 'Windows Server')) -Language $language
+                $one | Should -Match ('>' + [regex]::Escape($productRows[0].Groups[$column].Value) + '<')
+                foreach ($line in $productRows | Select-Object -Skip 1) { $one | Should -Not -Match ('>' + [regex]::Escape($line.Groups[$column].Value) + '<') -Because "$language $($line.Groups['section'].Value)" }
+            }
+            $flat | Should -Match 'A section that has no row is not shown, and the area is absent when none of its sections has a row'
+        }
+
+        It 'puts the last section, about no product, in the wiki as the place of the baseline, of the list of the servers, of a server that cannot be read and of a product that has no section' {
+            $products[-1].Key | Should -Be 'Versions'
+            $productRows[-1].Groups['product'].Value | Should -Be 'Versions'
+            $flat | Should -Match 'The last one holds what is \*\*about no product\*\*: the baseline file \(`BaselineStale`, and a baseline that cannot be read\)'
+            $flat | Should -Match 'the list of the servers of the farm that cannot be read \(product `Versions`, no server\), and a server whose versions cannot be read at all \(`NotChecked`, product `Versions`\)'
+            $flat | Should -Match 'the rows of a \*\*product that has no section yet\*\*, so that nothing is ever lost'
+            $rows = @(
+                (New-VersionRow -Product 'Versions' -Check 'BaselineStale' -Server '' -Target 'VersionBaseline.json' -IsInfo $false)
+                (New-VersionRow -Product 'Versions' -Check 'NotChecked' -Server 'APP2' -IsInfo $false)
+                (New-VersionRow -Product 'SQL Server' -Check 'LifecycleEnded' -Server 'SQL1' -IsInfo $false)
+            )
+            $sections = Get-SPSVersionBaselineSection -Row $rows
+            @($sections['VersionBaselineStatus']).Count | Should -Be 3
+            @($sections.Keys | Where-Object { $_ -ne 'VersionBaselineStatus' } | ForEach-Object { @($sections[$_]).Count } | Where-Object { $_ -gt 0 }).Count | Should -Be 0
+        }
+
+        It 'gives the titles of the old .NET table, in both languages, in the wiki and in the change log' {
+            $oldTable.En | Should -Be 'Versions - .NET Framework installed (version baseline off)'
+            $oldTable.Fr | Should -Be 'Versions - .NET Framework installé (référentiel désactivé)'
+            $flat | Should -Match ([regex]::Escape($oldTable.En))
+            $flat | Should -Match ([regex]::Escape($oldTable.Fr))
+            $flatLog = $changeLog -replace '\s+', ' '
+            $flatLog | Should -Match ([regex]::Escape($oldTable.En))
+            $flatLog | Should -Match ([regex]::Escape($oldTable.Fr))
+        }
+
+        It 'shows the old .NET table in the Versions & support card, after the sections of the products and not in the System card' {
+            $rows = @(New-VersionRow -Product 'Windows Server')
+            $report = New-SectionReport -Row $rows -Extra @{
+                SYSDOTNETVersion = @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; NetVersion = '4.8.04161'; NetRequiredVersion = $true })
+                SYSDiskUsageStatus = @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; DriveLetter = 'C:'; FreePercent = 40; Status = 'OK'; IsInfo = $true })
+            }
+            foreach ($language in 'en-US', 'fr-FR') {
+                $shown = Get-DashboardText -Report $report -Language $language
+                $cards = @($shown -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] })
+                $title = if ($language -eq 'en-US') { $oldTable.En } else { $oldTable.Fr }
+                $area = if ($language -eq 'en-US') { 'Versions & support' } else { 'Versions et support' }
+                $versions = @($cards | Where-Object { $_ -match ('<h4>' + [regex]::Escape($area) + '</h4>') })
+                $versions.Count | Should -Be 1
+                $versions[0].IndexOf($title) | Should -BeGreaterThan $versions[0].IndexOf($productRows[0].Groups['en'].Value)
+                @($cards | Where-Object { $_ -match '<h4>(System|Système)</h4>' -and $_.Contains($title) }).Count | Should -Be 0
+            }
+            $flat | Should -Match 'it sits in the same \*\*Versions & support\*\* area, after the sections of the products'
+        }
+    }
+
+    Context 'the old .NET table, read only when the version baseline does not give the version' {
+        It 'has the condition of the entry script that the wiki, the change log and the health checks say' {
+            $condition | Should -Be '$ExclusionRules.Contains(''VersionBaselineStatus'') -or @($versionBaselineSetting.Disabled) -contains ''AdvisoryNotFixed'''
+            foreach ($text in ($flat -replace '`', ''), (($changeLog -replace '\s+', ' ') -replace '`', ''), ($healthChecks -replace '`', '')) {
+                $text | Should -Match 'VersionBaselineStatus'
+                $text | Should -Match 'AdvisoryNotFixed'
+            }
+            $flat | Should -Match 'is \*\*only read and shown when the version baseline does not give the version\*\*: when `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE is turned off \(`Disabled = @\(''AdvisoryNotFixed''\)`'
+            $flat | Should -Match 'In any other case it is not collected'
+            (($changeLog -replace '\s+', ' ')) | Should -Match 'is only read when the version baseline does not give the version: when `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE is turned off \(`Disabled = @\(''AdvisoryNotFixed''\)`\)'
+            $healthChecks | Should -Match '(?m)^\| \.NET version \|.*only read when the \[Version baseline\]\(Version-Baseline\) does not give the version.*when `VersionBaselineStatus` is excluded, or when its `AdvisoryNotFixed` check is turned off'
+        }
+
+        It 'reads the table when the check is excluded or when the check of the CVE is off, whatever the case of its name, and in no other case' {
+            $default = Get-SPSWeatherVersionBaselineSetting -Config @{}
+            (& $readsOldTable -ExclusionRules @('VersionBaselineStatus') -versionBaselineSetting $default) | Should -BeTrue
+            (& $readsOldTable -ExclusionRules @('EvtViewerStatus', 'VersionBaselineStatus') -versionBaselineSetting $default) | Should -BeTrue
+            foreach ($name in 'AdvisoryNotFixed', 'advisorynotfixed') {
+                $off = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @($name) } }
+                (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $off) | Should -BeTrue -Because $name
+            }
+            (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $default) | Should -BeFalse
+            (& $readsOldTable -ExclusionRules @('EvtViewerStatus', 'SQLAliasStatus') -versionBaselineSetting $default) | Should -BeFalse
+            foreach ($other in 'LifecycleEnded', 'LifecycleEnding', 'BuildOutOfSupport', 'BuildSupportEnding', 'BelowMinimum', 'NotInBaseline', 'BaselineStale') {
+                $off = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @($other) } }
+                (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $off) | Should -BeFalse -Because $other
+            }
+        }
+
+        It 'gives a Disabled that the wiki and the change log write, and that the code understands without a message and takes for the check of the CVE' {
+            foreach ($text in $wiki, $changeLog) {
+                $written = [regex]::Match($text, '`(?<setting>Disabled = @\(''AdvisoryNotFixed''\))`').Groups['setting'].Value
+                $written | Should -Not -BeNullOrEmpty
+                $config = & ([scriptblock]::Create('@{ VersionBaseline = @{ ' + $written + ' } }'))
+                $resolved = Get-SPSWeatherVersionBaselineSetting -Config $config
+                @($resolved.Messages).Count | Should -Be 0
+                @($resolved.Disabled) | Should -Be @('AdvisoryNotFixed')
+                (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $resolved) | Should -BeTrue
+            }
+        }
+    }
+
+    Context 'the .NET version in the rows of the .NET Framework section' {
+        It 'reads the version text of the registry key that the wiki names, apart from the Release key' {
+            $reader = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSVersionBaselineFact.ps1') -Raw
+            $reader | Should -Match 'DotNetRelease = 0; DotNetVersion = '''''
+            $reader | Should -Match '\$net\.Version'
+            $reader | Should -Match ([regex]::Escape('HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full'))
+            $flat | Should -Match ([regex]::Escape('The .NET Framework `Release` key and its version text (`Version`, for instance `4.8.04161`)'))
+            $flat | Should -Match ([regex]::Escape('`HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full` (`Release` and `Version`)'))
+        }
+
+        It 'says the installed version in the row that has the fix and in the row that has not, and puts both in the .NET Framework section, as the wiki and the change log say' {
+            $fixed = @(Get-JudgedRow -Fact (New-DotNetFact) | Where-Object { $_.Check -eq 'Verified' -and $_.Product -eq '.NET Framework' })
+            $fixed.Count | Should -Be 1
+            $fixed[0].Detail | Should -BeLike '.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748 (baseline of *)'
+            $sentence = '.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748'
+            $flat | Should -Match ([regex]::Escape($sentence))
+            ($changeLog -replace '\s+', ' ') | Should -Match ([regex]::Escape($sentence))
+
+            $old = Get-JudgedRow -Fact (New-DotNetFact -DotNetFiles @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4806.0' }))
+            $alert = @($old | Where-Object { $_.Check -eq 'AdvisoryNotFixed' })
+            $alert.Count | Should -Be 1
+            $alert[0].Product | Should -Be '.NET Framework'
+            $alert[0].Detail | Should -Match ([regex]::Escape('On .NET Framework 4.8 (4.8.04161), System.Web.dll is 4.8.4806.0, under the build that fixes it, 4.8.4813.0.'))
+            $flat | Should -Match 'and the row of a build that does not have the fix gives it too'
+
+            $sections = Get-SPSVersionBaselineSection -Row (@($fixed) + @($alert))
+            @($sections['VersionDotNetFrameworkStatus']).Count | Should -Be 2
+            foreach ($key in $sections.Keys | Where-Object { $_ -ne 'VersionDotNetFrameworkStatus' }) { @($sections[$key] | Where-Object { $_.Detail -match '4\.8\.04161' }).Count | Should -Be 0 }
+        }
+
+        It 'leaves the version out when the text of the key is not read, and says nothing of it where the CVE is not judged, an exception hides the row or the file is not read, as the wiki says' {
+            @(Get-JudgedRow -Fact (New-DotNetFact -DotNetVersion '') | Where-Object { $_.Product -eq '.NET Framework' -and $_.Check -eq 'Verified' })[0].Detail | Should -BeLike '.NET Framework 4.8: System.Web.dll 4.8.4813.0 has the fix*'
+
+            $hidden = @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'AdvisoryNotFixed'; Target = 'CVE-2026-142748' }) } }
+            @(Get-JudgedRow -Fact (New-DotNetFact) -Config $hidden | Where-Object { $_.Detail -match '4\.8\.04161' }).Count | Should -Be 0
+
+            $tooOld = New-DotNetFact -DotNetVersion '4.7.03190' -DotNetRelease 461814 -DotNetFiles @()
+            @(Get-JudgedRow -Fact $tooOld | Where-Object { $_.Detail -match '4\.7\.03190' }).Count | Should -Be 0
+
+            $unread = Get-JudgedRow -Fact (New-DotNetFact -DotNetFiles @())
+            @($unread | Where-Object { $_.Check -eq 'NotChecked' -and $_.Product -eq '.NET Framework' }).Count | Should -Be 1
+            @($unread | Where-Object { $_.Detail -match '4\.8\.04161' }).Count | Should -Be 0
+            $flat | Should -Match 'a server for which an exception hides that row, or that the CVE does not judge \(a \.NET Framework older than 4\.8, a file that cannot be read\), has no version in this section'
+        }
+    }
+
+    Context 'the identity of the rows, the email and the cockpit' {
+        It 'names the item of a product section by its server, its check and its target, as the wiki and the change log say, and the item of the last section with its product' {
+            $name = [regex]::Match($wiki, 'the item is named `(?<name>[^`]+)`').Groups['name'].Value
+            $name | Should -Be 'APP1 / AdvisoryNotFixed / CVE-2026-142748'
+            ($changeLog -replace '\s+', ' ') | Should -Match ([regex]::Escape('`' + $name + '`'))
+            foreach ($product in $products | Where-Object { $_.Key -ne 'Versions' }) {
+                $row = New-VersionRow -Product $product.Name -Check 'AdvisoryNotFixed' -Server 'APP1' -Target 'CVE-2026-142748' -IsInfo $false -Detail 'd' -Recommendation 'r'
+                $identity = InModuleScope SPSWeather.Common -Parameters @{ R = $row; S = $product.Section } { param($R, $S) Get-SPSWeatherItemIdentity -Section $S -Row $R }
+                $identity.Name | Should -Be $name -Because $product.Section
+                ($identity.Id -split '\|').Count | Should -Be 4
+            }
+            $last = New-VersionRow -Product 'Versions' -Check 'BaselineStale' -Server '' -Target 'VersionBaseline.json' -IsInfo $false -Detail 'd' -Recommendation 'r'
+            $identity = InModuleScope SPSWeather.Common -Parameters @{ R = $last; S = $products[-1].Section } { param($R, $S) Get-SPSWeatherItemIdentity -Section $S -Row $R }
+            $identity.Name | Should -Be 'BaselineStale / Versions / VersionBaseline.json'
+            $flat | Should -Match 'In \*Versions - Baseline and checks not done\* it is the \*\*server, the check, the product and the target\*\*'
+            $flat | Should -Match 'In the four sections of a product the product is the section, so the identity is the \*\*server, the check and the target\*\*'
+        }
+
+        It 'lists in the short alert email the rows of every section under the one area Versions, with the server, the product and the check, and never a Verified row' {
+            $rows = @(
+                (New-VersionRow -Product '.NET Framework' -Check 'AdvisoryNotFixed' -Server 'APP1' -Target 'CVE-2026-142748' -IsInfo $false -Detail 'System.Web.dll 4.8.4806.0 is under 4.8.4813.0' -Recommendation 'Install the update')
+                (New-VersionRow -Product 'Windows Server' -Check 'LifecycleEnded' -Server 'APP2' -Target 'WindowsServer2016' -IsInfo $false -Detail 'Windows Server 2016 is past the end of its support' -Recommendation 'Move the server')
+                (New-VersionRow -Product 'SharePoint Server' -Check 'Verified' -Server 'APP1, APP2' -Detail 'build 16.0.20326.20278 is supported until 2027-11-09')
+            )
+            $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-SectionReport -Row $rows) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+            ([regex]::Matches($html, 'Versions &amp; support')).Count | Should -Be 1
+            $html | Should -Match 'Versions &amp; support &nbsp;&middot;&nbsp; 2 items'
+            $html | Should -Match '<b>APP1 / \.NET Framework / AdvisoryNotFixed</b>'
+            $html | Should -Match '<b>APP2 / Windows Server / LifecycleEnded</b>'
+            $html | Should -Not -Match 'supported until 2027-11-09'
+            $html | Should -Not -Match 'Verified'
+            $flat | Should -Match 'lists the rows under \*\*Versions\*\*, one area for all the sections, with the server, the product and the check, and the detail'
+        }
+    }
+
+    Context 'adding a product' {
+        BeforeAll {
+            $script:adding = [regex]::Match($wiki, '(?ms)^## Adding a product\r?\n(?<body>.*?)(?=^## |\z)').Groups['body'].Value
+            $script:addingFlat = $adding -replace '\s+', ' '
+        }
+
+        It 'has a section for the maintainer, that names the registry and the splitter, which are in the code, and the files that it names' {
+            $adding | Should -Not -BeNullOrEmpty
+            $addingFlat | Should -Match 'This section is for the maintainer'
+            $addingFlat | Should -Match '`Get-SPSVersionBaselineProduct`'
+            $addingFlat | Should -Match '`Get-SPSVersionBaselineSection`'
+            @(Get-Command -Module SPSWeather.Common -Name 'Get-SPSVersionBaselineSection').Count | Should -Be 1
+            @(Get-Command -Module SPSWeather.Common -Name 'Get-SPSVersionBaselineProduct' -ErrorAction SilentlyContinue).Count | Should -Be 0
+            $products.Count | Should -BeGreaterThan 0
+            $paths = @([regex]::Matches($adding, '`(?<path>src/[^`]+)`') | ForEach-Object { $_.Groups['path'].Value })
+            $paths.Count | Should -BeGreaterThan 0
+            foreach ($path in $paths) { Test-Path -Path (Join-Path -Path $repoRoot -ChildPath $path) | Should -BeTrue -Because $path }
+            $addingFlat | Should -Match ([regex]::Escape('`src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineProduct.ps1`'))
+            $entrySource | Should -Match 'Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus'
+            $addingFlat | Should -Match '`SPSWeather.ps1`'
+        }
+
+        It 'names the properties of an entry of the registry, and says that Versions stays the last one, as it is' {
+            @($products[0].PSObject.Properties.Name) | Should -Be @('Key', 'Name', 'Section')
+            foreach ($name in 'Key', 'Name', 'Section') { $addingFlat | Should -Match ('`' + $name + '`') }
+            $products[-1].Key | Should -Be 'Versions'
+            $addingFlat | Should -Match 'before `Versions`, which stays the last one'
+            $addingFlat | Should -Match 'The last entry, `Versions`, is what is about no product, and the fallback'
+        }
+
+        It 'lists the places that know a section, and each of them knows each section of the registry' {
+            $sources = @{
+                'Export-SPSWeatherReport'      = 'Public/Export-SPSWeatherReport.ps1'
+                'ConvertTo-SPSWeatherEmailBody' = 'Public/ConvertTo-SPSWeatherEmailBody.ps1'
+                'Get-SPSWeatherEmailAreaMap'   = 'Private/Get-SPSWeatherEmailAreaMap.ps1'
+                'Get-SPSWeatherItemIdentity'   = 'Private/Get-SPSWeatherItemIdentity.ps1'
+                'Get-SPSVersionBaselineFact'   = 'Private/Get-SPSVersionBaselineFact.ps1'
+                'Get-SPSVersionBaselineRow'    = 'Private/Get-SPSVersionBaselineRow.ps1'
+            }
+            foreach ($name in $sources.Keys) {
+                $addingFlat | Should -Match ([regex]::Escape($name)) -Because $name
+                Test-Path -Path (Join-Path -Path $moduleRoot -ChildPath $sources[$name]) | Should -BeTrue -Because $name
+            }
+            $addingFlat | Should -Match 'Get-SPSVersionBaselineStatus'
+            $addingFlat | Should -Match '`Section_<key>` in the `en-US` and `fr-FR` strings, which start with `Versions - `'
+            foreach ($name in 'Export-SPSWeatherReport', 'ConvertTo-SPSWeatherEmailBody', 'Get-SPSWeatherEmailAreaMap', 'Get-SPSWeatherItemIdentity') {
+                $source = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath $sources[$name]) -Raw
+                foreach ($product in $products) { $source | Should -Match ([regex]::Escape($product.Section)) -Because "$name and $($product.Section)" }
+            }
+            foreach ($product in $products) { $entrySource | Should -Match ([regex]::Escape($product.Section)) -Because "the entry script and $($product.Section)" }
+        }
+
+        It 'takes the name of each product of the registry in the judge, which is what the Product column and an exception say' {
+            $rows = Get-JudgedRow -Fact (New-DotNetFact)
+            $names = @($products | ForEach-Object -Process { $_.Name })
+            foreach ($row in $rows) { $names | Should -Contain $row.Product }
+            $judge = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSVersionBaselineRow.ps1') -Raw
+            $judge | Should -Match 'foreach \(\$product in @\(Get-SPSVersionBaselineProduct\)\) \{ \$names\[\$product\.Key\] = \$product\.Name \}'
+            $addingFlat | Should -Match 'which takes the name of each product from the registry'
+            $addingFlat | Should -Match 'a `Name` \(the text of the `Product` column, which an exception names\)'
+        }
+
+        It 'says that SQL Server is planned for 3.10.0 and that applications come after it, and promises no other date' {
+            $addingFlat | Should -Match '\*\*SQL Server\*\* is planned for \*\*3\.10\.0\*\*'
+            $addingFlat | Should -Match '\*\*applications\*\* such as Notepad\+\+, SQL Server Management Studio or Visual Studio Code come after it'
+            $addingFlat | Should -Match 'No date is promised beyond that'
+            @([regex]::Matches($adding, '\b\d+\.\d+\.\d+\b') | ForEach-Object { $_.Value } | Select-Object -Unique) | Should -Be @('3.10.0')
+            $adding | Should -Not -Match '\b(19|20)\d\d\b'
+            $wiki | Should -Match 'SQL Server are not covered yet\*\* \(planned for 3\.10\.0\)'
+            $addingFlat | Should -Match ([regex]::Escape('[What it does not check yet](#what-it-does-not-check-yet)'))
+        }
+
+        It 'spreads the rows over the sections of the registry, in its order, and keeps them all, as the section says' {
+            $addingFlat | Should -Match 'spreads them over the sections\*\* of the registry, in the order of the card'
+            $addingFlat | Should -Match 'the sections hold as many rows as the check gave'
+            $rows = @($products | ForEach-Object -Process { New-VersionRow -Product $_.Name }) + @(New-VersionRow -Product 'SQL Server') + @(New-VersionRow -Product 'Notepad++')
+            $sections = Get-SPSVersionBaselineSection -Row $rows
+            @($sections.Keys) | Should -Be @($products | ForEach-Object -Process { $_.Section })
+            $total = 0
+            foreach ($key in $sections.Keys) { $total += @($sections[$key]).Count }
+            $total | Should -Be $rows.Count
+            @($sections[$products[-1].Section]).Count | Should -Be 3
+        }
+    }
+
+    Context 'what the documents say' {
+        It 'keeps the titles of the sections of the version baseline in the wiki and the change log that the strings have, and no document says the title of before' {
+            $before = @(('Support and ' + 'security updates'), ('Support et mises ' + [char]0x00E0 + ' jour de ' + 's' + [char]0x00E9 + 'curit' + [char]0x00E9))
+            $files = @(Get-ChildItem -Path $repoRoot -Recurse -File -Force | Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' -and $_.Extension -in '.md', '.ps1', '.psd1', '.json', '.js', '.yml', '.html', '.txt' })
+            $files.Count | Should -BeGreaterThan 50
+            foreach ($file in $files) {
+                $content = [System.IO.File]::ReadAllText($file.FullName)
+                foreach ($phrase in $before) { $content.Contains($phrase) | Should -BeFalse -Because "$($file.FullName) says '$phrase'" }
+            }
+        }
+
+        It 'says in the table of the health checks that each product has its own section, and the .NET version row follows the baseline' {
+            $row = [regex]::Match($healthChecks, '(?m)^\| Version baseline \|.*$').Value
+            $row | Should -Match 'each product has its own section in the \*Versions & support\* area'
+            $row | Should -Match '\(Version-Baseline\)'
+            $dotNet = [regex]::Match($healthChecks, '(?m)^\| \.NET version \|.*$').Value
+            $dotNet | Should -Not -BeNullOrEmpty
+            $dotNet | Should -Match 'rows of its \*\.NET Framework\* section'
+            $dotNet | Should -Match '\(Version-Baseline\)'
+            $dotNet | Should -Not -Match '_\(always\)_'
+        }
+
+        It 'has the version baseline entry of the change log in the unreleased part, under Added, with its sections, and it ends with its issue' {
+            $entry = Get-ChangeLogEntry -Part (Get-ChangeLogPart -Heading 'Added') -Title 'Version baseline: '
+            $entry | Should -Not -BeNullOrEmpty
+            $entry | Should -Match '\(#172\)\.$'
+            $entry | Should -Match 'with \*\*one section for each product\*\*'
+            foreach ($product in $products) { $entry | Should -Match ([regex]::Escape($texts['en-US']["Section_$($product.Section)"])) }
+            $entry | Should -Match ([regex]::Escape($texts['fr-FR']['Section_VersionBaselineStatus']))
+            $entry | Should -Match 'and any product that has no section yet, so that no row is ever lost'
+            $entry | Should -Match ([regex]::Escape('The rows of the *.NET Framework* section say the installed .NET version'))
+            $entry | Should -Match ([regex]::Escape('`Get-SPSVersionBaselineProduct`'))
+            $entry | Should -Match 'SQL Server \(planned for 3\.10\.0\) and, after it, applications'
+            $entry | Should -Not -Match '\b180 days|WarnBeforeEndDays\W+(=\s*)?180\b'
+            $entry | Should -Match '`LifecycleEnding`, 90 by default\)'
+        }
+
+        It 'has the .NET Framework entry of the change log in the unreleased part, under Changed, that says the version, the old table and the titles, and it ends with its issue' {
+            $entry = Get-ChangeLogEntry -Part (Get-ChangeLogPart -Heading 'Changed') -Title 'The installed .NET Framework version is in the Versions & support area.'
+            $entry | Should -Not -BeNullOrEmpty
+            $entry | Should -Match '\(#172\)\.$'
+            $entry | Should -Match ([regex]::Escape('the version is now said in the rows of the *Versions - .NET Framework* section of the *Versions & support* area'))
+            $entry | Should -Match ([regex]::Escape('The old table (`SYSDOTNETVersion`) is only read when the version baseline does not give the version'))
+            $entry | Should -Match ([regex]::Escape('`VersionBaselineStatus` is in `ExclusionRules`'))
+            $entry | Should -Match ([regex]::Escape('`Disabled = @(''AdvisoryNotFixed'')`'))
+            $entry | Should -Match ([regex]::Escape('*' + $oldTable.En + '*'))
+            $entry | Should -Match ([regex]::Escape($oldTable.Fr))
+            $entry | Should -Match ([regex]::Escape('.NET Framework 4.8 (4.8.04161)'))
+            $entry | Should -Match 'gave the installed \.NET Framework version of each server, is gone from the \*System\* area'
+            $entry | Should -Not -Match 'only its place and its title change'
+        }
+
+        It 'links, in the wiki page, only to headings of the page that exist' {
+            $withoutCode = [regex]::Replace($wiki, '(?s)```.*?```', '')
+            $slugs = @([regex]::Matches($withoutCode, '(?m)^#{1,6} (?<heading>.+?)\s*$') | ForEach-Object { ($_.Groups['heading'].Value.ToLowerInvariant() -replace '[^\p{L}\p{N}\s_-]', '') -replace '\s', '-' })
+            $links = @([regex]::Matches($wiki, '\]\(#(?<anchor>[^)]+)\)') | ForEach-Object { $_.Groups['anchor'].Value } | Select-Object -Unique)
+            $links | Should -Contain 'in-the-report-the-cockpit-and-the-journal'
+            $links | Should -Contain 'what-it-does-not-check-yet'
+            foreach ($link in $links) { $slugs | Should -Contain $link -Because "the link #$link" }
         }
     }
 }

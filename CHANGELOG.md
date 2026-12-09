@@ -31,9 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning that says what was not checked: it is never taken for a clean server, and cannot be turned off. What is **fine is said too**: a `Verified` row lists
   the servers that are in line with the baseline of its date (for instance *Windows Server 2022 is supported until 2031-10-14*), as information that never
   raises an alert, and an exception or a check that is off never says that its subject is fine. The rows have their own area, *Versions & support*, in the
-  dashboard, the short alert email, the cockpit and the journal (en-US, fr-FR). An optional `VersionBaseline` block turns checks off (`Disabled`), lists
-  deliberate differences (`Exceptions`, by `Target`, `Product` and `Server`, for instance a Windows Server 2016 under an Extended Security Update
-  subscription) and sets `WarnBeforeEndDays`, `StaleAfterDays` and `MinSeverity`; `VersionBaselineStatus` in `ExclusionRules` turns the whole check off, and
+  dashboard, the short alert email, the cockpit and the journal (en-US, fr-FR), with **one section for each product**: each is a line of the card with its own
+  count of OK and of alerts and its own table of detail, so that the card says at a glance which product is fine and which is not (*Versions - Windows
+  Server*, *Versions - SharePoint Server*, *Versions - .NET Framework*, *Versions - Workflow Manager*, and *Versions - Baseline and checks not done*, in
+  French *Versions - Référentiel et contrôles non faits*, for what is about no product: the baseline file, the list of the servers of the farm that cannot be
+  read, a server whose versions cannot be read, and any product that has no section yet, so that no row is ever lost). The rows of the *.NET Framework*
+  section say the installed .NET version (*.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748*). The cockpit follows a
+  row of a product section by its server, its check and its target (`APP1 / AdvisoryNotFixed / CVE-2026-142748`), since the section says the product, and a
+  row of the last section by its server, its check, its product and its target. The products are listed in one place (`Get-SPSVersionBaselineProduct`), so
+  that SQL Server (planned for 3.10.0) and, after it, applications such as Notepad++, SQL Server Management Studio or Visual Studio Code are an entry in that
+  list, a section in the report and the code that reads and judges them. An optional `VersionBaseline` block turns checks off (`Disabled`), lists deliberate
+  differences (`Exceptions`, by `Target`, `Product` and `Server`, for instance a Windows Server 2016 under an Extended Security Update subscription) and sets
+  `WarnBeforeEndDays`, `StaleAfterDays` and `MinSeverity`; `VersionBaselineStatus` in `ExclusionRules` turns the whole check off, and
   `Test-SPSWeatherReadiness.ps1` reports each problem of the block and of the baseline file (missing, not valid, an entry that is ignored, older than
   `StaleAfterDays` days, dated in the future: the age is told in addition to the ignored entries) as a `[WARN]`, and skips the file when the check is
   excluded. Each entry of the baseline is read apart and checked for its product (a fixed build that would never match, such as the `10.0.20348.5900` of the
@@ -43,10 +52,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The .NET Framework section moves to the Versions & support area.** The section *System - .NET Framework*, which gives the installed .NET Framework version of each
-  server, is now *Versions - .NET Framework installed* in the *Versions & support* area of the dashboard, next to the version baseline that judges the fix for a
-  critical CVE on the same servers. Only its place and its title change: the data of the report (`SYSDOTNETVersion`), the history and the comparison of two runs are
-  the same (#172).
+- **The installed .NET Framework version is in the Versions & support area.** The section *System - .NET Framework*, which gave the installed .NET Framework
+  version of each server, is gone from the *System* area: the version is now said in the rows of the *Versions - .NET Framework* section of the *Versions &
+  support* area (*.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748*), next to the fix for a critical CVE that the
+  version baseline judges on the same servers. The old table (`SYSDOTNETVersion`) is only read when the version baseline does not give the version: when
+  `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE is turned off (`Disabled = @('AdvisoryNotFixed')`); the servers are no longer
+  asked for the .NET Framework version twice. Its title changes (*Versions - .NET Framework installed (version baseline off)*, in French *Versions - .NET
+  Framework installé (référentiel désactivé)*) and it stays in the *Versions & support* area, after the sections of the products. The table itself does not
+  change when it is read: its data in the report (`SYSDOTNETVersion`), its columns, the history and the comparison of two runs are the same (#172).
 
 ## [3.8.0] - 2026-12-03
 

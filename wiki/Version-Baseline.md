@@ -38,13 +38,14 @@ One read-only remote session for each server of the farm, directly to it, with t
 | What | From where |
 |---|---|
 | The Windows Server product name, build and revision (for instance 20348 and 5870) | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` (`ProductName`, `CurrentBuild`, `UBR`) |
-| The .NET Framework `Release` key, and the **file version of each file that a .NET Framework CVE of the baseline names** (`System.Web.dll` unless the advisory gives another file) | `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full`, and the folder `Microsoft.NET\Framework64\v4.0.30319` of the Windows folder. The registry key only says 4.8 or 4.8.1; the file is the one that the fix changes |
+| The .NET Framework `Release` key and its version text (`Version`, for instance `4.8.04161`), and the **file version of each file that a .NET Framework CVE of the baseline names** (`System.Web.dll` unless the advisory gives another file) | `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full` (`Release` and `Version`), and the folder `Microsoft.NET\Framework64\v4.0.30319` of the Windows folder. The registry key only says 4.8 or 4.8.1; the file is the one that the fix changes. The version text is what the rows of the *.NET Framework* section say (see [In the report, the cockpit and the journal](#in-the-report-the-cockpit-and-the-journal)) |
 | The SharePoint build | The file version of `Microsoft.SharePoint.dll` in the `ISAPI` folder of the SharePoint root of **each server** |
 | The SharePoint Workflow Manager client, when it is installed | The uninstall registry (`Workflow Manager Client`, the highest version). The reader tells three cases apart: **Absent** (the list of the programs was read and holds no client: the server has nothing to say), **Installed** (with its version) and **Unreadable** (the list of the programs could not be read, or an entry of the client has no version) |
 
 A value that cannot be read is left out and the others are still given: the row says which one was not read. A server that cannot be reached gives one
 `NotChecked` row, and the other servers are still read. A farm whose **list of servers cannot be read** gets **one `NotChecked` row** (product `Versions`, no server: *The list
-of the servers of the farm could not be read: the versions of the servers were not checked*) instead of nothing, unless the check is excluded; it is done again at the next run.
+of the servers of the farm could not be read: the versions of the servers were not checked*) instead of nothing, unless the check is excluded; it is done again at the next run. That row is about
+no product, so the report shows it in its own section, *Versions - Baseline and checks not done*.
 
 ## What is judged
 
@@ -98,7 +99,8 @@ run history, and so that a silent report is not mistaken for a check that did no
 whole check off.
 
 The row of a check has the farm, the server, the product (`Windows Server`, `.NET Framework`, `SharePoint Server`, `Workflow Manager client`, or `Versions`
-for a row of the baseline itself), the check, a **target**, the detail and the recommendation. The target is what an exception names:
+for a row of the baseline itself), the check, a **target**, the detail and the recommendation. The product also decides the **section of the report** that shows the
+row (see [In the report, the cockpit and the journal](#in-the-report-the-cockpit-and-the-journal)). The target is what an exception names:
 
 | Check | The target holds |
 |---|---|
@@ -129,7 +131,7 @@ An exception names the target, the product or the server of the row like any oth
 A `Verified` row says that the servers it lists are **in line with the baseline of its date**, and only for what was judged:
 
 - `Windows Server 2022 is supported until 2031-10-14; mainstream support ended on 2026-10-13 (baseline of 2026-12-09)`
-- `.NET Framework 4.8: System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748 (baseline of 2026-12-09)`
+- `.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748 (baseline of 2026-12-09)`
 - `build 16.0.20326.20278 (the November 2026 Public Update, KB5002945) is supported until 2027-11-09 (baseline of 2026-12-09)`
 - `build 16.0.20500.20000 is newer than the last Public Update of the baseline (16.0.20326.20440, December 2026), supported at least until 2027-12-14 (baseline of 2026-12-09)`
 
@@ -405,15 +407,37 @@ Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and the default is 
 
 ## In the report, the cockpit and the journal
 
-- The dashboard has a section **Versions - Support and security updates** in its own **Versions & support** area, with the columns `Farm`, `Server`, `Product`,
-  `Check`, `Target`, `Detail` and `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks; a `Verified` row counts as
-  healthy (an OK in the counts of the dashboard, the email and the run history). A farm whose list of servers cannot be read shows one `NotChecked` row there (product `Versions`, no
-  server). The area also holds the section **Versions - .NET Framework installed**, which gives the .NET Framework version of each server: it used to be in the **System** area, and
-  only its place and its title changed (the data of the report, `SYSDOTNETVersion`, is the same). The area is absent when neither section has a row (en-US, fr-FR).
-- The short alert email lists the rows under **Versions**, with the server, the product and the check, and the detail. A `Verified` row is not listed: it has no
-  recommendation.
-- The cockpit follows a row from one run to the next by its **server, its check, its product and its target**: a build that changes in the detail stays the same item.
-  A `Verified` row is not an item to watch.
+The check has its own **Versions & support** area in the dashboard, with **one section for each product**. Each section is a line of the card, with its own number
+of OK and of alerts, and its own table of detail (the columns `Farm`, `Server`, `Product`, `Check`, `Target`, `Detail` and `Recommendation`), so that the card says at a
+glance which product is fine and which is not:
+
+| Product | Section key | Title in en-US | Title in fr-FR | What the section holds |
+|---|---|---|---|---|
+| `Windows Server` | `VersionWindowsServerStatus` | Versions - Windows Server | Versions - Windows Server | The rows about the Windows build of each server: its end of support and the CVE that its build fixes or not |
+| `SharePoint Server` | `VersionSharePointServerStatus` | Versions - SharePoint Server | Versions - SharePoint Server | The rows about the SharePoint build of each server: the support of its Public Update, and the CVE that its build fixes or not |
+| `.NET Framework` | `VersionDotNetFrameworkStatus` | Versions - .NET Framework | Versions - .NET Framework | The rows about .NET Framework: the CVE of its line, with the installed .NET version in the detail |
+| `Workflow Manager client` | `VersionWorkflowManagerStatus` | Versions - Workflow Manager | Versions - Workflow Manager | The rows about the SharePoint Workflow Manager client: its minimum version |
+| `Versions` | `VersionBaselineStatus` | Versions - Baseline and checks not done | Versions - Référentiel et contrôles non faits | What is about no product (see below) |
+
+The sections are shown in this order. The last one holds what is **about no product**: the baseline file (`BaselineStale`, and a baseline that cannot be read), the list of the
+servers of the farm that cannot be read (product `Versions`, no server), and a server whose versions cannot be read at all (`NotChecked`, product `Versions`). It also
+holds the rows of a **product that has no section yet**, so that nothing is ever lost. A section that has no row is not shown, and the area is absent when none of its sections
+has a row (en-US, fr-FR).
+
+- A failure counts as a failure and a warning as a warning, like the other checks, in the section of its product; a `Verified` row counts as healthy (an OK in the counts of the
+  dashboard, the email and the run history), so that a section that has only `Verified` rows is an OK line of the card.
+- The rows of the *.NET Framework* section also say the **installed .NET version**: `.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748
+  (baseline of 2026-12-09)`, and the row of a build that does not have the fix gives it too. The version is part of the row that judges the CVE: a server for which an exception
+  hides that row, or that the CVE does not judge (a .NET Framework older than 4.8, a file that cannot be read), has no version in this section.
+- The older table **Versions - .NET Framework installed (version baseline off)** (fr-FR: *Versions - .NET Framework installé (référentiel désactivé)*, the data of the report is
+  `SYSDOTNETVersion`) is **only read and shown when the version baseline does not give the version**: when `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE
+  is turned off (`Disabled = @('AdvisoryNotFixed')`, without regard to case). In any other case it is not collected: the servers are not asked twice. When it is shown, it sits in the same
+  **Versions & support** area, after the sections of the products. It used to be in the **System** area (*System - .NET Framework*).
+- The short alert email lists the rows under **Versions**, one area for all the sections, with the server, the product and the check, and the detail. A `Verified` row is not
+  listed: it has no recommendation.
+- The cockpit follows a row from one run to the next by its **identity**. In the four sections of a product the product is the section, so the identity is the **server, the check
+  and the target**: the item is named `APP1 / AdvisoryNotFixed / CVE-2026-142748`. In *Versions - Baseline and checks not done* it is the **server, the check, the product and the target**.
+  A build that changes in the detail stays the same item. A `Verified` row is not an item to watch, and the cockpit lists only what differs from the run before.
 - The journal of the runs records the **number** of exceptions (`VersionBaseline.Exceptions`), the two delays (`VersionBaseline.WarnBeforeEndDays`,
   `VersionBaseline.StaleAfterDays`) and the checks that are off (`VersionBaseline.<Check>`), never a server or a CVE.
 - `Test-SPSWeatherReadiness.ps1` has a line `Key 'VersionBaseline'` when the block exists (a `[WARN]` for each value that cannot be used), and a line
@@ -441,3 +465,26 @@ Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and the default is 
 - **.NET Framework 4.7.2 and older is not supported by SharePoint Server Subscription Edition**, which needs 4.8 or later. Its CVE are not judged (the baseline holds no
   fixed build for it): the server gets a `NotInBaseline` warning, not a clean result.
 - **A file that a CVE names must be in the folder `Microsoft.NET\Framework64\v4.0.30319`** of the Windows folder, and be named by its plain file name.
+
+## Adding a product
+
+This section is for the maintainer. The check is built so that a product that comes later is **an entry, a section and the code that reads and judges it**, and never a
+change of what already exists. **SQL Server** is planned for **3.10.0** (see [What it does not check yet](#what-it-does-not-check-yet)), and **applications** such as Notepad++,
+SQL Server Management Studio or Visual Studio Code come after it. No date is promised beyond that.
+
+The products are listed in **one place**, the private function `Get-SPSVersionBaselineProduct` (`src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineProduct.ps1`). Each entry
+has a `Key` (the name that the baseline file and the code use), a `Name` (the text of the `Product` column, which an exception names) and a `Section` (the key of its section in the
+report). The last entry, `Versions`, is what is about no product, and the fallback: a row whose product has no entry goes to its section. The public function
+`Get-SPSVersionBaselineSection` takes the rows of `Get-SPSVersionBaselineStatus` and **spreads them over the sections** of the registry, in the order of the card, and the entry
+script (`SPSWeather.ps1`) calls it to build the report. A row never leaves it: the sections hold as many rows as the check gave.
+
+To add a product:
+
+1. **Add its entry to the registry**, before `Versions`, which stays the last one.
+2. **Add its section to the report.** The key of the section (`Version<Product>Status`) has to be known everywhere that a section of the check is known: the Versions area of the
+   dashboard (`Export-SPSWeatherReport`), the short alert email (`ConvertTo-SPSWeatherEmailBody` and `Get-SPSWeatherEmailAreaMap`, in the **Versions** area), the identity of its
+   rows (`Get-SPSWeatherItemIdentity`: server, check and target, like the other product sections), the report that the entry script builds, and its **title in each language**
+   (`Section_<key>` in the `en-US` and `fr-FR` strings, which start with `Versions - `).
+3. **Add the code that reads and judges it.** The collector reads the facts of each server, without changing anything (`Get-SPSVersionBaselineFact`), the judge compares them with the
+   baseline (`Get-SPSVersionBaselineRow`, which takes the name of each product from the registry), and the baseline file and its loader get the data that the product needs.
+4. **Tell it.** The table of the sections above, the checks and the targets of this page, the `Product` that an exception can name, the change log, and the tests of the sections.
