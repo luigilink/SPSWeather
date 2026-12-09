@@ -19,6 +19,7 @@ $script:SPSWeatherIdentityColumns = @{
     IISDriftStatus           = @('Server', 'Check', 'Site')
     OfficeOnlineStatus       = @('Server', 'Check', 'Target')
     KerberosSpnStatus        = @('Check', 'WebApplication', 'Spn')
+    VersionBaselineStatus    = @('Server', 'Check', 'Product', 'Target')
     SYSEventViewerAppErrors  = @('Server', 'ID', 'Name', 'FindingKey')
     SYSDiskUsageStatus       = @('Server', 'DriveLetter')
     SYSLastRebootStatus      = @('Server')
@@ -124,7 +125,7 @@ function Get-SPSWeatherItemIdentity {
             if ($value) { [void]$detailParts.Add($value) }
         }
         # The recommendation of a drift row only depends on its check: what it reports is its Detail
-        elseif ($Section -eq 'IISDriftStatus' -or $Section -eq 'OfficeOnlineStatus' -or $Section -eq 'KerberosSpnStatus' -or $Section -eq 'SearchCrawlStatus') {
+        elseif ($Section -eq 'IISDriftStatus' -or $Section -eq 'OfficeOnlineStatus' -or $Section -eq 'KerberosSpnStatus' -or $Section -eq 'SearchCrawlStatus' -or $Section -eq 'VersionBaselineStatus') {
             $value = _prop $Row 'Detail'
             if ($value) { [void]$detailParts.Add($value) }
         }

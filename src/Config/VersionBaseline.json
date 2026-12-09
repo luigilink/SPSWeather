@@ -1,0 +1,331 @@
+{
+  "Notes": "Version baseline read by SPSWeather (see the wiki page Version-Baseline). Dates are the last day of support, as Microsoft publishes them. Add your own entries to VersionBaseline.custom.json, which an update never overwrites.",
+  "SchemaVersion": 1,
+  "UpdatedOn": "2026-12-09",
+  "Lifecycle": [
+    {
+      "Id": "WindowsServer2016",
+      "Product": "WindowsServer",
+      "Name": "Windows Server 2016",
+      "WindowsBuild": 14393,
+      "MainstreamEnd": "2022-01-11",
+      "ExtendedEnd": "2027-01-12",
+      "Source": "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2016"
+    },
+    {
+      "Id": "WindowsServer2019",
+      "Product": "WindowsServer",
+      "Name": "Windows Server 2019",
+      "WindowsBuild": 17763,
+      "MainstreamEnd": "2024-01-09",
+      "ExtendedEnd": "2029-01-09",
+      "Source": "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2019"
+    },
+    {
+      "Id": "WindowsServer2022",
+      "Product": "WindowsServer",
+      "Name": "Windows Server 2022",
+      "WindowsBuild": 20348,
+      "MainstreamEnd": "2026-10-13",
+      "ExtendedEnd": "2031-10-14",
+      "Source": "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2022"
+    },
+    {
+      "Id": "WindowsServer2025",
+      "Product": "WindowsServer",
+      "Name": "Windows Server 2025",
+      "WindowsBuild": 26100,
+      "MainstreamEnd": "2029-11-13",
+      "ExtendedEnd": "2034-11-14",
+      "Source": "https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2025"
+    }
+  ],
+  "Advisories": [
+    {
+      "Id": "CVE-2026-142748",
+      "Title": ".NET Framework Remote Code Execution Vulnerability",
+      "Severity": "Critical",
+      "Published": "2026-12-08",
+      "Product": "DotNetFramework",
+      "File": "System.Web.dll",
+      "Fixed": {
+        "4.8": "4.8.4813.0",
+        "4.8.1": "4.8.9366.0"
+      },
+      "Kb": {
+        "14393": {
+          "4.8": "5137295"
+        },
+        "17763": {
+          "4.8": "5137289"
+        },
+        "20348": {
+          "4.8": "5137287",
+          "4.8.1": "5137284"
+        },
+        "26100": {
+          "4.8.1": "5137282"
+        }
+      },
+      "Source": "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748"
+    }
+  ],
+  "SharePointBuilds": [
+    {
+      "Version": "16.0.20326.20440",
+      "Kb": "5002953",
+      "Released": "2026-12-08"
+    },
+    {
+      "Version": "16.0.20326.20278",
+      "Kb": "5002945",
+      "Released": "2026-11-10"
+    },
+    {
+      "Version": "16.0.20326.20190",
+      "Kb": "5002927",
+      "Released": "2026-10-13"
+    },
+    {
+      "Version": "16.0.20326.20136",
+      "Kb": "5002908",
+      "Released": "2026-09-08"
+    },
+    {
+      "Version": "16.0.19725.20522",
+      "Kb": "5002893",
+      "Released": "2026-08-11"
+    },
+    {
+      "Version": "16.0.19725.20434",
+      "Kb": "5002882",
+      "Released": "2026-07-14"
+    },
+    {
+      "Version": "16.0.19725.20384",
+      "Kb": "5002873",
+      "Released": "2026-06-09"
+    },
+    {
+      "Version": "16.0.19725.20280",
+      "Kb": "5002863",
+      "Released": "2026-05-12"
+    },
+    {
+      "Version": "16.0.19725.20210",
+      "Kb": "5002853",
+      "Released": "2026-04-14"
+    },
+    {
+      "Version": "16.0.19725.20076",
+      "Kb": "5002843",
+      "Released": "2026-03-10"
+    },
+    {
+      "Version": "16.0.19127.20518",
+      "Kb": "5002833",
+      "Released": "2026-02-10"
+    },
+    {
+      "Version": "16.0.19127.20442",
+      "Kb": "5002822",
+      "Released": "2026-01-13"
+    },
+    {
+      "Version": "16.0.19127.20378",
+      "Kb": "5002815",
+      "Released": "2025-12-09"
+    },
+    {
+      "Version": "16.0.19127.20338",
+      "Kb": "5002800",
+      "Released": "2025-11-11"
+    },
+    {
+      "Version": "16.0.19127.20262",
+      "Kb": "5002786",
+      "Released": "2025-10-14"
+    },
+    {
+      "Version": "16.0.19127.20100",
+      "Kb": "5002784",
+      "Released": "2025-09-09"
+    },
+    {
+      "Version": "16.0.18526.20518",
+      "Kb": "5002773",
+      "Released": "2025-08-12"
+    },
+    {
+      "Version": "16.0.18526.20508",
+      "Kb": "5002768",
+      "Released": "2025-07-21"
+    },
+    {
+      "Version": "16.0.18526.20424",
+      "Kb": "5002751",
+      "Released": "2025-07-08"
+    },
+    {
+      "Version": "16.0.18526.20396",
+      "Kb": "5002736",
+      "Released": "2025-06"
+    },
+    {
+      "Version": "16.0.18526.20286",
+      "Kb": "5002709",
+      "Released": "2025-05"
+    },
+    {
+      "Version": "16.0.18526.20172",
+      "Kb": "5002705",
+      "Released": "2025-04"
+    },
+    {
+      "Version": "16.0.18526.20080",
+      "Kb": "5002698",
+      "Released": "2025-03"
+    },
+    {
+      "Version": "16.0.17928.20396",
+      "Kb": "5002681",
+      "Released": "2025-02"
+    },
+    {
+      "Version": "16.0.17928.20356",
+      "Kb": "5002676",
+      "Released": "2025-01"
+    },
+    {
+      "Version": "16.0.17928.20290",
+      "Kb": "5002658",
+      "Released": "2024-12"
+    },
+    {
+      "Version": "16.0.17928.20238",
+      "Kb": "5002651",
+      "Released": "2024-11"
+    },
+    {
+      "Version": "16.0.17928.20162",
+      "Kb": "5002649",
+      "Released": "2024-10"
+    },
+    {
+      "Version": "16.0.17928.20086",
+      "Kb": "5002640",
+      "Released": "2024-09"
+    },
+    {
+      "Version": "16.0.17328.20510",
+      "Kb": "5002629",
+      "Released": "2024-08"
+    },
+    {
+      "Version": "16.0.17328.20424",
+      "Kb": "5002606",
+      "Released": "2024-07"
+    },
+    {
+      "Version": "16.0.17328.20362",
+      "Kb": "5002603",
+      "Released": "2024-06"
+    },
+    {
+      "Version": "16.0.17328.20292",
+      "Kb": "5002599",
+      "Released": "2024-05"
+    },
+    {
+      "Version": "16.0.17328.20246",
+      "Kb": "5002581",
+      "Released": "2024-04"
+    },
+    {
+      "Version": "16.0.17328.20136",
+      "Kb": "5002564",
+      "Released": "2024-03"
+    },
+    {
+      "Version": "16.0.16731.20526",
+      "Kb": "5002560",
+      "Released": "2024-02"
+    },
+    {
+      "Version": "16.0.16731.20462",
+      "Kb": "5002540",
+      "Released": "2024-01"
+    },
+    {
+      "Version": "16.0.16731.20402",
+      "Kb": "5002533",
+      "Released": "2023-12"
+    },
+    {
+      "Version": "16.0.16731.20350",
+      "Kb": "5002527",
+      "Released": "2023-11"
+    },
+    {
+      "Version": "16.0.16731.20252",
+      "Kb": "5002506",
+      "Released": "2023-10"
+    },
+    {
+      "Version": "16.0.16731.20180",
+      "Kb": "5002474",
+      "Released": "2023-09"
+    },
+    {
+      "Version": "16.0.16130.20684",
+      "Kb": "5002437",
+      "Released": "2023-08"
+    },
+    {
+      "Version": "16.0.16130.20642",
+      "Kb": "5002424",
+      "Released": "2023-07"
+    },
+    {
+      "Version": "16.0.16130.20548",
+      "Kb": "5002416",
+      "Released": "2023-06"
+    },
+    {
+      "Version": "16.0.16130.20420",
+      "Kb": "5002390",
+      "Released": "2023-05"
+    },
+    {
+      "Version": "16.0.16130.20314",
+      "Kb": "5002375",
+      "Released": "2023-04"
+    },
+    {
+      "Version": "16.0.16130.20206",
+      "Kb": "5002355",
+      "Released": "2023-03"
+    },
+    {
+      "Version": "16.0.15601.20478",
+      "Kb": "5002353",
+      "Released": "2023-02"
+    },
+    {
+      "Version": "16.0.15601.20418",
+      "Kb": "5002331",
+      "Released": "2023-01"
+    }
+  ],
+  "Minimums": [
+    {
+      "Id": "WorkflowManagerClient-KB5002799",
+      "Product": "WorkflowManagerClient",
+      "Minimum": "16.0.19127.20336",
+      "Kb": "5002799",
+      "Severity": "Warning",
+      "Reason": "The November 11, 2025 update fixes a bug that prevents workflows from loading correctly. The client must be updated on every server of the Workflow Manager farm and of the SharePoint farm.",
+      "Source": "https://support.microsoft.com/en-us/servicing/office/hotfix/sharepoint/november-11-2025-update-for-sharepoint-workflow-manager-kb5002799"
+    }
+  ]
+}

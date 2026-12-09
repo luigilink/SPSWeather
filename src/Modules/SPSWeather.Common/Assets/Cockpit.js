@@ -528,6 +528,7 @@
     if (name.indexOf('OfficeOnline.') === 0) return n0(v);
     if (name.indexOf('SearchCrawl.') === 0 && name !== 'SearchCrawl.StaleAfterDays') return n0(v);
     if (name.indexOf('KerberosSpn.') === 0) return n0(v);
+    if (name === 'VersionBaseline.Exceptions') return n0(v);
     if (name === 'SQLDiskFreeThresholdPercent') return pct(v, 0);
     if (name === 'EmailMaxItemsPerArea') return n0(v);
     return dayCount(v);

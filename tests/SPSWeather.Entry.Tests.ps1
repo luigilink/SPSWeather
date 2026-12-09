@@ -935,3 +935,86 @@ Describe 'Entry script Search crawl settings' {
         }
     }
 }
+
+Describe 'Entry script version baseline' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the VersionBaseline block once, before the run setting that records it, and shows the messages in the transcript' {
+        $setting = $entrySource.IndexOf('$versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('-SearchCrawlSetting $searchCrawlSetting -VersionBaselineSetting $versionBaselineSetting')
+        $setting | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $setting
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherVersionBaselineSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$versionBaselineMessage in \$versionBaselineSetting\.Messages\) \{ Write-Warning -Message \$versionBaselineMessage \}'
+    }
+
+    It 'records the messages of the VersionBaseline block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$versionBaselineMessage in \$versionBaselineSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather version baseline configuration: \$versionBaselineMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    It 'adds the section to the report, with its table started empty' {
+        $entrySource | Should -Match '\$tbVersionBaselineStatus = @\(\)'
+        $entrySource | Should -Match 'VersionBaselineStatus\s+= \$tbVersionBaselineStatus'
+    }
+
+    Context 'the block that checks the versions against the baseline' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''VersionBaselineStatus''\)\)\) \{.*?-ConfigFolder \$pathConfigFolder\s*\r?\n\s*\})')
+            $script:baselineBlock = $match.Groups[1].Value
+            function script:Invoke-BaselineBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList); Output = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $spServers = @('APP1', 'WFE1'); $versionBaselineSetting = 'setting'; $pathConfigFolder = 'C:\SPSWeather\Config'
+                    $tbVersionBaselineStatus = @('already')
+                    function Write-Output { param($InputObject) [void]$captured.Output.Add($InputObject) }
+                    function Get-SPSVersionBaselineStatus {
+                        param($Server, $InstallAccount, $Farm, $Servers, $Setting, $ConfigFolder)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Servers = $Servers; Setting = $Setting; ConfigFolder = $ConfigFolder })
+                        [PSCustomObject]@{ Check = 'AdvisoryNotFixed' }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbVersionBaselineStatus
+                } $Exclusions $baselineBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls); Output = @($captured.Output) }
+            }
+        }
+
+        It 'finds the block, in the part of the run that has the servers of the farm' {
+            $baselineBlock | Should -Match 'Get-SPSVersionBaselineStatus -Server \$spTargetServer'
+            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
+            $inside | Should -BeGreaterThan 0
+            $entrySource.IndexOf($baselineBlock) | Should -BeGreaterThan $inside
+            $entrySource.IndexOf($baselineBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+        }
+
+        It 'calls the collector once for the farm, with the servers, the resolved setting and the Config folder, and adds the rows to the table' {
+            $r = Invoke-BaselineBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            @($r.Calls[0].Servers) | Should -Be @('APP1', 'WFE1')
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Calls[0].ConfigFolder | Should -Be 'C:\SPSWeather\Config'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].Check | Should -Be 'AdvisoryNotFixed'
+        }
+
+        It 'tells in the transcript that it checks the versions against the baseline' {
+            (Invoke-BaselineBlock).Output | Should -Contain 'Checking the versions of the servers against the version baseline'
+            (Invoke-BaselineBlock -Exclusions @('VersionBaselineStatus')).Output | Should -Not -Contain 'Checking the versions of the servers against the version baseline'
+        }
+
+        It 'does nothing when VersionBaselineStatus is excluded, and is not turned off by the other exclusions' {
+            $off = Invoke-BaselineBlock -Exclusions @('VersionBaselineStatus')
+            $off.Calls.Count | Should -Be 0
+            $off.Rows.Count | Should -Be 1
+            (Invoke-BaselineBlock -Exclusions @('LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'SearchCrawlStatus')).Calls.Count | Should -Be 1
+        }
+    }
+}

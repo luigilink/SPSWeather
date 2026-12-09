@@ -169,6 +169,7 @@ $tbIISSiteCertStatus = @()
 $tbIISDriftStatus = @()
 $tbOfficeOnlineStatus = @()
 $tbKerberosSpnStatus = @()
+$tbVersionBaselineStatus = @()
 $tbSYSEventViewerAppErrors = @()
 $tbSYSLastRebootStatus = @()
 $tbSYSDOTNETVersion = @()
@@ -276,7 +277,8 @@ else {
         $officeOnlineSetting = Get-SPSWeatherOfficeOnlineSetting -Config $envCfg
         $searchCrawlSetting = Get-SPSWeatherSearchCrawlSetting -Config $envCfg
         $kerberosSpnSetting = Get-SPSWeatherKerberosSpnSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting
+        $versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting -VersionBaselineSetting $versionBaselineSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
         foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
@@ -284,6 +286,7 @@ else {
         foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) { Write-Warning -Message $officeOnlineMessage }
         foreach ($searchCrawlMessage in $searchCrawlSetting.Messages) { Write-Warning -Message $searchCrawlMessage }
         foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) { Write-Warning -Message $kerberosSpnMessage }
+        foreach ($versionBaselineMessage in $versionBaselineSetting.Messages) { Write-Warning -Message $versionBaselineMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
         $sqlDiskThreshold = $runSetting.Value.SQLDiskFreeThresholdPercent
@@ -329,6 +332,9 @@ else {
         }
         foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather Kerberos SPN configuration: $kerberosSpnMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($versionBaselineMessage in $versionBaselineSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather version baseline configuration: $versionBaselineMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($cockpitMessage in $cockpitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather cockpit configuration: $cockpitMessage" -EntryType 'Warning' -EventID 2001
@@ -508,6 +514,17 @@ else {
                         -Setting $kerberosSpnSetting
                 }
 
+                # The versions the servers run against the version baseline file: the end of support, the CVE that a build does not fix, a minimum version (read-only)
+                if (-not($ExclusionRules.Contains('VersionBaselineStatus'))) {
+                    Write-Output 'Checking the versions of the servers against the version baseline'
+                    $tbVersionBaselineStatus += Get-SPSVersionBaselineStatus -Server $spTargetServer `
+                        -InstallAccount $ADM `
+                        -Farm "$($spFarm.Name)" `
+                        -Servers $spServers `
+                        -Setting $versionBaselineSetting `
+                        -ConfigFolder $pathConfigFolder
+                }
+
                 # Get Last Reboot Status
                 Write-Output 'Getting Last Reboot Status for Each SharePoint Server'
                 $tbSYSLastRebootStatus += Get-SYSLastRebootStatus -Server $spTargetServer `
@@ -607,6 +624,7 @@ else {
             IISDriftStatus           = $tbIISDriftStatus
             OfficeOnlineStatus       = $tbOfficeOnlineStatus
             KerberosSpnStatus        = $tbKerberosSpnStatus
+            VersionBaselineStatus    = $tbVersionBaselineStatus
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
             SYSLastRebootStatus      = $tbSYSLastRebootStatus

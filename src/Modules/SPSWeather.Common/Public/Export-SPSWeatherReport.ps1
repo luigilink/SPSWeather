@@ -142,6 +142,7 @@
         [PSCustomObject]@{ Id = 'IIS'; Icon = '&#128421;'; Sections = @('IISApplicationPoolStatus', 'IISWorkerProcessStatus', 'IISWebSiteCertStatus', 'IISDriftStatus') }
         [PSCustomObject]@{ Id = 'OfficeOnline'; Icon = '&#128196;'; Sections = @('OfficeOnlineStatus') }
         [PSCustomObject]@{ Id = 'Kerberos'; Icon = '&#128273;'; Sections = @('KerberosSpnStatus') }
+        [PSCustomObject]@{ Id = 'Versions'; Icon = '&#128230;'; Sections = @('VersionBaselineStatus') }
         [PSCustomObject]@{ Id = 'System'; Icon = '&#129513;'; Sections = @('SYSDiskUsageStatus', 'SYSLastRebootStatus', 'SYSDOTNETVersion', 'SYSEventViewerAppErrors') }
         [PSCustomObject]@{ Id = 'SQL'; Icon = '&#128451;'; Sections = @('SPSContentDBStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus', 'SQLAvailabilityStatus', 'SQLAliasStatus') }
         [PSCustomObject]@{ Id = 'Limits'; Icon = '&#128207;'; Sections = @('SPSLimitStatus') }

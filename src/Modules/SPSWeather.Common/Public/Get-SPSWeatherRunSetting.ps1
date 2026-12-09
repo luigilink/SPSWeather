@@ -46,6 +46,11 @@
         record (KerberosSpn.Exceptions, KerberosSpn.MaxQueries, never an SPN, a web application or an account), and the checks that are turned
         off join the excluded names (KerberosSpn.<Check>). Without it the record has none of them.
 
+        .PARAMETER VersionBaselineSetting
+        The result of Get-SPSWeatherVersionBaselineSetting. The number of its exceptions and its two delays join the thresholds of the record
+        (VersionBaseline.Exceptions, VersionBaseline.WarnBeforeEndDays, VersionBaseline.StaleAfterDays, never a server or a CVE), and the checks
+        that are turned off join the excluded names (VersionBaseline.<Check>). Without it the record has none of them.
+
         .EXAMPLE
         $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile
     #>
@@ -85,7 +90,11 @@
 
         [Parameter()]
         [AllowNull()]
-        $KerberosSpnSetting
+        $KerberosSpnSetting,
+
+        [Parameter()]
+        [AllowNull()]
+        $VersionBaselineSetting
     )
 
     $definitions = @(
@@ -100,7 +109,7 @@
     $knownExclusions = @(
         'None', 'APIHttpStatus', 'SPSiteHttpStatus', 'EvtViewerStatus', 'IISW3WPStatus', 'HealthStatus', 'WSPStatus',
         'FailedTimerJob', 'TimerServiceStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus',
-        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'SearchCrawlStatus'
+        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'SearchCrawlStatus', 'VersionBaselineStatus'
     )
 
     $messages = New-Object -TypeName System.Collections.ArrayList
@@ -181,6 +190,11 @@
     if ($null -ne $KerberosSpnSetting -and $null -ne $KerberosSpnSetting.Record) {
         foreach ($property in $KerberosSpnSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
         foreach ($off in @($KerberosSpnSetting.Record.disabled)) { [void]$names.Add("$off") }
+    }
+
+    if ($null -ne $VersionBaselineSetting -and $null -ne $VersionBaselineSetting.Record) {
+        foreach ($property in $VersionBaselineSetting.Record.thresholds.PSObject.Properties) { $thresholds[$property.Name] = $property.Value }
+        foreach ($off in @($VersionBaselineSetting.Record.disabled)) { [void]$names.Add("$off") }
     }
 
     return [PSCustomObject]@{

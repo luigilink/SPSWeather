@@ -12,6 +12,7 @@
 - [📄 Office Online Server](Office-Online)
 - [🔍 Search crawl settings](Search-Crawl)
 - [🔑 Kerberos SPNs](Kerberos-Spn)
+- [⏳ Version baseline](Version-Baseline)
 - [📊 Dashboard](Dashboard)
 - [🗂 Cockpit data](Cockpit-Data)
 - [🧭 Cockpit page](Cockpit-Page)

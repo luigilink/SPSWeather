@@ -85,7 +85,7 @@ Describe 'Documentation of the Search crawl settings check' {
 
     It 'documents SearchCrawlStatus where the other exclusions are listed' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $example | Should -Match 'OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus\.'
+        $example | Should -Match 'OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus, VersionBaselineStatus\.'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '`SearchCrawlStatus`'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw) | Should -Match '`SearchCrawlStatus`'
         $wiki | Should -Match '`SearchCrawlStatus`'

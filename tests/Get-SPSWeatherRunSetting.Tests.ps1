@@ -283,3 +283,91 @@ Describe 'Get-SPSWeatherRunSetting with the limits' {
         (ConvertTo-Json -InputObject $r.Record -Depth 6) | Should -Not -Match 'secret'
     }
 }
+
+Describe 'Get-SPSWeatherRunSetting with the version baseline' {
+    BeforeAll {
+        $script:config = @{ SQLBackupMaxAgeDays = 8; ExclusionRules = @('WSPStatus') }
+        $script:noBaseline = Get-SPSWeatherRunSetting -Config $config -ConfigFile 'C:\x\conf.psd1'
+    }
+
+    It 'gives the same record as before the version baseline when no setting is given, or when it is null' {
+        $null1 = Get-SPSWeatherRunSetting -Config $config -ConfigFile 'C:\x\conf.psd1' -VersionBaselineSetting $null
+        (ConvertTo-Json -InputObject $null1.Record -Depth 6) | Should -Be (ConvertTo-Json -InputObject $noBaseline.Record -Depth 6)
+        @($noBaseline.Record.thresholds.PSObject.Properties.Name | Where-Object { $_ -like 'VersionBaseline.*' }).Count | Should -Be 0
+        @($noBaseline.Record.exclusionRules | Where-Object { $_ -like 'VersionBaseline.*' }).Count | Should -Be 0
+    }
+
+    It 'adds the number of exceptions and the two delays, with their source, next to the others, and leaves the others as they were' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ WarnBeforeEndDays = 30 } }
+        $r = Get-SPSWeatherRunSetting -Config @{ SQLBackupMaxAgeDays = 8 } -VersionBaselineSetting $setting
+        $r.Record.thresholds.'VersionBaseline.WarnBeforeEndDays'.value | Should -Be 30
+        $r.Record.thresholds.'VersionBaseline.WarnBeforeEndDays'.source | Should -Be 'config'
+        $r.Record.thresholds.'VersionBaseline.StaleAfterDays'.value | Should -Be 60
+        $r.Record.thresholds.'VersionBaseline.StaleAfterDays'.source | Should -Be 'default'
+        $r.Record.thresholds.'VersionBaseline.Exceptions'.value | Should -Be 0
+        $r.Record.thresholds.'VersionBaseline.Exceptions'.source | Should -Be 'default'
+        $r.Record.thresholds.SQLBackupMaxAgeDays.value | Should -Be 8
+        $r.Value.PSObject.Properties.Name | Should -Not -Contain 'VersionBaseline.WarnBeforeEndDays'
+    }
+
+    It 'records the defaults of the two delays, 90 and 60 days, for an empty VersionBaseline block' {
+        $r = Get-SPSWeatherRunSetting -Config @{} -VersionBaselineSetting (Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{} })
+        $r.Record.thresholds.'VersionBaseline.WarnBeforeEndDays'.value | Should -Be 90
+        $r.Record.thresholds.'VersionBaseline.WarnBeforeEndDays'.source | Should -Be 'default'
+        $r.Record.thresholds.'VersionBaseline.StaleAfterDays'.value | Should -Be 60
+        $r.Record.thresholds.'VersionBaseline.StaleAfterDays'.source | Should -Be 'default'
+    }
+
+    It 'records the checks that are turned off among the excluded names, after the exclusions of the configuration, and the VersionBaselineStatus exclusion' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @('BaselineStale', 'LifecycleEnding') } }
+        $r = Get-SPSWeatherRunSetting -Config @{ ExclusionRules = @('VersionBaselineStatus', 'WSPStatus') } -VersionBaselineSetting $setting
+        $r.Record.exclusionRules | Should -Contain 'VersionBaseline.BaselineStale'
+        $r.Record.exclusionRules | Should -Contain 'VersionBaseline.LifecycleEnding'
+        $r.Record.exclusionRules | Should -Contain 'VersionBaselineStatus'
+        $r.Record.exclusionRules | Should -Contain 'WSPStatus'
+        @($r.Messages).Count | Should -Be 0
+    }
+
+    It 'knows VersionBaselineStatus as the name of a check that the entry script tests, and records no name it does not know' {
+        $r = Get-SPSWeatherRunSetting -Config @{ ExclusionRules = @('VersionBaselineStatus', 'VersionBaselineStatusTypo') }
+        $r.Record.exclusionRules | Should -Contain 'VersionBaselineStatus'
+        $r.Record.exclusionRules | Should -Not -Contain 'VersionBaselineStatusTypo'
+        @($noBaseline.Record.exclusionRules) | Should -Not -Contain 'VersionBaselineStatus'
+    }
+
+    It 'records how many exceptions the VersionBaseline block holds, so that two configurations that differ only there do not give the same record' {
+        $none = Get-SPSWeatherRunSetting -Config @{} -VersionBaselineSetting (Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{} })
+        $two = Get-SPSWeatherRunSetting -Config @{} -VersionBaselineSetting (Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = @(
+                        @{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Reason = 'ESU' }
+                        @{ Check = 'AdvisoryNotFixed'; Target = 'CVE-2026-142748'; Reason = 'accepted' }) } })
+        $none.Record.thresholds.'VersionBaseline.Exceptions'.value | Should -Be 0
+        $none.Record.thresholds.'VersionBaseline.Exceptions'.source | Should -Be 'default'
+        $two.Record.thresholds.'VersionBaseline.Exceptions'.value | Should -Be 2
+        $two.Record.thresholds.'VersionBaseline.Exceptions'.source | Should -Be 'config'
+        (ConvertTo-Json -InputObject $none.Record -Depth 6) | Should -Not -Be (ConvertTo-Json -InputObject $two.Record -Depth 6)
+    }
+
+    It 'counts only the exceptions that are valid' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Reason = 'ESU' }, 'bad') } }
+        (Get-SPSWeatherRunSetting -Config @{} -VersionBaselineSetting $setting).Record.thresholds.'VersionBaseline.Exceptions'.value | Should -Be 1
+    }
+
+    It 'never lets a server, a target, a reason or the minimum severity of an exception reach the record' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ MinSeverity = 'Important'; Exceptions = @(@{ Check = 'AdvisoryNotFixed'; Target = 'CVE-2026-secret'; Server = 'SECRETSRV01'; Reason = 'secret reason' }) } }
+        $r = Get-SPSWeatherRunSetting -Config @{} -VersionBaselineSetting $setting
+        $json = ConvertTo-Json -InputObject $r.Record -Depth 6
+        $json | Should -Not -Match 'secret'
+        $json | Should -Not -Match 'SECRETSRV01'
+        $json | Should -Not -Match 'MinSeverity|Important'
+    }
+
+    It 'keeps the record of the other checks when several settings are given together' {
+        $limit = Get-SPSWeatherLimitSetting -Config @{ Limits = @{ Disabled = @('ManagedPaths') } }
+        $versions = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @('NotInBaseline') } }
+        $r = Get-SPSWeatherRunSetting -Config @{} -LimitSetting $limit -VersionBaselineSetting $versions
+        $r.Record.exclusionRules | Should -Contain 'Limits.ManagedPaths'
+        $r.Record.exclusionRules | Should -Contain 'VersionBaseline.NotInBaseline'
+        $r.Record.thresholds.'Limits.Exceptions'.value | Should -Be 0
+        $r.Record.thresholds.'VersionBaseline.Exceptions'.value | Should -Be 0
+    }
+}

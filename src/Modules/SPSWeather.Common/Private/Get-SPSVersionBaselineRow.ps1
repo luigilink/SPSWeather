@@ -1,0 +1,411 @@
+﻿function Get-SPSVersionBaselineRow {
+    <#
+        .SYNOPSIS
+        Judges the versions that the servers of a farm run against the version baseline, and returns the rows of the version baseline section.
+
+        .DESCRIPTION
+        Pure: it reads nothing and changes nothing, so every check is tested without a farm. The facts come from Get-SPSVersionBaselineFact
+        and the baseline from Get-SPSVersionBaselineData. A farm with no server gives no row.
+
+        The checks (see the wiki page Version-Baseline):
+        LifecycleEnded (failure): Windows Server is past the end of its extended support.
+        LifecycleEnding (warning): the end of the extended support is within WarnBeforeEndDays days.
+        AdvisoryNotFixed (failure for a Critical CVE, warning below): the build is under the build that fixes a CVE of the baseline. The
+        build is compared with the fixed build of its own line (.NET Framework 4.8 or 4.8.1), never as a raw number across the lines.
+        BuildOutOfSupport (failure): the SharePoint Server Subscription Edition build is past the end of support of its Public Update.
+        BuildSupportEnding (warning): that end is within WarnBeforeEndDays days.
+        BelowMinimum (the severity of the entry): a component is under the minimum version of the baseline.
+        NotInBaseline (warning): the baseline has no entry for the Windows build of a server.
+        BaselineStale (warning): the baseline file is older than StaleAfterDays days.
+        NotChecked (warning): a version could not be read, or the baseline could not be read. The check was not done: that is neither a
+        problem found nor a clean result, and it cannot be turned off.
+
+        What is fine is said, and only what was judged: a Verified row says that the servers listed are in line with the baseline of its
+        date. A check that is turned off, a finding that an exception hides and a version that was not read are never said to be fine.
+        The servers that have the same statement share one Verified row.
+
+        Every row has the same columns (Farm, Server, Product, Check, Target, Detail, Recommendation, IsInfo). The rows are sorted by
+        severity, then by check, server, product and target.
+
+        .PARAMETER Farm
+        Farm label written in the Farm column.
+
+        .PARAMETER Setting
+        The result of Get-SPSWeatherVersionBaselineSetting.
+
+        .PARAMETER Baseline
+        The Baseline of Get-SPSVersionBaselineData.
+
+        .PARAMETER Fact
+        The result of Get-SPSVersionBaselineFact: one fact per server.
+
+        .PARAMETER BaselineError
+        What went wrong when the baseline could not be read: one NotChecked row, nothing else.
+
+        .PARAMETER Now
+        The date used to age a version.
+
+        .EXAMPLE
+        Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $setting -Baseline $data.Baseline -Fact $facts
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Object[]])]
+    param
+    (
+        [Parameter(Mandatory = $true)]
+        [System.String]
+        $Farm,
+
+        [Parameter(Mandatory = $true)]
+        [AllowNull()]
+        $Setting,
+
+        [Parameter()]
+        [AllowNull()]
+        $Baseline,
+
+        [Parameter()]
+        [AllowNull()]
+        $Fact,
+
+        [Parameter()]
+        [System.String]
+        $BaselineError = '',
+
+        [Parameter()]
+        [System.DateTime]
+        $Now = (Get-Date)
+    )
+
+    if ($null -eq $Setting) { $Setting = Get-SPSWeatherVersionBaselineSetting -Config $null }
+    $disabled = @($Setting.Disabled)
+    $exceptions = @($Setting.Exceptions | Where-Object -FilterScript { $null -ne $_ })
+    $warnDays = [int]$Setting.WarnBeforeEndDays
+    $staleDays = [int]$Setting.StaleAfterDays
+    $ranks = @{ Critical = 4; Important = 3; Moderate = 2; Low = 1 }
+    $minRank = $ranks["$($Setting.MinSeverity)"]
+    if (-not $minRank) { $minRank = 4 }
+    $today = $Now.Date
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $names = @{ WindowsServer = 'Windows Server'; DotNetFramework = '.NET Framework'; SharePointServer = 'SharePoint Server'; WorkflowManagerClient = 'Workflow Manager client'; Versions = 'Versions' }
+    $unreadAdvice = 'This is not a finding about the server. Check that the account of the run can read it (remote session, registry and files); the check is done again at the next run.'
+
+    function Get-Value {
+        param($Object, [string]$Name)
+        if ($null -eq $Object -or $null -eq $Object.PSObject) { return $null }
+        $property = $Object.PSObject.Properties[$Name]
+        if ($null -eq $property) { return $null }
+        return $property.Value
+    }
+    function Format-Day { param([System.DateTime]$Date) return $Date.ToString('yyyy-MM-dd', $invariant) }
+    function Format-Month { param([System.DateTime]$Date) return $Date.ToString('MMMM yyyy', $invariant) }
+    function Format-DaysLeft {
+        param([System.DateTime]$End)
+        $left = [int]($End.Date - $today).TotalDays
+        return "$left day$(if ($left -ne 1) { 's' }) from now"
+    }
+    # Versions are compared on four components: 20348.5870 and 20348.5870.0.0 are the same build
+    function ConvertTo-Comparable {
+        param($Raw)
+        $version = $null
+        if ($Raw -isnot [System.String] -or -not [System.Version]::TryParse($Raw.Trim(), [ref]$version)) { return $null }
+        return New-Object -TypeName System.Version -ArgumentList $version.Major, ([System.Math]::Max($version.Minor, 0)), ([System.Math]::Max($version.Build, 0)), ([System.Math]::Max($version.Revision, 0))
+    }
+    function Test-Enabled { param([string]$Check) return ($disabled -notcontains $Check) }
+    function Get-ShortName { param([string]$Name) $index = $Name.IndexOf('.'); if ($index -gt 0) { return $Name.Substring(0, $index) } return $Name }
+    function Test-Excepted {
+        param([string]$Check, [string]$Target, [string]$Product, [string]$Server)
+        foreach ($exception in $exceptions) {
+            if ($exception.Check -ine $Check) { continue }
+            if ($exception.Target.Length -gt 0 -and $exception.Target -ine $Target) { continue }
+            if ($exception.Product.Length -gt 0 -and $exception.Product -ine $Product) { continue }
+            if ($exception.Server.Length -gt 0 -and (Get-ShortName -Name $exception.Server) -ine (Get-ShortName -Name $Server)) { continue }
+            return $true
+        }
+        return $false
+    }
+
+    $findings = New-Object -TypeName System.Collections.ArrayList
+    $claims = New-Object -TypeName System.Collections.ArrayList
+    function Add-Finding {
+        param([string]$Server, [string]$Product, [string]$Check, [string]$Target, [string]$Severity, [string]$Detail, [string]$Recommendation)
+        if (-not (Test-Enabled -Check $Check)) { return }
+        if (Test-Excepted -Check $Check -Target $Target -Product $names[$Product] -Server $Server) { return }
+        [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = $Check; Target = $Target; Severity = $Severity; Detail = $Detail; Recommendation = $Recommendation })
+    }
+    function Add-NotChecked {
+        param([string]$Server, [string]$Product, [string]$Detail)
+        [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = 'NotChecked'; Target = ''; Severity = 'warn'; Detail = "$Detail`: the check was not done."; Recommendation = $unreadAdvice })
+    }
+    function Get-AdvisorySeverity { param($Advisory) if ("$($Advisory.Severity)" -ieq 'Critical') { return 'fail' } return 'warn' }
+    function Get-AdvisoryText {
+        param($Advisory)
+        $title = if ($Advisory.Title) { ": $($Advisory.Title)" } else { '' }
+        return "$($Advisory.Id) ($($Advisory.Severity))$title"
+    }
+    # The KB of an advisory: under the Windows build for Windows and for .NET Framework (then under the line), under SE for SharePoint
+    function Get-AdvisoryAdvice {
+        param($Advisory, [string]$KbKey, [string]$Line)
+        $kb = ''
+        $found = if ($null -ne $Advisory.Kb -and $Advisory.Kb.Contains($KbKey)) { $Advisory.Kb[$KbKey] } else { $null }
+        if ($found -is [System.String]) { $kb = $found.Trim() }
+        elseif ($null -ne $found -and $Line -and $found -is [System.Collections.IDictionary] -and $found.Contains($Line)) { $kb = "$($found[$Line])" }
+        $what = if ($kb) { "the update KB$kb" } else { "the update that fixes $($Advisory.Id) for this version" }
+        $source = if ($Advisory.Source) { " See $($Advisory.Source)." } else { '' }
+        return "Install $what, then restart the server (or at least recycle the IIS application pools if the restart is not needed).$source SPSWeather never installs an update."
+    }
+    function Get-FixedFor {
+        param($Advisory, [string]$Line)
+        if ($null -eq $Advisory.Fixed -or -not $Advisory.Fixed.Contains($Line)) { return $null }
+        return (ConvertTo-Comparable -Raw "$($Advisory.Fixed[$Line])")
+    }
+    function Test-Included { param($Advisory) $rank = $ranks["$($Advisory.Severity)"]; return ($rank -ge $minRank) }
+
+    $baselineDate = if ($null -ne $Baseline) { Get-Value -Object $Baseline -Name 'UpdatedOn' } else { $null }
+    $suffix = if ($baselineDate -is [System.DateTime]) { " (baseline of $(Format-Day -Date $baselineDate))" } else { '' }
+
+    if ($BaselineError) {
+        return @([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                Server         = ''
+                Product        = $names['Versions']
+                Check          = 'NotChecked'
+                Target         = ''
+                Detail         = "The version baseline could not be read ($BaselineError): the check was not done."
+                Recommendation = 'This is not a finding about the servers. The baseline is the file VersionBaseline.json of the Config folder, shipped with SPSWeather: restore it from the package, or check the file VersionBaseline.custom.json that you added.'
+                IsInfo         = $true
+            })
+    }
+    if ($null -eq $Baseline) { return @() }
+
+    $facts = @($Fact | Where-Object -FilterScript { $null -ne $_ })
+    if ($facts.Count -eq 0) { return @() }
+
+    $lifecycle = @(Get-Value -Object $Baseline -Name 'Lifecycle')
+    $advisories = @(Get-Value -Object $Baseline -Name 'Advisories' | Where-Object -FilterScript { $null -ne $_ })
+    $builds = @(Get-Value -Object $Baseline -Name 'SharePointBuilds' | Where-Object -FilterScript { $null -ne $_ } | Sort-Object -Property { ConvertTo-Comparable -Raw "$($_.Version)" })
+    $minimums = @(Get-Value -Object $Baseline -Name 'Minimums' | Where-Object -FilterScript { $null -ne $_ })
+
+    foreach ($serverFact in $facts) {
+        $server = "$(Get-Value -Object $serverFact -Name 'Server')".Trim()
+        $readError = "$(Get-Value -Object $serverFact -Name 'Error')".Trim()
+        if ($readError) {
+            Add-NotChecked -Server $server -Product 'Versions' -Detail "The versions of this server could not be read ($readError)"
+            continue
+        }
+        $parts = @{}
+        function Add-Part {
+            param([string]$Product, [string]$Sentence)
+            if (-not $parts.ContainsKey($Product)) { $parts[$Product] = New-Object -TypeName System.Collections.ArrayList }
+            [void]$parts[$Product].Add($Sentence)
+        }
+
+        # Windows Server: the end of support, and the CVE that the build of Windows fixes or not
+        $osBuild = 0
+        [void][int]::TryParse("$(Get-Value -Object $serverFact -Name 'OsBuild')", [ref]$osBuild)
+        $ubr = -1
+        [void][int]::TryParse("$(Get-Value -Object $serverFact -Name 'OsUbr')", [ref]$ubr)
+        $osName = "$(Get-Value -Object $serverFact -Name 'OsName')".Trim()
+        if ($osBuild -le 0) { Add-NotChecked -Server $server -Product 'WindowsServer' -Detail 'The Windows version of this server could not be read' }
+        elseif (-not $osName -or $osName -match '^Windows Server') {
+            $entry = @($lifecycle | Where-Object -FilterScript { $_.WindowsBuild -eq $osBuild })[0]
+            if ($null -eq $entry) {
+                Add-Finding -Server $server -Product 'WindowsServer' -Check 'NotInBaseline' -Target "build $osBuild" -Severity 'warn' `
+                    -Detail "The baseline has no lifecycle entry for Windows build $osBuild ($osName): its end of support is not judged." `
+                    -Recommendation 'Add an entry for it to VersionBaseline.custom.json, or update SPSWeather (a new version of Windows Server needs an entry in the baseline).'
+            }
+            else {
+                $end = ([System.DateTime]$entry.ExtendedEnd).Date
+                $source = if ($entry.Source) { " See $($entry.Source)." } else { '' }
+                if ($today -gt $end) {
+                    Add-Finding -Server $server -Product 'WindowsServer' -Check 'LifecycleEnded' -Target $entry.Id -Severity 'fail' `
+                        -Detail "$($entry.Name) reached the end of its extended support on $(Format-Day -Date $end): Microsoft no longer releases security updates for it." `
+                        -Recommendation "Move this server to a supported version of Windows Server. If an Extended Security Update subscription covers it, add an exception for it in VersionBaseline.Exceptions.$source SPSWeather never changes a server."
+                }
+                elseif (($end - $today).TotalDays -le $warnDays) {
+                    Add-Finding -Server $server -Product 'WindowsServer' -Check 'LifecycleEnding' -Target $entry.Id -Severity 'warn' `
+                        -Detail "$($entry.Name) reaches the end of its extended support on $(Format-Day -Date $end) ($(Format-DaysLeft -End $end))." `
+                        -Recommendation "Plan the move of this server to a supported version of Windows Server before that date.$source"
+                }
+                elseif ((Test-Enabled -Check 'LifecycleEnded') -and (Test-Enabled -Check 'LifecycleEnding') -and -not (Test-Excepted -Check 'LifecycleEnded' -Target $entry.Id -Product $names['WindowsServer'] -Server $server) -and -not (Test-Excepted -Check 'LifecycleEnding' -Target $entry.Id -Product $names['WindowsServer'] -Server $server)) {
+                    $mainstream = if ($today -gt ([System.DateTime]$entry.MainstreamEnd).Date) { "; mainstream support ended on $(Format-Day -Date $entry.MainstreamEnd)" } else { '' }
+                    Add-Part -Product 'WindowsServer' -Sentence "$($entry.Name) is supported until $(Format-Day -Date $end)$mainstream"
+                }
+            }
+
+            foreach ($advisory in @($advisories | Where-Object -FilterScript { $_.Product -eq 'WindowsServer' -and (Test-Included -Advisory $_) })) {
+                if (-not (Test-Enabled -Check 'AdvisoryNotFixed')) { break }
+                $fixed = Get-FixedFor -Advisory $advisory -Line "$osBuild"
+                if ($null -eq $fixed) { continue }
+                if ($ubr -lt 0) { Add-NotChecked -Server $server -Product 'WindowsServer' -Detail 'The revision of the Windows build of this server could not be read'; break }
+                $installed = ConvertTo-Comparable -Raw "$osBuild.$ubr"
+                if ($installed -lt $fixed) {
+                    Add-Finding -Server $server -Product 'WindowsServer' -Check 'AdvisoryNotFixed' -Target $advisory.Id -Severity (Get-AdvisorySeverity -Advisory $advisory) `
+                        -Detail "$(Get-AdvisoryText -Advisory $advisory). Windows build $osBuild.$ubr is under the build that fixes it, $($advisory.Fixed["$osBuild"])." `
+                        -Recommendation (Get-AdvisoryAdvice -Advisory $advisory -KbKey "$osBuild" -Line '')
+                }
+                elseif (-not (Test-Excepted -Check 'AdvisoryNotFixed' -Target $advisory.Id -Product $names['WindowsServer'] -Server $server)) {
+                    Add-Part -Product 'WindowsServer' -Sentence "build $osBuild.$ubr has the fix for $($advisory.Id)"
+                }
+            }
+        }
+
+        # .NET Framework: the CVE, on the line of the installed version (4.8 or 4.8.1) and on the file that the fix changes
+        $release = 0
+        [void][int]::TryParse("$(Get-Value -Object $serverFact -Name 'DotNetRelease')", [ref]$release)
+        $dotNetFiles = @(Get-Value -Object $serverFact -Name 'DotNetFiles' | Where-Object -FilterScript { $null -ne $_ })
+        if ($release -le 0) { Add-NotChecked -Server $server -Product 'DotNetFramework' -Detail 'The .NET Framework version of this server could not be read' }
+        else {
+            $line = if ($release -ge 533320) { '4.8.1' } elseif ($release -ge 528040) { '4.8' } else { '' }
+            $dotNetAdvisories = @($advisories | Where-Object -FilterScript { $_.Product -eq 'DotNetFramework' -and (Test-Included -Advisory $_) })
+            if (-not $line -and $dotNetAdvisories.Count -gt 0 -and (Test-Enabled -Check 'AdvisoryNotFixed')) {
+                # SharePoint Server Subscription Edition needs 4.8: an older version is rare, and the baseline holds no fixed build for it
+                Add-Finding -Server $server -Product 'DotNetFramework' -Check 'NotInBaseline' -Target '.NET Framework older than 4.8' -Severity 'warn' `
+                    -Detail ".NET Framework Release $release is older than 4.8: the baseline holds no fixed build for it, so its CVE are not judged." `
+                    -Recommendation 'SharePoint Server Subscription Edition needs .NET Framework 4.8 or later: update it, then the CVE of the baseline are judged.'
+            }
+            foreach ($advisory in $dotNetAdvisories) {
+                if (-not (Test-Enabled -Check 'AdvisoryNotFixed') -or -not $line) { break }
+                $fixed = Get-FixedFor -Advisory $advisory -Line $line
+                if ($null -eq $fixed) { continue }
+                $file = if ($advisory.File) { $advisory.File } else { 'System.Web.dll' }
+                $fileFact = @($dotNetFiles | Where-Object -FilterScript { "$(Get-Value -Object $_ -Name 'Name')" -ieq $file })[0]
+                $systemWeb = "$(Get-Value -Object $fileFact -Name 'Version')".Trim()
+                $installed = ConvertTo-Comparable -Raw $systemWeb
+                if ($null -eq $installed) { Add-NotChecked -Server $server -Product 'DotNetFramework' -Detail "The version of $file on this server could not be read"; break }
+                if ($installed -lt $fixed) {
+                    Add-Finding -Server $server -Product 'DotNetFramework' -Check 'AdvisoryNotFixed' -Target $advisory.Id -Severity (Get-AdvisorySeverity -Advisory $advisory) `
+                        -Detail "$(Get-AdvisoryText -Advisory $advisory). On .NET Framework $line, $file is $systemWeb, under the build that fixes it, $($advisory.Fixed[$line])." `
+                        -Recommendation (Get-AdvisoryAdvice -Advisory $advisory -KbKey "$osBuild" -Line $line)
+                }
+                elseif (-not (Test-Excepted -Check 'AdvisoryNotFixed' -Target $advisory.Id -Product $names['DotNetFramework'] -Server $server)) {
+                    Add-Part -Product 'DotNetFramework' -Sentence ".NET Framework $line`: $file $systemWeb has the fix for $($advisory.Id)"
+                }
+            }
+        }
+
+        # SharePoint Server Subscription Edition: a Public Update is supported for one year, and a farm must run a supported build
+        $spText = "$(Get-Value -Object $serverFact -Name 'SharePointBuild')".Trim()
+        if (-not $spText) { Add-NotChecked -Server $server -Product 'SharePointServer' -Detail 'The SharePoint build of this server could not be read' }
+        else {
+            $spBuild = ConvertTo-Comparable -Raw $spText
+            if ($null -eq $spBuild) { Add-NotChecked -Server $server -Product 'SharePointServer' -Detail "The SharePoint build of this server ('$spText') is not a version" }
+            elseif ($builds.Count -eq 0) {
+                Add-Finding -Server $server -Product 'SharePointServer' -Check 'NotInBaseline' -Target 'SharePointBuilds' -Severity 'warn' `
+                    -Detail 'The baseline holds no Public Update of SharePoint Server Subscription Edition: the end of support of the build is not judged.' `
+                    -Recommendation 'Update SPSWeather (each release ships the Public Updates), or add them to VersionBaseline.custom.json: the wiki page Version baseline says how.'
+            }
+            else {
+                $known = @($builds | Where-Object -FilterScript { (ConvertTo-Comparable -Raw "$($_.Version)") -le $spBuild })
+                $recommendation = 'Install the latest Public Update of SharePoint Server Subscription Edition, then run the SharePoint Products Configuration Wizard on every server. Microsoft may ask for a supported build before it helps. SPSWeather never installs an update.'
+                if ($known.Count -eq 0) {
+                    $oldest = $builds[0]
+                    Add-Finding -Server $server -Product 'SharePointServer' -Check 'BuildOutOfSupport' -Target $spText -Severity 'fail' `
+                        -Detail "SharePoint build $spText is older than the oldest Public Update of the baseline ($($oldest.Version), $(Format-Month -Date $oldest.Released)), whose support ended on $(Format-Day -Date $oldest.SupportEnd): it is no longer supported." `
+                        -Recommendation $recommendation
+                }
+                else {
+                    $entry = $known[$known.Count - 1]
+                    $isLast = ($entry.Version -eq $builds[$builds.Count - 1].Version)
+                    $exact = ((ConvertTo-Comparable -Raw "$($entry.Version)") -eq $spBuild)
+                    $label = if ($exact) { "the $(Format-Month -Date $entry.Released) Public Update$(if ($entry.Kb) { ", KB$($entry.Kb)" })" } else { "above the $(Format-Month -Date $entry.Released) Public Update" }
+                    if ($isLast -and -not $exact) {
+                        if ((Test-Enabled -Check 'BuildOutOfSupport') -and (Test-Enabled -Check 'BuildSupportEnding')) {
+                            Add-Part -Product 'SharePointServer' -Sentence "build $spText is newer than the last Public Update of the baseline ($($entry.Version), $(Format-Month -Date $entry.Released))"
+                        }
+                    }
+                    else {
+                        $end = ([System.DateTime]$entry.SupportEnd).Date
+                        if ($today -gt $end) {
+                            Add-Finding -Server $server -Product 'SharePointServer' -Check 'BuildOutOfSupport' -Target $spText -Severity 'fail' `
+                                -Detail "SharePoint build $spText ($label) is no longer supported: the support of a Public Update ends on the second Tuesday of the month of its release, one year later, here $(Format-Day -Date $end)." `
+                                -Recommendation $recommendation
+                        }
+                        elseif (($end - $today).TotalDays -le $warnDays) {
+                            Add-Finding -Server $server -Product 'SharePointServer' -Check 'BuildSupportEnding' -Target $spText -Severity 'warn' `
+                                -Detail "The support of SharePoint build $spText ($label) ends on $(Format-Day -Date $end) ($(Format-DaysLeft -End $end))." `
+                                -Recommendation "Install a more recent Public Update of SharePoint Server Subscription Edition before that date, then run the SharePoint Products Configuration Wizard on every server."
+                        }
+                        elseif ((Test-Enabled -Check 'BuildOutOfSupport') -and (Test-Enabled -Check 'BuildSupportEnding') -and -not (Test-Excepted -Check 'BuildOutOfSupport' -Target $spText -Product $names['SharePointServer'] -Server $server) -and -not (Test-Excepted -Check 'BuildSupportEnding' -Target $spText -Product $names['SharePointServer'] -Server $server)) {
+                            Add-Part -Product 'SharePointServer' -Sentence "build $spText ($label) is supported until $(Format-Day -Date $end)"
+                        }
+                    }
+                }
+            }
+
+            foreach ($advisory in @($advisories | Where-Object -FilterScript { $_.Product -eq 'SharePointServer' -and (Test-Included -Advisory $_) })) {
+                if (-not (Test-Enabled -Check 'AdvisoryNotFixed') -or $null -eq $spBuild) { break }
+                $fixed = Get-FixedFor -Advisory $advisory -Line 'SE'
+                if ($null -eq $fixed) { continue }
+                if ($spBuild -lt $fixed) {
+                    Add-Finding -Server $server -Product 'SharePointServer' -Check 'AdvisoryNotFixed' -Target $advisory.Id -Severity (Get-AdvisorySeverity -Advisory $advisory) `
+                        -Detail "$(Get-AdvisoryText -Advisory $advisory). SharePoint build $spText is under the build that fixes it, $($advisory.Fixed['SE'])." `
+                        -Recommendation (Get-AdvisoryAdvice -Advisory $advisory -KbKey 'SE' -Line '')
+                }
+                elseif (-not (Test-Excepted -Check 'AdvisoryNotFixed' -Target $advisory.Id -Product $names['SharePointServer'] -Server $server)) {
+                    Add-Part -Product 'SharePointServer' -Sentence "build $spText has the fix for $($advisory.Id)"
+                }
+            }
+        }
+
+        # Workflow Manager client: a minimum version; a server without the client has nothing to say
+        $wfmText = "$(Get-Value -Object $serverFact -Name 'WorkflowManagerClient')".Trim()
+        if ($wfmText) {
+            $wfm = ConvertTo-Comparable -Raw $wfmText
+            foreach ($minimum in $minimums | Where-Object -FilterScript { $_.Product -eq 'WorkflowManagerClient' }) {
+                if (-not (Test-Enabled -Check 'BelowMinimum')) { break }
+                if ($null -eq $wfm) { Add-NotChecked -Server $server -Product 'WorkflowManagerClient' -Detail "The Workflow Manager client version of this server ('$wfmText') is not a version"; break }
+                $required = ConvertTo-Comparable -Raw "$($minimum.Minimum)"
+                $kb = if ($minimum.Kb) { " (KB$($minimum.Kb))" } else { '' }
+                if ($wfm -lt $required) {
+                    $reason = if ($minimum.Reason) { " $($minimum.Reason)" } else { '' }
+                    $source = if ($minimum.Source) { " See $($minimum.Source)." } else { '' }
+                    Add-Finding -Server $server -Product 'WorkflowManagerClient' -Check 'BelowMinimum' -Target $minimum.Id -Severity $(if ("$($minimum.Severity)" -ieq 'Critical') { 'fail' } else { 'warn' }) `
+                        -Detail "The Workflow Manager client is $wfmText, under the minimum $($minimum.Minimum)$kb.$reason" `
+                        -Recommendation "Install the update$kb on this server: uninstall the old Workflow Manager client, install the new one, then the update.$source SPSWeather never installs an update."
+                }
+                elseif (-not (Test-Excepted -Check 'BelowMinimum' -Target $minimum.Id -Product $names['WorkflowManagerClient'] -Server $server)) {
+                    Add-Part -Product 'WorkflowManagerClient' -Sentence "version $wfmText is at least the minimum $($minimum.Minimum)$kb"
+                }
+            }
+        }
+
+        foreach ($product in $parts.Keys) {
+            [void]$claims.Add([PSCustomObject]@{ Server = $server; Product = $product; Sentence = (@($parts[$product]) -join '; ') })
+        }
+    }
+
+    if ($baselineDate -is [System.DateTime] -and ($today - $baselineDate.Date).TotalDays -gt $staleDays) {
+        Add-Finding -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -Severity 'warn' `
+            -Detail "The version baseline was last updated on $(Format-Day -Date $baselineDate), $([int]($today - $baselineDate.Date).TotalDays) days ago (more than $staleDays): a CVE or a Public Update published since is not in it, and what is said to be fine is only in line with that date." `
+            -Recommendation 'Update SPSWeather (each release ships a new baseline), or add the recent entries to VersionBaseline.custom.json: the wiki page Version baseline says how.'
+    }
+
+    $rows = New-Object -TypeName System.Collections.ArrayList
+    foreach ($finding in $findings) {
+        [void]$rows.Add([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                Server         = $finding.Server
+                Product        = $names[$finding.Product]
+                Check          = $finding.Check
+                Target         = $finding.Target
+                Detail         = $finding.Detail
+                Recommendation = $finding.Recommendation
+                IsInfo         = ($finding.Severity -ne 'fail')
+            })
+    }
+    foreach ($group in @($claims | Group-Object -Property { "$($_.Product)|$($_.Sentence)" })) {
+        $servers = @($group.Group | ForEach-Object -Process { $_.Server } | Sort-Object -Unique)
+        [void]$rows.Add([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                Server         = ($servers -join ', ')
+                Product        = $names[$group.Group[0].Product]
+                Check          = 'Verified'
+                Target         = ''
+                Detail         = "$($group.Group[0].Sentence)$suffix"
+                Recommendation = ''
+                IsInfo         = $true
+            })
+    }
+    return @($rows | Sort-Object -Property @{ Expression = { if (-not $_.IsInfo) { 0 } elseif ($_.Recommendation) { 1 } else { 2 } } }, @{ Expression = { $_.Check } }, @{ Expression = { $_.Server } }, @{ Expression = { $_.Product } }, @{ Expression = { $_.Target } })
+}
