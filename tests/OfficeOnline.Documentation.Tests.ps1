@@ -117,11 +117,15 @@ Describe 'Documentation of the Office Online Server check' {
             $setting.Messages[0] | Should -Match 'the exception is ignored'
         }
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $changelog = (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw) -replace '\s+', ' '
-        $fixed = [regex]::Match($changelog, '(?s)## \[Unreleased\].*?### Fixed(?<body>.*?)(?= ## \[\d)').Groups['body'].Value
-        $fixed | Should -Match 'An exception with a misspelled key hid more than it was written for'
-        $fixed | Should -Match 'In the `IisDrift`, `OfficeOnline` and `KerberosSpn` blocks'
-        $fixed | Should -Match '`OfficeOnline`'
-        $fixed | Should -Match '\(#174\)\.$'
+        $changelog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
+        # The entry of #174 alone, from its title to the next entry: another fix added to the same part must not change this test
+        $unreleased = [regex]::Match($changelog, '(?s)## \[Unreleased\](?<body>.*?)(?=\r?\n## \[\d)').Groups['body'].Value
+        $fixedPart = [regex]::Match($unreleased, '(?s)### Fixed(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
+        $found = [regex]::Match($fixedPart, '(?s)(?<entry>- \*\*An exception with a misspelled key hid more than it was written for\..*?)(?=\r?\n- \*\*|\r?\n#|\z)')
+        $entry = ($found.Groups['entry'].Value -replace '\s+', ' ').Trim()
+        $entry | Should -Not -BeNullOrEmpty
+        $entry | Should -Match 'In the `IisDrift`, `OfficeOnline` and `KerberosSpn` blocks'
+        $entry | Should -Match '`OfficeOnline`'
+        $entry | Should -Match '\(#174\)\.$'
     }
 }
