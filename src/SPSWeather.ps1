@@ -532,15 +532,13 @@ else {
                     -Farm "$($spFarm.Name)" `
                     -Servers $spServers
 
-                # Get .net framework version. The version baseline gives the version in the rows of its .NET Framework section, so that this table is only
-                # read when that check does not run (excluded, or the check of the CVE turned off)
-                if ($ExclusionRules.Contains('VersionBaselineStatus') -or @($versionBaselineSetting.Disabled) -contains 'AdvisoryNotFixed') {
-                    Write-Output 'Getting .Net Framework Version for Each SharePoint Server'
-                    $tbSYSDOTNETVersion += Get-SYSDOTNETVersion -Server $spTargetServer `
-                        -InstallAccount $ADM `
-                        -Farm "$($spFarm.Name)" `
-                        -Servers $spServers
-                }
+                # Get .net framework version. The version baseline says the version in the rows of its .NET Framework section, but not for a server that
+                # it says nothing about (the check excluded or its CVE check turned off, an exception, nothing to judge): this table is kept for those servers
+                Write-Output 'Getting .Net Framework Version for Each SharePoint Server'
+                $tbSYSDOTNETVersion += Get-SYSDOTNETVersion -Server $spTargetServer `
+                    -InstallAccount $ADM `
+                    -Farm "$($spFarm.Name)" `
+                    -Servers $spServers
 
                 # Get Errors from Event Viewer Application
                 if (-not($ExclusionRules.Contains('EvtViewerStatus'))) {
@@ -620,7 +618,7 @@ else {
             -Application $Application
 
         # One section for each product of the version baseline: a card line with its own table for each
-        $versionSections = Get-SPSVersionBaselineSection -Row $tbVersionBaselineStatus
+        $versionSections = Get-SPSVersionBaselineSection -Row $tbVersionBaselineStatus -DotNetVersion $tbSYSDOTNETVersion
 
         Write-Output 'Assembling the SPSWeather report object:'
         $reportSections = [ordered]@{
@@ -651,7 +649,7 @@ else {
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
             SYSLastRebootStatus      = $tbSYSLastRebootStatus
-            SYSDOTNETVersion         = $tbSYSDOTNETVersion
+            SYSDOTNETVersion         = $versionSections['SYSDOTNETVersion']
             SPWeatherListInfo        = $tbSPWeatherListInfo
             SPSContentDBStatus       = $tbSPSContentDBStatus
             SQLInstanceStatus        = $tbSQLInstanceStatus

@@ -286,7 +286,13 @@ if ($null -ne $cfg) {
     }
 
     # The version baseline file (on by default, so checked whatever the configuration says, unless the check is excluded): it must be readable, and it says when it was updated.
-    if (@($cfg['ExclusionRules']) -contains 'VersionBaselineStatus') {
+    # Same question as the entry script, $ExclusionRules.Contains('VersionBaselineStatus'), so that readiness and a run agree on what is excluded
+    $versionBaselineExcluded = $false
+    $exclusionRules = $cfg['ExclusionRules']
+    if ($null -ne $exclusionRules) {
+        try { $versionBaselineExcluded = [bool]$exclusionRules.Contains('VersionBaselineStatus') } catch { $versionBaselineExcluded = $false }
+    }
+    if ($versionBaselineExcluded) {
         Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'SKIP' -Detail 'VersionBaselineStatus is in ExclusionRules'
     }
     elseif (Get-Command -Name Get-SPSVersionBaselineData -ErrorAction SilentlyContinue) {

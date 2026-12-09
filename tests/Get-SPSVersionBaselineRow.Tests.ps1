@@ -433,6 +433,37 @@ Describe 'Get-SPSVersionBaselineRow: the .NET Framework version, which its secti
     }
 }
 
+Describe 'Get-SPSVersionBaselineRow: what the review of the pull request found' {
+    It 'gives each unreadable DLL its own NotChecked row, with the name of the file as its target, so that the cockpit follows each apart' {
+        $first = New-Advisory -Id 'CVE-2026-A'
+        $first.File = 'System.Data.dll'
+        $second = New-Advisory -Id 'CVE-2026-B'
+        $second.File = 'System.Xml.dll'
+        $rows = Invoke-Judge -Facts @((New-Fact -SystemWeb '4.8.4813.0')) -Baseline (New-Baseline -Advisories @($first, $second))
+        $unread = Select-Rows $rows -Check 'NotChecked' -Product '.NET Framework'
+        $unread.Count | Should -Be 2
+        @($unread | ForEach-Object -Process { $_.Target } | Sort-Object) | Should -Be @('System.Data.dll', 'System.Xml.dll')
+        $identities = @($unread | ForEach-Object -Process { InModuleScope SPSWeather.Common -Parameters @{ R = $_ } { param($R) (Get-SPSWeatherItemIdentity -Section 'VersionDotNetFrameworkStatus' -Row $R).Id } })
+        @($identities | Select-Object -Unique).Count | Should -Be 2
+    }
+
+    It 'warns that the baseline is dated in the future, as the readiness script does, instead of saying what is fine without a warning (<Days> days ahead)' -ForEach @(
+        @{ Days = 1 }, @{ Days = 365 }
+    ) {
+        $future = $today.AddDays($Days).ToString('yyyy-MM-dd')
+        $rows = Invoke-Judge -Baseline (New-Baseline -UpdatedOn $future)
+        $row = (Select-Rows $rows -Check 'BaselineStale')[0]
+        $row.Detail | Should -Match "dated $future, which is in the future"
+        $row.IsInfo | Should -BeTrue
+        $row.Recommendation | Should -Match 'UpdatedOn'
+        (Select-Rows (Invoke-Judge -Baseline (New-Baseline -UpdatedOn $future) -Config @{ VersionBaseline = @{ Disabled = @('BaselineStale') } }) -Check 'BaselineStale').Count | Should -Be 0
+    }
+
+    It 'does not warn for a baseline dated today' {
+        (Select-Rows (Invoke-Judge -Baseline (New-Baseline -UpdatedOn $today.ToString('yyyy-MM-dd'))) -Check 'BaselineStale').Count | Should -Be 0
+    }
+}
+
 Describe 'Get-SPSVersionBaselineRow: what a review found' {
     It 'judges the other CVE of .NET Framework when the file of one of them cannot be read, and says it once (<Order>)' -ForEach @(
         @{ Order = 'the unreadable one first'; Unreadable = 0 }

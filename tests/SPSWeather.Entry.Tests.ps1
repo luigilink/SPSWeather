@@ -963,6 +963,16 @@ Describe 'Entry script version baseline' {
         }
     }
 
+    It 'always reads the .NET table of before, whatever the version baseline does, and hands it to the splitter that keeps the servers that the baseline says nothing about' {
+        $match = [regex]::Match($entrySource, '(?s)(?<before>[^\r\n]*\r?\n)\s*Write-Output ''Getting \.Net Framework Version for Each SharePoint Server''\s*\r?\n\s*\$tbSYSDOTNETVersion \+= Get-SYSDOTNETVersion')
+        $match.Success | Should -BeTrue
+        $match.Groups['before'].Value | Should -Not -Match '^\s*(if|elseif|else)\b'
+        $entrySource | Should -Not -Match '(?m)^\s*if \(.*\)\s*\{\s*\r?\n\s*Write-Output ''Getting \.Net Framework Version'
+        $entrySource | Should -Match '\$versionSections = Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus -DotNetVersion \$tbSYSDOTNETVersion'
+        $entrySource | Should -Match "SYSDOTNETVersion\s+= \`$versionSections\['SYSDOTNETVersion'\]"
+        $entrySource | Should -Not -Match 'SYSDOTNETVersion\s+= \$tbSYSDOTNETVersion'
+    }
+
     Context 'the block that checks the versions against the baseline' {
         BeforeAll {
             $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''VersionBaselineStatus''\)\)\) \{.*?-ConfigFolder \$pathConfigFolder\s*\r?\n\s*\})')

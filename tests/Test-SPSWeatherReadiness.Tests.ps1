@@ -750,6 +750,8 @@ $Extra
         $script:excludedInvalid = Invoke-Site -Baseline 'this is not JSON' -Custom 'nor this' -Extra "    ExclusionRules = @('VersionBaselineStatus')"
         $script:excludedStale = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = @('VersionBaselineStatus')"
         $script:excludedAsText = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = 'VersionBaselineStatus'"
+        $script:excludedInText = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = 'WSPStatus,VersionBaselineStatus'"
+        $script:excludedOtherCase = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = @('versionbaselinestatus')"
         $script:excludedWithBlock = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Extra "    ExclusionRules = @('VersionBaselineStatus')`n    VersionBaseline = @{ StaleAfterDays = 30 }"
         $script:otherExclusion = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = @('WSPStatus', 'KerberosSpnStatus')"
         $script:today = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 0)
@@ -844,6 +846,18 @@ $Extra
             $lines[0] | Should -Match '^\[SKIP\].*VersionBaselineStatus is in ExclusionRules'
             ($output -join "`n") | Should -Not -Match 'day\(s\) ago|older than'
         }
+    }
+
+    It 'reads ExclusionRules the way the entry script does: a text that holds the name excludes the check' {
+        $lines = Get-BaselineLines -Lines $excludedInText
+        $lines[0] | Should -Match '^\[SKIP\].*VersionBaselineStatus is in ExclusionRules'
+        ($excludedInText -join "`n") | Should -Not -Match 'Version baseline file.*(older|days)'
+    }
+
+    It 'reads ExclusionRules the way the entry script does: a name written in another case does not exclude the check, as in a run' {
+        $lines = Get-BaselineLines -Lines $excludedOtherCase
+        $lines[0] | Should -Not -Match 'VersionBaselineStatus is in ExclusionRules'
+        ($excludedOtherCase -join "`n") | Should -Match '\[WARN\]\s+Version baseline file'
     }
 
     It 'still checks the VersionBaseline block, and only the block, when the check is excluded' {

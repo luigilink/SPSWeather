@@ -46,6 +46,11 @@ BeforeAll {
                 $registry[$kind]
             }
             Mock Test-Path {
+                # An access that is refused is an error that is only written, and the answer is false: only -ErrorAction Stop makes it an error that is caught
+                if ($Path -and @($global:FactTest.Registry.Throws) -contains 'ProbeDenied' -and "$Path" -like '*Uninstall*') {
+                    $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([System.UnauthorizedAccessException]::new('Access is denied'), 'ProbeDenied', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null))
+                    return $false
+                }
                 if ($Path) { return $true }
                 $name = ("$LiteralPath" -split '[\\/]')[-1]
                 $global:FactTest.Registry.Files.ContainsKey($name)
@@ -202,6 +207,7 @@ Describe 'Get-SPSVersionBaselineFact: what is read on a server' {
         @{ Name = 'absent: the list was read and holds no client'; Apps = @([PSCustomObject]@{ DisplayName = 'Microsoft Edge'; DisplayVersion = '1.0' }); Throws = @(); State = 'Absent'; Version = '' }
         @{ Name = 'absent: an empty list'; Apps = @(); Throws = @(); State = 'Absent'; Version = '' }
         @{ Name = 'unreadable: the list cannot be read'; Apps = @(); Throws = @('Apps'); State = 'Unreadable'; Version = '' }
+        @{ Name = 'unreadable: the key is refused to the probe, which only writes an error and says false'; Apps = @([PSCustomObject]@{ DisplayName = 'SharePoint Workflow Manager Client'; DisplayVersion = '16.0.15601.20418' }); Throws = @('ProbeDenied'); State = 'Unreadable'; Version = '' }
         @{ Name = 'unreadable: an entry of the client has no version'; Apps = @([PSCustomObject]@{ DisplayName = 'SharePoint Workflow Manager Client'; DisplayVersion = $null }); Throws = @(); State = 'Unreadable'; Version = '' }
         @{ Name = 'installed: another entry of the client has a version'; Apps = @([PSCustomObject]@{ DisplayName = 'SharePoint Workflow Manager Client'; DisplayVersion = $null }, [PSCustomObject]@{ DisplayName = 'Workflow Manager Client'; DisplayVersion = '16.0.9.1' }); Throws = @(); State = 'Installed'; Version = '16.0.9.1' }
     ) {

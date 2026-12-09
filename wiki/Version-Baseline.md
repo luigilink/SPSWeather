@@ -73,7 +73,8 @@ default): the version of that file on the server is compared with the fixed buil
 for a CVE below Critical. `MinSeverity` sets the lowest severity that is judged.
 
 - **.NET Framework: one row for a file that is not read.** A file that cannot be read gives **one** `NotChecked` row for that file, however many CVE name it, and the CVE that
-  name another file are still judged.
+  name another file are still judged. The **name of the file is the target of the row**: two files that cannot be read are two rows with two identities, so that the cockpit
+  follows each one and neither hides the other.
 - **Windows Server: the revision is a number.** The build and the revision (`20348.5870`) are compared with the fixed build. A revision that is **not a number** is a
   `NotChecked` row, it is never read as 0; `0` is a real revision and is judged like any other.
 
@@ -91,7 +92,7 @@ run history, and so that a silent report is not mistaken for a check that did no
 | `BuildSupportEnding` | Warning | The support of the SharePoint build ends **within `WarnBeforeEndDays` days**. |
 | `BelowMinimum` | Warning, or Failure when the entry says `Critical` | A component is **under the minimum version** of an entry of the `Minimums` list (the Workflow Manager client under 16.0.19127.20336, KB5002799). The severity is the `Severity` of the entry. |
 | `NotInBaseline` | Warning | The baseline **cannot judge** something that a server runs: it has no lifecycle entry for the Windows build, no fixed build for a .NET Framework older than 4.8, no SharePoint Public Update at all, or no Public Update that is recent enough for a SharePoint build that is newer than the last one of the file. What is not judged is said, never skipped in silence (see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline)). |
-| `BaselineStale` | Warning | The baseline is **older than `StaleAfterDays` days** (60 by default), or it has **no valid `UpdatedOn` date** (*no valid UpdatedOn*): a CVE or a Public Update published since is not in it, and what is said to be fine is only in line with that date. |
+| `BaselineStale` | Warning | The baseline is **older than `StaleAfterDays` days** (60 by default), it has **no valid `UpdatedOn` date** (*no valid UpdatedOn*), or its date is **in the future** (*which is in the future*): a CVE or a Public Update published since is not in it, and what is said to be fine is only in line with that date, which a date that cannot be right does not give. |
 | `NotChecked` | Warning | A version **could not be read** (a server that does not answer, a build, a revision or a file that cannot be read, including a file that a CVE names and that is not on the server, a Workflow Manager client that cannot be read, a text that is not a version), the **list of the servers of the farm** could not be read, or the baseline could not be read. The check was not done: it is neither a problem found nor a clean result. |
 | `Verified` | Information | What was judged and found fine (see below). It has no recommendation, so it counts as healthy and never raises an alert. |
 
@@ -210,7 +211,7 @@ server can ever have, would switch the CVE off without a word:
 | Product | The key (the line) | The value (the fixed build) | Refused, for instance |
 |---|---|---|---|
 | `DotNetFramework` | Exactly `4.8` or `4.8.1` | A build that starts with 4 (`4.8.4813.0`) | the line `4.8.0` or `4.7.2`; the build `10.0.4813.0` |
-| `WindowsServer` | The Windows build, a whole number (`20348`) | `<build>.<revision>` (`20348.5900`): two numbers, the first one is the key | `10.0.20348.5900`; `20348.5900.1`; `17763.5000` under the key `20348` |
+| `WindowsServer` | The Windows build, a whole number **without a leading zero** (`20348`) | `<build>.<revision>` (`20348.5900`): two numbers, the first one is the key | `10.0.20348.5900`; `20348.5900.1`; `17763.5000` under the key `20348`; the key `020348`, which no server has |
 | `SharePointServer` | `SE` | A build of 16.0 (`16.0.20326.20440`) | the line `2019`; the build `15.0.5000.1000` |
 
 **From the update guide to `Fixed` for Windows Server.** The Microsoft Security Response Center update guide gives the build of Windows as `10.0.20348.5900`: write
@@ -357,6 +358,8 @@ Exceptions = @(
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
 - A value that cannot be used (a name that is not a check, a `Product` that is not one of the four, a text that is not text, `NotChecked`) is reported (transcript,
   Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and **ignored**; a run is never stopped by it.
+- An exception that holds a **key that is not known** (`Sevrer` for `Server`, for instance) is **ignored as a whole**, and the message says so: kept without that key, an
+  exception that was meant for one server would apply to **every** server, and hide the CVE everywhere.
 
 ## Configuration
 
@@ -428,11 +431,13 @@ has a row (en-US, fr-FR).
   dashboard, the email and the run history), so that a section that has only `Verified` rows is an OK line of the card.
 - The rows of the *.NET Framework* section also say the **installed .NET version**: `.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748
   (baseline of 2026-12-09)`, and the row of a build that does not have the fix gives it too. The version is part of the row that judges the CVE: a server for which an exception
-  hides that row, or that the CVE does not judge (a .NET Framework older than 4.8, a file that cannot be read), has no version in this section.
-- The older table **Versions - .NET Framework installed (version baseline off)** (fr-FR: *Versions - .NET Framework installé (référentiel désactivé)*, the data of the report is
-  `SYSDOTNETVersion`) is **only read and shown when the version baseline does not give the version**: when `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE
-  is turned off (`Disabled = @('AdvisoryNotFixed')`, without regard to case). In any other case it is not collected: the servers are not asked twice. When it is shown, it sits in the same
-  **Versions & support** area, after the sections of the products. It used to be in the **System** area (*System - .NET Framework*).
+  hides that row, or that the CVE does not judge (a .NET Framework older than 4.8, a file that cannot be read), has no version in this section: it is in the older table below.
+- The older table **Versions - .NET Framework installed** (fr-FR: *Versions - .NET Framework installé*, the data of the report is `SYSDOTNETVersion`) is **read in every run** and
+  **kept for the servers that the *.NET Framework* section says nothing about**: when `VersionBaselineStatus` is in `ExclusionRules`, when the check of the CVE is turned off
+  (`Disabled = @('AdvisoryNotFixed')`, without regard to case), when an exception hides the row of a server, or when the baseline has nothing to judge for it. A server that a row
+  of the section speaks about, whatever the check of the row (`Verified`, `AdvisoryNotFixed`, `NotChecked`, `NotInBaseline`), is not in it, so that no server is listed twice and
+  none is left without its version. The table is not shown when every server is in the section; it sits in the same **Versions & support** area, after the sections of the
+  products. It used to be in the **System** area (*System - .NET Framework*).
 - The short alert email lists the rows under **Versions**, one area for all the sections, with the server, the product and the check, and the detail. A `Verified` row is not
   listed: it has no recommendation.
 - The cockpit follows a row from one run to the next by its **identity**. In the four sections of a product the product is the section, so the identity is the **server, the check
@@ -448,7 +453,8 @@ has a row (en-US, fr-FR).
     that the baseline is **older than `StaleAfterDays`** (the value of the block, 60 by default), that its `UpdatedOn` date is **in the future** (`which is in the future`, with
     `(check the UpdatedOn date of the file)`: a date that is wrong would hide a baseline that is not updated), or that its date is unknown (`on an unknown date`). An entry
     that is ignored does not hide the age of the file: both are listed, one `[WARN]` line each;
-  - `[SKIP]` when `VersionBaselineStatus` is in `ExclusionRules` (the file is not read: nothing is judged from it), and when `SPSWeather.Common` is not loaded.
+  - `[SKIP]` when `VersionBaselineStatus` is in `ExclusionRules` (the file is not read: nothing is judged from it), and when `SPSWeather.Common` is not loaded. `ExclusionRules`
+    is read as a run reads it (`ExclusionRules.Contains('VersionBaselineStatus')`): the name is written as here, with the same case, and a text that holds the name excludes the check too.
 
 ## What it does not check yet
 

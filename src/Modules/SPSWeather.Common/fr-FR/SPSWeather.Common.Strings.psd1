@@ -147,7 +147,7 @@
     Section_SYSEventViewerAppErrors  = 'Système - Erreurs du journal d''événements'
     Section_SYSDiskUsageStatus       = 'Système - Utilisation des disques'
     Section_SYSLastRebootStatus      = 'Système - Dernier redémarrage'
-    Section_SYSDOTNETVersion         = 'Versions - .NET Framework installé (référentiel désactivé)'
+    Section_SYSDOTNETVersion         = 'Versions - .NET Framework installé'
     Section_SPSContentDBStatus       = 'Bases de données de contenu'
     Section_SQLInstanceStatus        = 'SQL - Instances'
     Section_SQLDatabaseStatus        = 'SQL - Bases de données'

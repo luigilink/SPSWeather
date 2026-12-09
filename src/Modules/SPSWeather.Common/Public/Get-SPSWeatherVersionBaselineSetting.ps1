@@ -12,7 +12,8 @@
         be read, is not one of them: what could not be checked is never hidden. A check that is turned off also stops saying that its
         subject is fine. Exceptions lists deliberate differences: a table with Check, at least one of Target (the Id of a CVE, of a
         lifecycle entry or of a minimum), Product (Windows Server, .NET Framework, SharePoint Server, Workflow Manager client) and Server,
-        and an optional Reason that is only for the people who read the configuration.
+        and an optional Reason that is only for the people who read the configuration. An exception that holds a key that is not known (a
+        misspelled Server, for instance) is ignored as a whole: kept without that key it would apply to every server.
 
         WarnBeforeEndDays (90 by default) is how many days before the end of support a warning starts. StaleAfterDays (60 by default) is
         the age of the baseline file after which a warning says that it may be out of date. MinSeverity (Critical by default, or
@@ -148,10 +149,13 @@
                     [void]$messages.Add("$label must be a table with Check and Target, Product or Server (got $(Get-ShownValue -Raw $item)); it is ignored.")
                     continue
                 }
-                foreach ($key in @($item.Keys)) {
-                    if ($exceptionKeys -notcontains "$key") {
-                        [void]$messages.Add("$label.$key is not a known setting and is ignored ($($exceptionKeys -join ', ') are).")
+                # A key that is not known is most often a misspelled one: the exception would lose the part that narrows it and apply to every server
+                $unknownKeys = @($item.Keys | Where-Object -FilterScript { $exceptionKeys -notcontains "$_" })
+                if ($unknownKeys.Count -gt 0) {
+                    foreach ($key in $unknownKeys) {
+                        [void]$messages.Add("$label.$key is not a known setting ($($exceptionKeys -join ', ') are): the exception is ignored, since without it the exception would apply more widely than written.")
                     }
+                    continue
                 }
                 $check = if ($item.Contains('Check') -and $item['Check'] -is [System.String]) { @($known | Where-Object -FilterScript { $_ -ieq $item['Check'].Trim() })[0] } else { $null }
                 if (-not $check) {

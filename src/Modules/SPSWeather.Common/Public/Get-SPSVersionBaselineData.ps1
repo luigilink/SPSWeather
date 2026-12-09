@@ -163,7 +163,7 @@
                 $version = [System.Version]$text
                 switch ($Product) {
                     'DotNetFramework' { if (@('4.8', '4.8.1') -notcontains $line -or $version.Major -ne 4) { return $null } }
-                    'WindowsServer' { if ($line -notmatch '^[0-9]{1,9}$' -or $version.Major -ne [int]$line -or $version.Minor -lt 0 -or $version.Build -ge 0) { return $null } }
+                    'WindowsServer' { if ($line -notmatch '^[1-9][0-9]{0,8}$' -or $version.Major -ne [int]$line -or $version.Minor -lt 0 -or $version.Build -ge 0) { return $null } }
                     'SharePointServer' { if ($line -ne 'SE' -or $version.Major -ne 16) { return $null } }
                 }
                 $fixed[$line] = $text

@@ -16,7 +16,7 @@
         BuildSupportEnding (warning): that end is within WarnBeforeEndDays days.
         BelowMinimum (the severity of the entry): a component is under the minimum version of the baseline.
         NotInBaseline (warning): the baseline has no entry for the Windows build of a server.
-        BaselineStale (warning): the baseline file is older than StaleAfterDays days.
+        BaselineStale (warning): the baseline file is older than StaleAfterDays days, has no date, or is dated in the future.
         NotChecked (warning): a version could not be read, or the baseline could not be read. The check was not done: that is neither a
         problem found nor a clean result, and it cannot be turned off.
 
@@ -142,8 +142,8 @@
         [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = $Check; Target = $Target; Severity = $Severity; Detail = $Detail; Recommendation = $Recommendation })
     }
     function Add-NotChecked {
-        param([string]$Server, [string]$Product, [string]$Detail)
-        [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = 'NotChecked'; Target = ''; Severity = 'warn'; Detail = "$Detail`: the check was not done."; Recommendation = $unreadAdvice })
+        param([string]$Server, [string]$Product, [string]$Detail, [string]$Target = '')
+        [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = 'NotChecked'; Target = $Target; Severity = 'warn'; Detail = "$Detail`: the check was not done."; Recommendation = $unreadAdvice })
     }
     function Get-AdvisorySeverity { param($Advisory) if ("$($Advisory.Severity)" -ieq 'Critical') { return 'fail' } return 'warn' }
     function Get-AdvisoryText {
@@ -285,7 +285,7 @@
                 $systemWeb = "$(Get-Value -Object $fileFact -Name 'Version')".Trim()
                 $installed = ConvertTo-Comparable -Raw $systemWeb
                 if ($null -eq $installed) {
-                    if (-not $unreadFiles.ContainsKey($file.ToLowerInvariant())) { $unreadFiles[$file.ToLowerInvariant()] = $true; Add-NotChecked -Server $server -Product 'DotNetFramework' -Detail "The version of $file on this server could not be read" }
+                    if (-not $unreadFiles.ContainsKey($file.ToLowerInvariant())) { $unreadFiles[$file.ToLowerInvariant()] = $true; Add-NotChecked -Server $server -Product 'DotNetFramework' -Target $file -Detail "The version of $file on this server could not be read" }
                     continue
                 }
                 if ($installed -lt $fixed) {
@@ -404,6 +404,11 @@
         Add-Finding -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -Severity 'warn' `
             -Detail 'The version baseline has no valid UpdatedOn date: nobody can say how recent it is, and what is said to be fine is only in line with a date that is not known.' `
             -Recommendation 'Restore VersionBaseline.json from the package of SPSWeather, or give it the UpdatedOn date (yyyy-MM-dd) that you checked the sources on.'
+    }
+    elseif ($baselineDate.Date -gt $today) {
+        Add-Finding -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -Severity 'warn' `
+            -Detail "The version baseline is dated $(Format-Day -Date $baselineDate), which is in the future: nobody can say how recent it is, and what is said to be fine is only in line with a date that cannot be right." `
+            -Recommendation 'Check the UpdatedOn date of VersionBaseline.json and of VersionBaseline.custom.json (yyyy-MM-dd): restore the file from the package of SPSWeather if it is not yours.'
     }
     elseif (($today - $baselineDate.Date).TotalDays -gt $staleDays) {
         Add-Finding -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -Severity 'warn' `

@@ -114,7 +114,7 @@
                 try {
                     # A key that cannot be read is not a client that is not installed: only a list that was read and holds no client is Absent
                     $uninstall = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-                    $programs = @($uninstall | Where-Object -FilterScript { Test-Path -Path $_ } | ForEach-Object -Process { Get-ItemProperty -Path $_ -ErrorAction Stop })
+                    $programs = @($uninstall | Where-Object -FilterScript { Test-Path -Path $_ -ErrorAction Stop } | ForEach-Object -Process { Get-ItemProperty -Path $_ -ErrorAction Stop })
                     $clients = @($programs | Where-Object -FilterScript { $_.DisplayName -match '^(SharePoint )?Workflow Manager Client' })
                     $versions = @($clients | Where-Object -FilterScript { $_.DisplayVersion } | ForEach-Object -Process { "$($_.DisplayVersion)" } | Sort-Object -Property { try { [System.Version]$_ } catch { [System.Version]'0.0' } } -Descending)
                     if ($versions.Count -gt 0) { $fact.WorkflowManagerClient = $versions[0]; $fact.WorkflowManagerClientState = 'Installed' }

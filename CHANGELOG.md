@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   supported (`BuildOutOfSupport`) and a warning when its support ends soon (`BuildSupportEnding`), a warning for a component under its minimum
   (`BelowMinimum`, a failure when the entry says Critical), a warning when the baseline cannot judge what a server runs (`NotInBaseline`: a Windows build that
   it does not know, a .NET Framework older than 4.8, which SharePoint Server Subscription Edition does not support, a baseline with no Public Update, or a
-  SharePoint build newer than the last Public Update of a baseline whose end of support has passed) and for a baseline older than `StaleAfterDays` days or
-  with no valid date (`BaselineStale`, 60 by default). A version that could not be read, or a farm whose servers cannot be listed, gives a `NotChecked`
+  SharePoint build newer than the last Public Update of a baseline whose end of support has passed) and for a baseline older than `StaleAfterDays` days,
+  with no valid date or dated in the future (`BaselineStale`, 60 by default). A version that could not be read, or a farm whose servers cannot be listed, gives a `NotChecked`
   warning that says what was not checked: it is never taken for a clean server, and cannot be turned off. What is **fine is said too**: a `Verified` row lists
   the servers that are in line with the baseline of its date (for instance *Windows Server 2022 is supported until 2031-10-14*), as information that never
   raises an alert, and an exception or a check that is off never says that its subject is fine. The rows have their own area, *Versions & support*, in the
@@ -41,12 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row of the last section by its server, its check, its product and its target. The products are listed in one place (`Get-SPSVersionBaselineProduct`), so
   that SQL Server (planned for 3.10.0) and, after it, applications such as Notepad++, SQL Server Management Studio or Visual Studio Code are an entry in that
   list, a section in the report and the code that reads and judges them. An optional `VersionBaseline` block turns checks off (`Disabled`), lists deliberate
-  differences (`Exceptions`, by `Target`, `Product` and `Server`, for instance a Windows Server 2016 under an Extended Security Update subscription) and sets
+  differences (`Exceptions`, by `Target`, `Product` and `Server`, for instance a Windows Server 2016 under an Extended Security Update subscription; an
+  exception that holds a key that is not known, a misspelled `Server` for instance, is ignored as a whole, since it would apply to every server) and sets
   `WarnBeforeEndDays`, `StaleAfterDays` and `MinSeverity`; `VersionBaselineStatus` in `ExclusionRules` turns the whole check off, and
   `Test-SPSWeatherReadiness.ps1` reports each problem of the block and of the baseline file (missing, not valid, an entry that is ignored, older than
   `StaleAfterDays` days, dated in the future: the age is told in addition to the ignored entries) as a `[WARN]`, and skips the file when the check is
-  excluded. Each entry of the baseline is read apart and checked for its product (a fixed build that would never match, such as the `10.0.20348.5900` of the
-  update guide for `20348.5900`, is refused instead of switching a CVE off): one that is not valid is ignored and reported as a warning of the transcript of
+  excluded, reading `ExclusionRules` as a run does. Each entry of the baseline is read apart and checked for its product (a fixed build that would never match, such as the `10.0.20348.5900` of the
+  update guide for `20348.5900`, or the key `020348`, is refused instead of switching a CVE off): one that is not valid is ignored and reported as a warning of the transcript of
   the run, not as an event, and a custom `UpdatedOn` in the future is not used. The Workflow Manager server and SQL Server are not covered yet. New wiki page
   *Version baseline* (#172).
 
@@ -55,11 +56,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The installed .NET Framework version is in the Versions & support area.** The section *System - .NET Framework*, which gave the installed .NET Framework
   version of each server, is gone from the *System* area: the version is now said in the rows of the *Versions - .NET Framework* section of the *Versions &
   support* area (*.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748*), next to the fix for a critical CVE that the
-  version baseline judges on the same servers. The old table (`SYSDOTNETVersion`) is only read when the version baseline does not give the version: when
-  `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE is turned off (`Disabled = @('AdvisoryNotFixed')`); the servers are no longer
-  asked for the .NET Framework version twice. Its title changes (*Versions - .NET Framework installed (version baseline off)*, in French *Versions - .NET
-  Framework installé (référentiel désactivé)*) and it stays in the *Versions & support* area, after the sections of the products. The table itself does not
-  change when it is read: its data in the report (`SYSDOTNETVersion`), its columns, the history and the comparison of two runs are the same (#172).
+  version baseline judges on the same servers. The old table (`SYSDOTNETVersion`) is still read in every run and is kept for the servers that the *Versions -
+  .NET Framework* section says nothing about: when `VersionBaselineStatus` is in `ExclusionRules`, when the check of the CVE is turned off
+  (`Disabled = @('AdvisoryNotFixed')`), when an exception hides the row of a server, or when the baseline has nothing to judge for it. A server that a row of
+  the section speaks about is not in the old table, so that no server is listed twice and none is left without its version. Its title changes (*Versions - .NET Framework
+  installed*, in French *Versions - .NET Framework installé*) and it moves to the *Versions & support* area, after the sections of the products. The table
+  itself does not change: its data in the report (`SYSDOTNETVersion`), its columns, the history and the comparison of two runs are the same (#172).
 
 ## [3.8.0] - 2026-12-03
 

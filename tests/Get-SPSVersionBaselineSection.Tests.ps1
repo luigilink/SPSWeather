@@ -129,6 +129,105 @@ Describe 'Get-SPSVersionBaselineSection' {
     }
 }
 
+Describe 'Get-SPSVersionBaselineSection: the .NET table of before, kept for the servers that the version baseline says nothing about' {
+    BeforeAll {
+        function script:New-Legacy {
+            param([string]$Server, [string]$Farm = 'CONTENT', [string]$Version = '4.8.04161', [bool]$Required = $true)
+            [PSCustomObject][ordered]@{ Farm = $Farm; Server = $Server; NetVersion = $Version; NetRequiredVersion = $Required }
+        }
+        function script:Get-Legacy {
+            param($Sections)
+            , @($Sections['SYSDOTNETVersion'] | ForEach-Object -Process { $_.Server })
+        }
+    }
+
+    It 'adds nothing to the sections when the old table is not given, so that the sections are the five of the card' {
+        $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework')
+        $sections.Contains('SYSDOTNETVersion') | Should -BeFalse
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus')
+    }
+
+    It 'keeps the five sections, in the same order, and adds the old table after them' {
+        $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework') -DotNetVersion @(New-Legacy -Server 'APP1')
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion')
+    }
+
+    It 'gives every server of the old table when the version baseline gives no row of .NET Framework (<Name>)' -ForEach @(
+        @{ Name = 'no row at all'; Rows = @() }
+        @{ Name = 'null'; Rows = $null }
+        @{ Name = 'rows of other products only, even for the same servers'; Rows = @(@{ Product = 'Windows Server'; Server = 'APP1' }, @{ Product = 'SharePoint Server'; Server = 'WFE1' }) }
+    ) {
+        $Rows = @($Rows | ForEach-Object -Process { New-Row -Product $_.Product -Server $_.Server })
+        $sections = Get-SPSVersionBaselineSection -Row $Rows -DotNetVersion @((New-Legacy -Server 'APP1'), (New-Legacy -Server 'WFE1'))
+        (Get-Legacy -Sections $sections) | Should -Be @('APP1', 'WFE1')
+    }
+
+    It 'leaves out a server that a row of .NET Framework speaks about, whatever the check of the row (<Check>)' -ForEach @(
+        @{ Check = 'Verified' }
+        @{ Check = 'AdvisoryNotFixed' }
+        @{ Check = 'NotChecked' }
+        @{ Check = 'NotInBaseline' }
+    ) {
+        $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework' -Check $Check -Server 'APP1') -DotNetVersion @((New-Legacy -Server 'APP1'), (New-Legacy -Server 'WFE1'))
+        (Get-Legacy -Sections $sections) | Should -Be @('WFE1')
+    }
+
+    It 'keeps the server that an exception hides: the row of the CVE is not there, and the version of the server must not be lost' {
+        $rows = @(New-Row -Product '.NET Framework' -Check 'Verified' -Server 'APP1, WFE2')
+        $sections = Get-SPSVersionBaselineSection -Row $rows -DotNetVersion @((New-Legacy -Server 'APP1'), (New-Legacy -Server 'WFE1'), (New-Legacy -Server 'WFE2'))
+        (Get-Legacy -Sections $sections) | Should -Be @('WFE1')
+    }
+
+    It 'reads the servers that a row groups, with a comma and a space, one by one' {
+        $rows = @(New-Row -Product '.NET Framework' -Check 'Verified' -Server 'APP1, WFE1,WFE2')
+        $sections = Get-SPSVersionBaselineSection -Row $rows -DotNetVersion @((New-Legacy -Server 'APP1'), (New-Legacy -Server 'WFE1'), (New-Legacy -Server 'WFE2'), (New-Legacy -Server 'WFE'))
+        (Get-Legacy -Sections $sections) | Should -Be @('WFE')
+    }
+
+    It 'compares the names of the servers without the case, and the farms as well: the same name in another farm is another server' {
+        $rows = @(New-Row -Product '.NET Framework' -Server 'app1')
+        $sections = Get-SPSVersionBaselineSection -Row $rows -DotNetVersion @((New-Legacy -Server 'APP1'), (New-Legacy -Server 'APP1' -Farm 'OTHER'))
+        @($sections['SYSDOTNETVersion']).Count | Should -Be 1
+        $sections['SYSDOTNETVersion'][0].Farm | Should -Be 'OTHER'
+    }
+
+    It 'does not let a row that has no server (the file, the list of the servers) hide any server' {
+        $rows = @(New-Row -Product '.NET Framework' -Check 'NotChecked' -Server '')
+        $sections = Get-SPSVersionBaselineSection -Row $rows -DotNetVersion @((New-Legacy -Server 'APP1'))
+        (Get-Legacy -Sections $sections) | Should -Be @('APP1')
+    }
+
+    It 'keeps the rows of the old table as they are, with the version that cannot be read as well' {
+        $legacy = @((New-Legacy -Server 'APP1'), (New-Legacy -Server 'WFE1' -Version 'Unreachable' -Required $false))
+        $sections = Get-SPSVersionBaselineSection -Row $null -DotNetVersion $legacy
+        $sections['SYSDOTNETVersion'][1] | Should -Be $legacy[1]
+        @($sections['SYSDOTNETVersion'][1].PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'NetVersion', 'NetRequiredVersion')
+    }
+
+    It 'gives an empty list, and an array for one row, when the old table has nothing or one server (<Name>)' -ForEach @(
+        @{ Name = 'null'; Servers = $null; Count = 0 }
+        @{ Name = 'an empty list'; Servers = @(); Count = 0 }
+        @{ Name = 'one server'; Servers = @('APP1'); Count = 1 }
+    ) {
+        $Legacy = if ($null -eq $Servers) { $null } else { @($Servers | ForEach-Object -Process { New-Legacy -Server $_ }) }
+        $sections = Get-SPSVersionBaselineSection -Row $null -DotNetVersion $Legacy
+        @($sections['SYSDOTNETVersion']).Count | Should -Be $Count
+        $sections['SYSDOTNETVersion'].GetType().IsArray | Should -BeTrue
+    }
+
+    It 'does not lose a server whose name is empty or missing in the old table' {
+        $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework' -Server 'APP1') -DotNetVersion @([PSCustomObject]@{ Farm = 'CONTENT'; NetVersion = 'x' }, (New-Legacy -Server ''))
+        @($sections['SYSDOTNETVersion']).Count | Should -Be 2
+    }
+
+    It 'does not change the rows of the products when the old table is given' {
+        $rows = @((New-Row -Product '.NET Framework' -Server 'APP1'), (New-Row -Product 'Windows Server' -Server 'APP1'))
+        $without = Get-SPSVersionBaselineSection -Row $rows
+        $with = Get-SPSVersionBaselineSection -Row $rows -DotNetVersion @((New-Legacy -Server 'WFE1'))
+        foreach ($key in $without.Keys) { @($with[$key]).Count | Should -Be @($without[$key]).Count }
+    }
+}
+
 Describe 'Every place that knows a section of the version baseline knows each section of the registry' {
     BeforeAll {
         $script:sectionNames = @(Get-Products | ForEach-Object -Process { $_.Section })
@@ -187,9 +286,9 @@ Describe 'Every place that knows a section of the version baseline knows each se
         }
     }
 
-    It 'has the section in the report that the entry script builds, from the splitter, and reads the .NET table of before only when the baseline does not give the version' {
-        $entrySource | Should -Match '\$versionSections = Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus'
+    It 'has the section in the report that the entry script builds, from the splitter, which also keeps the .NET table of before for the servers that the baseline says nothing about' {
+        $entrySource | Should -Match '\$versionSections = Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus -DotNetVersion \$tbSYSDOTNETVersion'
         foreach ($name in $sectionNames) { $entrySource | Should -Match "$name\s+= \`$versionSections\['$name'\]" }
-        $entrySource | Should -Match "if \(\`$ExclusionRules\.Contains\('VersionBaselineStatus'\) -or @\(\`$versionBaselineSetting\.Disabled\) -contains 'AdvisoryNotFixed'\) \{\s+Write-Output 'Getting \.Net Framework Version"
+        $entrySource | Should -Match "SYSDOTNETVersion\s+= \`$versionSections\['SYSDOTNETVersion'\]"
     }
 }

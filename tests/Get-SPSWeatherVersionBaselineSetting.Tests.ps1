@@ -207,6 +207,26 @@ Describe 'Get-SPSWeatherVersionBaselineSetting: Exceptions' {
         @($setting.Exceptions | Where-Object -FilterScript { $_.Target -eq 'WindowsServer2016' }).Count | Should -Be 1
     }
 
+    It 'rejects the whole exception when it holds a key that is not known, instead of keeping it with a part that is missing (<Name>)' -ForEach @(
+        @{ Name = 'a misspelled Server'; Item = @{ Check = 'AdvisoryNotFixed'; Target = 'CVE-2026-142748'; Sevrer = 'WFE1' }; Key = 'Sevrer' }
+        @{ Name = 'a misspelled Product'; Item = @{ Check = 'BelowMinimum'; Target = 'X'; Prodcut = 'SharePoint Server' }; Key = 'Prodcut' }
+        @{ Name = 'a misspelled Target'; Item = @{ Check = 'LifecycleEnded'; Server = 'WFE1'; Targt = 'WindowsServer2016' }; Key = 'Targt' }
+        @{ Name = 'a key of another block'; Item = @{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Spn = 'HTTP/x' }; Key = 'Spn' }
+    ) {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = @($Item) } }
+        @($setting.Exceptions).Count | Should -Be 0 -Because 'an exception that lost the part that narrows it would hide the finding on every server'
+        @($setting.Messages).Count | Should -Be 1
+        $setting.Messages[0] | Should -Match "$Key is not a known setting"
+        $setting.Messages[0] | Should -Match 'the exception is ignored'
+        $setting.Record.thresholds.'VersionBaseline.Exceptions'.value | Should -Be 0
+    }
+
+    It 'keeps the other exceptions when one is rejected for a key that is not known' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'BelowMinimum'; Target = 'X'; Colour = 'red' }, @{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016' }) } }
+        @($setting.Exceptions).Count | Should -Be 1
+        $setting.Exceptions[0].Target | Should -Be 'WindowsServer2016'
+    }
+
     It 'reports an Exceptions that is not a list of tables (<Name>)' -ForEach @(
         @{ Name = 'a text'; Value = 'x' }
         @{ Name = 'null'; Value = $null }

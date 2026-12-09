@@ -403,6 +403,9 @@ Describe 'Get-SPSVersionBaselineData: what a review found' {
         @{ Name = 'Windows, the build of the update guide with 10.0.'; Product = 'WindowsServer'; Fixed = @{ '20348' = '10.0.20348.5900' } }
         @{ Name = 'Windows, a build that is not the key'; Product = 'WindowsServer'; Fixed = @{ '20348' = '17763.5900' } }
         @{ Name = 'Windows, a key that is not a build'; Product = 'WindowsServer'; Fixed = @{ '2022' = '2022.5900.1.1' } }
+        @{ Name = 'Windows, a build with a leading zero, which the judge would never look up'; Product = 'WindowsServer'; Fixed = @{ '020348' = '20348.5900' } }
+        @{ Name = 'Windows, a build with two leading zeros'; Product = 'WindowsServer'; Fixed = @{ '0020348' = '20348.5900' } }
+        @{ Name = 'Windows, the build 0'; Product = 'WindowsServer'; Fixed = @{ '0' = '0.1' } }
         @{ Name = 'Windows, a build with four parts'; Product = 'WindowsServer'; Fixed = @{ '20348' = '20348.5900.1.1' } }
         @{ Name = 'SharePoint, the line SPSE'; Product = 'SharePointServer'; Fixed = @{ 'SPSE' = '16.0.20326.20440' } }
         @{ Name = 'SharePoint, a build of 15'; Product = 'SharePointServer'; Fixed = @{ 'SE' = '15.0.5000.1000' } }

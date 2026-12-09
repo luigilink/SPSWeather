@@ -968,11 +968,6 @@ Describe 'Documentation of the sections of the version baseline' {
         $script:productRows = @([regex]::Matches($wiki, '(?m)^\| `(?<product>[^`]+)` \| `(?<section>Version\w+Status)` \| (?<en>[^|]+?) \| (?<fr>[^|]+?) \| (?<holds>[^|]+?) \|$'))
         $script:oldTable = [PSCustomObject]@{ En = $texts['en-US']['Section_SYSDOTNETVersion']; Fr = $texts['fr-FR']['Section_SYSDOTNETVersion'] }
 
-        # What the entry script decides before it reads the .NET table of before, taken from the script itself
-        $condition = [regex]::Match($entrySource, '(?s)if \((?<cond>[^\r\n]+)\) \{\s*Write-Output ''Getting \.Net Framework Version[^\r\n]*\r?\n\s*\$tbSYSDOTNETVersion \+= Get-SYSDOTNETVersion').Groups['cond'].Value
-        $script:condition = $condition
-        $script:readsOldTable = [scriptblock]::Create('param($ExclusionRules, $versionBaselineSetting) ' + $condition)
-
         function Get-ChangeLogPart {
             param([string]$Heading)
             $unreleased = [regex]::Match($changeLog, '(?s)## \[Unreleased\](?<body>.*?)(?=\r?\n## \[\d)').Groups['body'].Value
@@ -986,6 +981,18 @@ Describe 'Documentation of the sections of the version baseline' {
         function New-DotNetFact {
             param([string]$DotNetVersion = '4.8.04161', [int]$DotNetRelease = 528449, $DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4813.0' }))
             [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = 20348; OsUbr = 5870; DotNetRelease = $DotNetRelease; DotNetVersion = $DotNetVersion; DotNetFiles = $DotNetFiles; SharePointBuild = '16.0.20326.20278'; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent' }
+        }
+        function Get-JudgedRows {
+            param($Facts, $Config = @{})
+            $folder = Join-Path -Path $TestDrive -ChildPath ('sections-' + [guid]::NewGuid().ToString('N'))
+            New-Item -Path $folder -ItemType Directory -Force | Out-Null
+            Copy-Item -Path $shippedPath -Destination (Join-Path -Path $folder -ChildPath 'VersionBaseline.json')
+            $baseline = (Get-SPSVersionBaselineData -ConfigFolder $folder).Baseline
+            $setting = Get-SPSWeatherVersionBaselineSetting -Config $Config
+            InModuleScope SPSWeather.Common -Parameters @{ S = $setting; B = $baseline; F = @($Facts) } {
+                param($S, $B, $F)
+                @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $S -Baseline $B -Fact @($F) -Now ([datetime]'2026-12-10'))
+            }
         }
         function Get-JudgedRow {
             param($Fact, $Config = @{})
@@ -1075,8 +1082,8 @@ Describe 'Documentation of the sections of the version baseline' {
         }
 
         It 'gives the titles of the old .NET table, in both languages, in the wiki and in the change log' {
-            $oldTable.En | Should -Be 'Versions - .NET Framework installed (version baseline off)'
-            $oldTable.Fr | Should -Be 'Versions - .NET Framework installé (référentiel désactivé)'
+            $oldTable.En | Should -Be 'Versions - .NET Framework installed'
+            $oldTable.Fr | Should -Be 'Versions - .NET Framework installé'
             $flat | Should -Match ([regex]::Escape($oldTable.En))
             $flat | Should -Match ([regex]::Escape($oldTable.Fr))
             $flatLog = $changeLog -replace '\s+', ' '
@@ -1104,32 +1111,70 @@ Describe 'Documentation of the sections of the version baseline' {
         }
     }
 
-    Context 'the old .NET table, read only when the version baseline does not give the version' {
-        It 'has the condition of the entry script that the wiki, the change log and the health checks say' {
-            $condition | Should -Be '$ExclusionRules.Contains(''VersionBaselineStatus'') -or @($versionBaselineSetting.Disabled) -contains ''AdvisoryNotFixed'''
-            foreach ($text in ($flat -replace '`', ''), (($changeLog -replace '\s+', ' ') -replace '`', ''), ($healthChecks -replace '`', '')) {
-                $text | Should -Match 'VersionBaselineStatus'
-                $text | Should -Match 'AdvisoryNotFixed'
+    Context 'the old .NET table, read in every run and kept for the servers that the version baseline says nothing about' {
+        BeforeAll {
+            function script:New-ServerFact {
+                param([string]$Server)
+                $fact = New-DotNetFact
+                $fact.Server = $Server
+                $fact
             }
-            $flat | Should -Match 'is \*\*only read and shown when the version baseline does not give the version\*\*: when `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE is turned off \(`Disabled = @\(''AdvisoryNotFixed''\)`'
-            $flat | Should -Match 'In any other case it is not collected'
-            (($changeLog -replace '\s+', ' ')) | Should -Match 'is only read when the version baseline does not give the version: when `VersionBaselineStatus` is in `ExclusionRules`, or when the check of the CVE is turned off \(`Disabled = @\(''AdvisoryNotFixed''\)`\)'
-            $healthChecks | Should -Match '(?m)^\| \.NET version \|.*only read when the \[Version baseline\]\(Version-Baseline\) does not give the version.*when `VersionBaselineStatus` is excluded, or when its `AdvisoryNotFixed` check is turned off'
+            function script:Get-OldTableServers {
+                param($Config = @{}, [string[]]$Servers = @('APP1', 'WFE1'), [switch]$NoRows)
+                $rows = if ($NoRows) { @() } else { @(Get-JudgedRows -Facts @($Servers | ForEach-Object { New-ServerFact -Server $_ }) -Config $Config) }
+                $legacy = @($Servers | ForEach-Object { [PSCustomObject][ordered]@{ Farm = 'CONTENT'; Server = $_; NetVersion = '4.8.04161'; NetRequiredVersion = $true } })
+                $sections = Get-SPSVersionBaselineSection -Row $rows -DotNetVersion $legacy
+                , @($sections['SYSDOTNETVersion'] | ForEach-Object { $_.Server })
+            }
         }
 
-        It 'reads the table when the check is excluded or when the check of the CVE is off, whatever the case of its name, and in no other case' {
-            $default = Get-SPSWeatherVersionBaselineSetting -Config @{}
-            (& $readsOldTable -ExclusionRules @('VersionBaselineStatus') -versionBaselineSetting $default) | Should -BeTrue
-            (& $readsOldTable -ExclusionRules @('EvtViewerStatus', 'VersionBaselineStatus') -versionBaselineSetting $default) | Should -BeTrue
-            foreach ($name in 'AdvisoryNotFixed', 'advisorynotfixed') {
-                $off = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @($name) } }
-                (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $off) | Should -BeTrue -Because $name
-            }
-            (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $default) | Should -BeFalse
-            (& $readsOldTable -ExclusionRules @('EvtViewerStatus', 'SQLAliasStatus') -versionBaselineSetting $default) | Should -BeFalse
+        It 'says in the wiki, the change log and the health checks that the table is kept for the servers that the .NET Framework section says nothing about, and when' {
+            $flat | Should -Match 'is \*\*read in every run\*\* and \*\*kept for the servers that the \*\.NET Framework\* section says nothing about\*\*: when `VersionBaselineStatus` is in `ExclusionRules`, when the check of the CVE is turned off \(`Disabled = @\(''AdvisoryNotFixed''\)`, without regard to case\), when an exception hides the row of a server, or when the baseline has nothing to judge for it'
+            $flat | Should -Match 'so that no server is listed twice and none is left without its version'
+            $flat | Should -Not -Match 'In any other case it is not collected'
+            $log = $changeLog -replace '\s+', ' '
+            $log | Should -Match 'is still read in every run and is kept for the servers that the \*Versions - \.NET Framework\* section says nothing about: when `VersionBaselineStatus` is in `ExclusionRules`, when the check of the CVE is turned off \(`Disabled = @\(''AdvisoryNotFixed''\)`\), when an exception hides the row of a server, or when the baseline has nothing to judge for it'
+            $log | Should -Match 'so that no server is listed twice and none is left without its version'
+            $log | Should -Not -Match 'is only read when the version baseline does not give the version'
+            $healthChecks | Should -Match '(?m)^\| \.NET version \|.*is kept for the servers that the \[Version baseline\]\(Version-Baseline\) says nothing about in the rows of its \*\.NET Framework\* section: when `VersionBaselineStatus` is excluded, when its `AdvisoryNotFixed` check is turned off, or when an exception hides the row of a server'
+        }
+
+        It 'is read without any condition by the entry script, which is what the wiki says' {
+            $entrySource | Should -Match '(?s)Write-Output ''Getting \.Net Framework Version for Each SharePoint Server''\s*\r?\n\s*\$tbSYSDOTNETVersion \+= Get-SYSDOTNETVersion'
+            $entrySource | Should -Not -Match 'ExclusionRules\.Contains\(''VersionBaselineStatus''\) -or @\(\$versionBaselineSetting\.Disabled\)'
+        }
+
+        It 'shows no server of the old table when the baseline says every server (the usual case)' {
+            (Get-OldTableServers) | Should -Be @()
+        }
+
+        It 'shows every server of the old table when the check is excluded, since the baseline says no server' {
+            (Get-OldTableServers -NoRows) | Should -Be @('APP1', 'WFE1')
+        }
+
+        It 'shows every server of the old table when the check of the CVE is turned off, whatever the case of its name, and the rows of the baseline say no .NET version' -ForEach @(
+            @{ Name = 'AdvisoryNotFixed' }
+            @{ Name = 'advisorynotfixed' }
+        ) {
+            $config = @{ VersionBaseline = @{ Disabled = @($Name) } }
+            @(Get-JudgedRows -Facts @((New-ServerFact -Server 'APP1')) -Config $config | Where-Object { $_.Product -eq '.NET Framework' }).Count | Should -Be 0
+            (Get-OldTableServers -Config $config) | Should -Be @('APP1', 'WFE1')
+        }
+
+        It 'shows only the server that an exception hides, and not the other, which the baseline says' {
+            $config = @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'AdvisoryNotFixed'; Target = 'CVE-2026-142748'; Server = 'APP1' }) } }
+            (Get-OldTableServers -Config $config) | Should -Be @('APP1')
+        }
+
+        It 'shows every server of the old table when an exception hides the CVE on all of them: the version of no server is lost' {
+            $config = @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'AdvisoryNotFixed'; Target = 'CVE-2026-142748' }) } }
+            (Get-OldTableServers -Config $config) | Should -Be @('APP1', 'WFE1')
+        }
+
+        It 'does not show the old table for the other checks that are turned off, since the rows of the .NET Framework section are still there' {
             foreach ($other in 'LifecycleEnded', 'LifecycleEnding', 'BuildOutOfSupport', 'BuildSupportEnding', 'BelowMinimum', 'NotInBaseline', 'BaselineStale') {
-                $off = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @($other) } }
-                (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $off) | Should -BeFalse -Because $other
+                $config = @{ VersionBaseline = @{ Disabled = @($other) } }
+                (Get-OldTableServers -Config $config) | Should -Be @() -Because $other
             }
         }
 
@@ -1141,8 +1186,39 @@ Describe 'Documentation of the sections of the version baseline' {
                 $resolved = Get-SPSWeatherVersionBaselineSetting -Config $config
                 @($resolved.Messages).Count | Should -Be 0
                 @($resolved.Disabled) | Should -Be @('AdvisoryNotFixed')
-                (& $readsOldTable -ExclusionRules @() -versionBaselineSetting $resolved) | Should -BeTrue
+                (Get-OldTableServers -Config $config) | Should -Be @('APP1', 'WFE1')
             }
+        }
+    }
+
+    Context 'the rules that the review of the pull request settled, in the wiki and in the change log' {
+        It 'says that an exception with a key that is not known is ignored as a whole, and the code does so, with a message that says it' {
+            $flat | Should -Match 'An exception that holds a \*\*key that is not known\*\* \(`Sevrer` for `Server`, for instance\) is \*\*ignored as a whole\*\*'
+            $flat | Should -Match 'would apply to \*\*every\*\* server, and hide the CVE everywhere'
+            ($changeLog -replace '\s+', ' ') | Should -Match 'an exception that holds a key that is not known, a misspelled `Server` for instance, is ignored as a whole, since it would apply to every server'
+            $resolved = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'AdvisoryNotFixed'; Target = 'CVE-2026-142748'; Sevrer = 'APP1' }) } }
+            @($resolved.Exceptions).Count | Should -Be 0
+            ($resolved.Messages -join ' ') | Should -Match 'Sevrer is not a known setting.*the exception is ignored'
+        }
+
+        It 'says that a Windows build key has no leading zero, and the loader refuses it' {
+            $flat | Should -Match 'The Windows build, a whole number \*\*without a leading zero\*\* \(`20348`\)'
+            $flat | Should -Match 'the key `020348`, which no server has'
+            ($changeLog -replace '\s+', ' ') | Should -Match 'or the key `020348`, is refused instead of switching a CVE off'
+        }
+
+        It 'says that a baseline dated in the future is a BaselineStale warning, and the judge gives it' {
+            $flat | Should -Match 'or its date is \*\*in the future\*\* \(\*which is in the future\*\)'
+            ($changeLog -replace '\s+', ' ') | Should -Match 'with no valid date or dated in the future \(`BaselineStale`, 60 by default\)'
+        }
+
+        It 'says that the name of the file is the target of the NotChecked row of a file that cannot be read' {
+            $flat | Should -Match 'The \*\*name of the file is the target of the row\*\*: two files that cannot be read are two rows with two identities'
+        }
+
+        It 'says that the readiness script reads ExclusionRules as a run does' {
+            $flat | Should -Match 'is read as a run reads it \(`ExclusionRules\.Contains\(''VersionBaselineStatus''\)`\)'
+            ($changeLog -replace '\s+', ' ') | Should -Match 'skips the file when the check is excluded, reading `ExclusionRules` as a run does'
         }
     }
 
@@ -1354,7 +1430,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $entry | Should -Not -BeNullOrEmpty
             $entry | Should -Match '\(#172\)\.$'
             $entry | Should -Match ([regex]::Escape('the version is now said in the rows of the *Versions - .NET Framework* section of the *Versions & support* area'))
-            $entry | Should -Match ([regex]::Escape('The old table (`SYSDOTNETVersion`) is only read when the version baseline does not give the version'))
+            $entry | Should -Match ([regex]::Escape('The old table (`SYSDOTNETVersion`) is still read in every run and is kept for the servers that the *Versions - .NET Framework* section says nothing about'))
             $entry | Should -Match ([regex]::Escape('`VersionBaselineStatus` is in `ExclusionRules`'))
             $entry | Should -Match ([regex]::Escape('`Disabled = @(''AdvisoryNotFixed'')`'))
             $entry | Should -Match ([regex]::Escape('*' + $oldTable.En + '*'))
