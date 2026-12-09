@@ -935,3 +935,156 @@ Describe 'Entry script Search crawl settings' {
         }
     }
 }
+
+Describe 'Entry script version baseline' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the VersionBaseline block once, before the run setting that records it, and shows the messages in the transcript' {
+        $setting = $entrySource.IndexOf('$versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('-SearchCrawlSetting $searchCrawlSetting -VersionBaselineSetting $versionBaselineSetting')
+        $setting | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $setting
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherVersionBaselineSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$versionBaselineMessage in \$versionBaselineSetting\.Messages\) \{ Write-Warning -Message \$versionBaselineMessage \}'
+    }
+
+    It 'records the messages of the VersionBaseline block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$versionBaselineMessage in \$versionBaselineSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather version baseline configuration: \$versionBaselineMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    It 'adds the section to the report, with its table started empty' {
+        $entrySource | Should -Match '\$tbVersionBaselineStatus = @\(\)'
+        $entrySource | Should -Match '\$versionSections = Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus'
+        foreach ($section in 'VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus') {
+            $entrySource | Should -Match "$section\s+= \`$versionSections\['$section'\]"
+        }
+    }
+
+    It 'always reads the .NET table of before, whatever the version baseline does, and hands it to the splitter that keeps the servers that the baseline says nothing about' {
+        $match = [regex]::Match($entrySource, '(?s)(?<before>[^\r\n]*\r?\n)\s*Write-Output ''Getting \.Net Framework Version for Each SharePoint Server''\s*\r?\n\s*\$tbSYSDOTNETVersion \+= Get-SYSDOTNETVersion')
+        $match.Success | Should -BeTrue
+        $match.Groups['before'].Value | Should -Not -Match '^\s*(if|elseif|else)\b'
+        $entrySource | Should -Not -Match '(?m)^\s*if \(.*\)\s*\{\s*\r?\n\s*Write-Output ''Getting \.Net Framework Version'
+        $entrySource | Should -Match '\$versionSections = Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus -DotNetVersion \$tbSYSDOTNETVersion'
+        $entrySource | Should -Match "SYSDOTNETVersion\s+= \`$versionSections\['SYSDOTNETVersion'\]"
+        $entrySource | Should -Not -Match 'SYSDOTNETVersion\s+= \$tbSYSDOTNETVersion'
+    }
+
+    Context 'the block that checks the versions against the baseline' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''VersionBaselineStatus''\)\)\) \{.*?-ConfigFolder \$pathConfigFolder\s*\r?\n\s*\})')
+            $script:baselineBlock = $match.Groups[1].Value
+            function script:Invoke-BaselineBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList); Output = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $spServers = @('APP1', 'WFE1'); $versionBaselineSetting = 'setting'; $pathConfigFolder = 'C:\SPSWeather\Config'
+                    $tbVersionBaselineStatus = @('already')
+                    function Write-Output { param($InputObject) [void]$captured.Output.Add($InputObject) }
+                    function Get-SPSVersionBaselineStatus {
+                        param($Server, $InstallAccount, $Farm, $Servers, $Setting, $ConfigFolder)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Servers = $Servers; Setting = $Setting; ConfigFolder = $ConfigFolder })
+                        [PSCustomObject]@{ Check = 'AdvisoryNotFixed' }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbVersionBaselineStatus
+                } $Exclusions $baselineBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls); Output = @($captured.Output) }
+            }
+        }
+
+        It 'finds the block, in the part of the run that has the servers of the farm' {
+            $baselineBlock | Should -Match 'Get-SPSVersionBaselineStatus -Server \$spTargetServer'
+            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
+            $inside | Should -BeGreaterThan 0
+            $entrySource.IndexOf($baselineBlock) | Should -BeGreaterThan $inside
+            $entrySource.IndexOf($baselineBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+        }
+
+        It 'calls the collector once for the farm, with the servers, the resolved setting and the Config folder, and adds the rows to the table' {
+            $r = Invoke-BaselineBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            @($r.Calls[0].Servers) | Should -Be @('APP1', 'WFE1')
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Calls[0].ConfigFolder | Should -Be 'C:\SPSWeather\Config'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].Check | Should -Be 'AdvisoryNotFixed'
+        }
+
+        It 'tells in the transcript that it checks the versions against the baseline' {
+            (Invoke-BaselineBlock).Output | Should -Contain 'Checking the versions of the servers against the version baseline'
+            (Invoke-BaselineBlock -Exclusions @('VersionBaselineStatus')).Output | Should -Not -Contain 'Checking the versions of the servers against the version baseline'
+        }
+
+        It 'does nothing when VersionBaselineStatus is excluded, and is not turned off by the other exclusions' {
+            $off = Invoke-BaselineBlock -Exclusions @('VersionBaselineStatus')
+            $off.Calls.Count | Should -Be 0
+            $off.Rows.Count | Should -Be 1
+            (Invoke-BaselineBlock -Exclusions @('LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'SearchCrawlStatus')).Calls.Count | Should -Be 1
+        }
+    }
+
+    Context 'the farm whose servers cannot be listed' {
+        BeforeAll {
+            $start = $entrySource.IndexOf('elseif (-not($ExclusionRules.Contains(''VersionBaselineStatus''))) {')
+            $script:unlistedBlock = ''
+            if ($start -ge 0) {
+                $depth = 0
+                for ($i = $entrySource.IndexOf('{', $start); $i -lt $entrySource.Length; $i++) {
+                    if ($entrySource[$i] -eq '{') { $depth++ }
+                    elseif ($entrySource[$i] -eq '}') { $depth--; if ($depth -eq 0) { $script:unlistedBlock = $entrySource.Substring($start, $i - $start + 1); break } }
+                }
+            }
+            function script:Invoke-UnlistedBlock {
+                param($Exclusions = @('None'), $Servers = $null)
+                $rows = & {
+                    param($ExclusionRules, $block, $spServers)
+                    $spFarm = @{ Name = 'CONTENT' }
+                    $tbVersionBaselineStatus = @('already')
+                    . ([scriptblock]::Create('if ($null -ne $spServers) { $tbVersionBaselineStatus += ''collected'' }' + [Environment]::NewLine + $block)) | Out-Null
+                    $tbVersionBaselineStatus
+                } $Exclusions $unlistedBlock $Servers
+                @($rows)
+            }
+        }
+
+        It 'finds the block right after the part of the run that has the servers of the farm, and before the SQL Server part' {
+            $unlistedBlock | Should -Not -BeNullOrEmpty
+            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
+            $inside | Should -BeGreaterThan 0
+            $entrySource.IndexOf($unlistedBlock) | Should -BeGreaterThan $entrySource.IndexOf('-Servers $spServers `' + [Environment]::NewLine + '                    -WarningPercentage 20')
+            $entrySource.IndexOf($unlistedBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+        }
+
+        It 'adds one NotChecked row for the farm, told as not a finding about the servers, when the servers cannot be listed' {
+            $rows = Invoke-UnlistedBlock
+            $rows.Count | Should -Be 2
+            $rows[0] | Should -Be 'already'
+            $row = $rows[1]
+            $row.Farm | Should -Be 'CONTENT'
+            $row.Server | Should -Be ''
+            $row.Product | Should -Be 'Versions'
+            $row.Check | Should -Be 'NotChecked'
+            $row.Target | Should -Be ''
+            $row.IsInfo | Should -BeTrue
+            $row.Detail | Should -Match 'The list of the servers of the farm could not be read: the versions of the servers were not checked'
+            $row.Recommendation | Should -Match 'not a finding about the servers'
+            @($row.PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Product', 'Check', 'Target', 'Detail', 'Recommendation', 'IsInfo')
+        }
+
+        It 'adds nothing when VersionBaselineStatus is excluded, and nothing when the servers are listed' {
+            (Invoke-UnlistedBlock -Exclusions @('VersionBaselineStatus')).Count | Should -Be 1
+            $listed = Invoke-UnlistedBlock -Servers @('APP1')
+            $listed.Count | Should -Be 2
+            $listed[1] | Should -Be 'collected'
+            (Invoke-UnlistedBlock -Exclusions @('LimitStatus', 'KerberosSpnStatus', 'SearchCrawlStatus')).Count | Should -Be 2
+        }
+    }
+}

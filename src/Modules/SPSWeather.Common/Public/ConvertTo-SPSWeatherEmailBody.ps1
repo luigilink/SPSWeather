@@ -152,6 +152,11 @@
         IISDriftStatus          = @{ Label = @('Server', 'Site'); Detail = @('Detail') }
         OfficeOnlineStatus      = @{ Label = @('Server', 'Target'); Detail = @('Detail') }
         KerberosSpnStatus       = @{ Label = @('WebApplication', 'Spn', 'Check'); Detail = @('Detail') }
+        VersionWindowsServerStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
+        VersionSharePointServerStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
+        VersionDotNetFrameworkStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
+        VersionWorkflowManagerStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
+        VersionBaselineStatus   = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
         SYSDiskUsageStatus      = @{ Label = @('Server', 'DriveLetter'); Detail = @('FreePercent', 'Status') }
         SYSEventViewerAppErrors = @{ Label = @('Server', 'Name'); Detail = @('Count') }
         SPSContentDBStatus      = @{ Label = @('DatabaseName', 'Name'); Detail = @('Upgrade', 'Status') }

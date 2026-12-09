@@ -1,0 +1,117 @@
+﻿function Get-SPSVersionBaselineStatus {
+    <#
+        .SYNOPSIS
+        Checks the versions that the servers of a farm run against the version baseline: the end of support of Windows Server and of the
+        SharePoint build, the build that fixes a critical CVE (.NET Framework, Windows, SharePoint), and the minimum version of the
+        Workflow Manager client.
+
+        .DESCRIPTION
+        The version baseline check of the report (section VersionBaselineStatus). The baseline is a file (VersionBaseline.json, and the
+        optional VersionBaseline.custom.json of the site), so that a new CVE or a new Public Update is a line in a file and not a release
+        of SPSWeather. See the wiki page Version-Baseline.
+
+        It reads the baseline (Get-SPSVersionBaselineData), then the versions on each server (Get-SPSVersionBaselineFact, read-only, one
+        remote session per server), and judges the facts with Get-SPSVersionBaselineRow. Nothing is ever changed: an update is never
+        installed.
+
+        A baseline or a version that could not be read gives a NotChecked row that says so: it is never taken for a farm with no problem.
+        Whatever goes wrong, the run is never stopped.
+
+        .PARAMETER Server
+        FQDN of the farm entry point.
+
+        .PARAMETER InstallAccount
+        The account used for the remote sessions.
+
+        .PARAMETER Farm
+        Farm label written in the Farm column of the rows.
+
+        .PARAMETER Servers
+        The servers of the farm. Without it, only the entry point is read.
+
+        .PARAMETER Setting
+        The result of Get-SPSWeatherVersionBaselineSetting. Without it the check works with its defaults.
+
+        .PARAMETER ConfigFolder
+        The folder that holds VersionBaseline.json (the Config folder of SPSWeather).
+
+        .EXAMPLE
+        $tbVersionBaselineStatus += Get-SPSVersionBaselineStatus -Server $spTargetServer -InstallAccount $ADM -Farm 'CONTENT' -Servers $spServers -Setting $versionBaselineSetting -ConfigFolder $pathConfigFolder
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Object[]])]
+    param
+    (
+        [Parameter(Mandatory = $true)]
+        [System.String]
+        $Server,
+
+        [Parameter()]
+        [System.Management.Automation.PSCredential]
+        $InstallAccount,
+
+        [Parameter(Mandatory = $true)]
+        [System.String]
+        $Farm,
+
+        [Parameter()]
+        [System.String[]]
+        $Servers,
+
+        [Parameter()]
+        [AllowNull()]
+        $Setting,
+
+        [Parameter(Mandatory = $true)]
+        [System.String]
+        $ConfigFolder
+    )
+
+    if ($null -eq $Setting) { $Setting = Get-SPSWeatherVersionBaselineSetting -Config $null }
+
+    # Nothing to read when every check is off
+    if (@($Setting.Disabled).Count -ge @($Setting.Checks).Count) { return @() }
+
+    $data = $null
+    try { $data = Get-SPSVersionBaselineData -ConfigFolder $ConfigFolder }
+    catch { $data = [PSCustomObject]@{ Baseline = $null; Error = "$($_.Exception.Message)"; Messages = @() } }
+    foreach ($message in @($data.Messages)) { Write-Warning -Message "Version baseline of farm '$Farm': $message" }
+    if ($data.Error) {
+        return @(Get-SPSVersionBaselineRow -Farm $Farm -Setting $Setting -Baseline $null -Fact @() -BaselineError "$($data.Error)")
+    }
+
+    # The files of the .NET Framework that a CVE of the baseline names: a new CVE that is fixed in another file needs no release of SPSWeather
+    $dotNetFiles = @(@('System.Web.dll') + @($data.Baseline.Advisories | Where-Object -FilterScript { $_.Product -eq 'DotNetFramework' -and $_.File } | ForEach-Object -Process { "$($_.File)" }) | Group-Object -Property { $_.ToLowerInvariant() } | ForEach-Object -Process { $_.Group[0] })
+    $facts = @()
+    try { $facts = @(Get-SPSVersionBaselineFact -Server $Server -InstallAccount $InstallAccount -Farm $Farm -Servers $Servers -DotNetFile $dotNetFiles) }
+    catch {
+        Write-Warning -Message "Version baseline of farm '$Farm': the versions could not be read ($($_.Exception.Message))."
+        return @([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                Server         = ''
+                Product        = 'Versions'
+                Check          = 'NotChecked'
+                Target         = ''
+                Detail         = "The versions of the servers could not be read ($($_.Exception.Message)): the check was not done."
+                Recommendation = 'This is not a finding about the servers. Check that the account of the run can reach them over CredSSP; the check is done again at the next run.'
+                IsInfo         = $true
+            })
+    }
+
+    try {
+        return @(Get-SPSVersionBaselineRow -Farm $Farm -Setting $Setting -Baseline $data.Baseline -Fact $facts)
+    }
+    catch {
+        Write-Warning -Message "Version baseline of farm '$Farm': the versions could not be judged ($($_.Exception.Message))."
+        return @([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                Server         = ''
+                Product        = 'Versions'
+                Check          = 'NotChecked'
+                Target         = ''
+                Detail         = "The versions of the servers could not be judged ($($_.Exception.Message)): the check was not done."
+                Recommendation = 'This is not a finding about the servers. Please report it with the log of the run (https://github.com/luigilink/SPSWeather/issues); the check is done again at the next run.'
+                IsInfo         = $true
+            })
+    }
+}

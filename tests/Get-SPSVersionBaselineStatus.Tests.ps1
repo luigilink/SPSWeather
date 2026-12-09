@@ -1,0 +1,162 @@
+﻿# Tests of the collector of the version baseline check (#172): Get-SPSVersionBaselineStatus. The baseline reader and the remote reader are mocked:
+# what it reads and when (every check off reads nothing at all), the warnings about the baseline file, that a baseline or a version that cannot be
+# read gives a NotChecked row (never nothing), and that it never stops a run.
+
+BeforeAll {
+    $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+    Import-Module -Name (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/SPSWeather.Common.psd1') -Force
+    $script:cred = [System.Management.Automation.PSCredential]::new('CONTOSO\svc', (ConvertTo-SecureString 'p' -AsPlainText -Force))
+    $script:shipped = (Get-SPSVersionBaselineData -ConfigFolder (Join-Path -Path $repoRoot -ChildPath 'src/Config')).Baseline
+
+    function script:New-Fact {
+        param([string]$Server = 'WFE1', [string]$SystemWeb = '4.8.4805.0')
+        [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = 20348; OsUbr = 5870; DotNetRelease = 528449; DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = $SystemWeb }); SharePointBuild = '16.0.20326.20278'; WorkflowManagerClient = '' }
+    }
+    function script:Invoke-Status {
+        param($Data = $null, $Facts = $null, $Setting = $null, [switch]$DataThrows, [switch]$FactThrows, [switch]$JudgeThrows, $Servers = @('WFE1', 'WFE2'))
+        if ($null -eq $Data) { $Data = [PSCustomObject]@{ Baseline = $script:shipped; Error = ''; Messages = @() } }
+        if ($null -eq $Facts) { $Facts = @((New-Fact -Server 'WFE1'), (New-Fact -Server 'WFE2')) }
+        $global:StatusTest = @{ Data = $Data; Facts = $Facts; DataThrows = [bool]$DataThrows; FactThrows = [bool]$FactThrows; DataCalls = 0; FactCalls = 0; FactArguments = $null; DataArguments = $null; Warnings = @() }
+        $global:StatusSetting = $Setting
+        $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred; Servers = $Servers; Judge = [bool]$JudgeThrows } {
+            param($Cred, $Servers, $Judge)
+            Mock Get-SPSVersionBaselineData {
+                $global:StatusTest.DataCalls++
+                $global:StatusTest.DataArguments = @{ ConfigFolder = $ConfigFolder }
+                if ($global:StatusTest.DataThrows) { throw 'the disk is gone' }
+                $global:StatusTest.Data
+            }
+            Mock Get-SPSVersionBaselineFact {
+                $global:StatusTest.FactCalls++
+                $global:StatusTest.FactArguments = @{ Server = $Server; Farm = $Farm; Servers = @($Servers); DotNetFile = @($DotNetFile) }
+                if ($global:StatusTest.FactThrows) { throw 'no CredSSP' }
+                $global:StatusTest.Facts
+            }
+            if ($Judge) { Mock Get-SPSVersionBaselineRow { throw 'broken' } }
+            Mock Write-Warning { $global:StatusTest.Warnings += @($Message) }
+            $arguments = @{ Server = 'APP1.contoso.com'; InstallAccount = $Cred; Farm = 'CONTENT'; Servers = $Servers; ConfigFolder = 'C:\SPSWeather\Config' }
+            if ($null -ne $global:StatusSetting) { $arguments.Setting = $global:StatusSetting }
+            @(Get-SPSVersionBaselineStatus @arguments)
+        }
+        $list = @()
+        if ($null -ne $found) { $list = @($found) }
+        , $list
+    }
+}
+
+AfterAll {
+    Remove-Variable -Name StatusTest, StatusSetting -Scope Global -ErrorAction SilentlyContinue
+    Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'Get-SPSVersionBaselineStatus: what it reads' {
+    It 'reads the baseline once, from the folder that it is given, and the versions once, of the servers that it is given' {
+        $null = Invoke-Status
+        $global:StatusTest.DataCalls | Should -Be 1
+        $global:StatusTest.DataArguments.ConfigFolder | Should -Be 'C:\SPSWeather\Config'
+        $global:StatusTest.FactCalls | Should -Be 1
+        $global:StatusTest.FactArguments.Server | Should -Be 'APP1.contoso.com'
+        $global:StatusTest.FactArguments.Farm | Should -Be 'CONTENT'
+        @($global:StatusTest.FactArguments.Servers) | Should -Be @('WFE1', 'WFE2')
+    }
+
+    It 'asks for System.Web.dll and for the file of each CVE of .NET Framework of the baseline, each once' {
+        $first = [PSCustomObject]@{ Id = 'CVE-1'; Title = ''; Severity = 'Critical'; Product = 'DotNetFramework'; File = 'System.Data.dll'; Fixed = [ordered]@{ '4.8' = '4.8.1.1' }; Kb = [ordered]@{}; Source = '' }
+        $second = [PSCustomObject]@{ Id = 'CVE-2'; Title = ''; Severity = 'Critical'; Product = 'DotNetFramework'; File = 'SYSTEM.DATA.dll'; Fixed = [ordered]@{ '4.8' = '4.8.1.1' }; Kb = [ordered]@{}; Source = '' }
+        $other = [PSCustomObject]@{ Id = 'CVE-3'; Title = ''; Severity = 'Critical'; Product = 'WindowsServer'; File = 'ntdll.dll'; Fixed = [ordered]@{ '20348' = '20348.1' }; Kb = [ordered]@{}; Source = '' }
+        $baseline = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @($first, $second, $other); SharePointBuilds = @(); Minimums = @() }
+        $null = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $baseline; Error = ''; Messages = @() })
+        @($global:StatusTest.FactArguments.DotNetFile | Sort-Object) | Should -Be @('System.Data.dll', 'System.Web.dll')
+    }
+
+    It 'asks for System.Web.dll alone when the baseline has no CVE of .NET Framework' {
+        $baseline = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @(); SharePointBuilds = @(); Minimums = @() }
+        $null = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $baseline; Error = ''; Messages = @() })
+        @($global:StatusTest.FactArguments.DotNetFile) | Should -Be @('System.Web.dll')
+    }
+
+    It 'judges what it reads, with the shipped baseline: the CVE of .NET Framework is a failure, the rest of the lab is fine' {
+        $rows = Invoke-Status -Facts @((New-Fact))
+        $rows | Where-Object -FilterScript { $_.Check -eq 'AdvisoryNotFixed' } | Should -Not -BeNullOrEmpty
+        $rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Product -eq 'Windows Server' } | Should -Not -BeNullOrEmpty
+        foreach ($row in $rows) { $row.Farm | Should -Be 'CONTENT' }
+    }
+
+    It 'reads nothing when every check is turned off' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @('LifecycleEnded', 'LifecycleEnding', 'AdvisoryNotFixed', 'BuildOutOfSupport', 'BuildSupportEnding', 'BelowMinimum', 'NotInBaseline', 'BaselineStale') } }
+        $rows = Invoke-Status -Setting $setting
+        $rows.Count | Should -Be 0
+        $global:StatusTest.DataCalls | Should -Be 0
+        $global:StatusTest.FactCalls | Should -Be 0
+    }
+
+    It 'still reads when only some checks are turned off' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @('BaselineStale') } }
+        $null = Invoke-Status -Setting $setting
+        $global:StatusTest.FactCalls | Should -Be 1
+    }
+
+    It 'gives nothing for a farm that has no server fact' {
+        (Invoke-Status -Facts @()).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-SPSVersionBaselineStatus: the baseline' {
+    It 'writes each message about the baseline file as a warning, with the farm, and still judges' {
+        $data = [PSCustomObject]@{ Baseline = $script:shipped; Error = ''; Messages = @('VersionBaseline.custom.json.Advisories[1] needs an Id: it is ignored.') }
+        $rows = Invoke-Status -Data $data
+        @($global:StatusTest.Warnings).Count | Should -Be 1
+        $global:StatusTest.Warnings[0] | Should -Match "Version baseline of farm 'CONTENT': VersionBaseline\.custom\.json\.Advisories\[1\] needs an Id"
+        $rows.Count | Should -BeGreaterThan 0
+    }
+
+    It 'gives one NotChecked row, and reads no version, when the baseline cannot be read' {
+        $data = [PSCustomObject]@{ Baseline = $null; Error = "The version baseline file 'C:\x' does not exist"; Messages = @() }
+        $rows = Invoke-Status -Data $data
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'The version baseline could not be read'
+        $rows[0].Detail | Should -Match 'does not exist'
+        $global:StatusTest.FactCalls | Should -Be 0
+    }
+
+    It 'gives a NotChecked row, and does not stop, when reading the baseline throws' {
+        $rows = Invoke-Status -DataThrows
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'the disk is gone'
+    }
+}
+
+Describe 'Get-SPSVersionBaselineStatus: it never stops a run, and never takes a failure for a farm with no problem' {
+    It 'gives a NotChecked row that says why, and warns, when the versions cannot be read' {
+        $rows = Invoke-Status -FactThrows
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Product | Should -Be 'Versions'
+        $rows[0].Detail | Should -Match 'The versions of the servers could not be read \(no CredSSP\): the check was not done'
+        $rows[0].Recommendation | Should -Match 'not a finding about the servers'
+        $rows[0].IsInfo | Should -BeTrue
+        @($global:StatusTest.Warnings | Where-Object -FilterScript { $_ -match 'could not be read' }).Count | Should -Be 1
+    }
+
+    It 'gives a NotChecked row that says why, and warns, when the judge breaks' {
+        $rows = Invoke-Status -JudgeThrows
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'could not be judged \(broken\)'
+        $rows[0].Recommendation | Should -Match 'issues'
+        @($global:StatusTest.Warnings | Where-Object -FilterScript { $_ -match 'could not be judged' }).Count | Should -Be 1
+    }
+
+    It 'keeps the other servers when one of them could not be read' {
+        $failed = [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'WFE2'; Error = 'Access is denied' }
+        $rows = Invoke-Status -Facts @((New-Fact -Server 'WFE1'), $failed)
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' -and $_.Server -eq 'WFE2' }).Count | Should -Be 1
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Server -eq 'WFE1' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'works without a setting, with the defaults' {
+        (Invoke-Status).Count | Should -BeGreaterThan 0
+    }
+}

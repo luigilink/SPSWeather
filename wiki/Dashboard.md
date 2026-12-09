@@ -9,9 +9,11 @@ IIS site (as SPSUpdate does), so operators browse a stable URL per farm.
 - **One dashboard per farm**, written as `<App>-<Env>-<Farm>-dashboard.html`:
   - an **overall-health donut** (OK / warning / failure split) with a weather glyph;
   - a **30-run history bar chart** with trend arrows versus the previous run;
-  - **up to ten functional-area cards** (Farm & Upgrade, Trust Farm, Search, Distributed
-    Cache, Timer Jobs & Solutions, Health Analyzer, IIS, System, SQL Server, and, only when
-    a supported limit is reached, Capacity & limits; empty areas are hidden) each with a collapsible detail table.
+  - **functional-area cards** (Farm & Upgrade, Trust Farm, Search, Distributed
+    Cache, Timer Jobs & Solutions, Health Analyzer, IIS, Office Online Server, Kerberos, Versions & support, System, SQL Server, and, only when
+    a supported limit is reached, Capacity & limits; empty areas are hidden), each with a line for each of its sections and a collapsible detail table. The
+    *Versions & support* card has a line for each product (Windows Server, SharePoint Server, .NET Framework, Workflow Manager), with its OK or its
+    alert (see [Version baseline](Version-Baseline)).
 - **One short email per farm** (with `SMTPEnabled = $true`; `SMTPPreview = $true` keeps an HTML copy under `Results\`): only the items needing attention,
   grouped by area (failures first), a KPI strip, and an **Open full dashboard** button
   pointing at the hosted URL. Each area lists at most `EmailMaxItemsPerArea` items

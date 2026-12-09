@@ -268,6 +268,58 @@ if ($null -ne $cfg) {
         }
     }
 
+    # VersionBaseline (optional): the checks of the version baseline that are turned off, its exceptions, its delays and the lowest severity of a CVE.
+    # A value that cannot be used is a WARN, never a FAIL: the run ignores it and says so (Event ID 2001).
+    if ($cfg.Contains('VersionBaseline')) {
+        if (Get-Command -Name Get-SPSWeatherVersionBaselineSetting -ErrorAction SilentlyContinue) {
+            $versionBaselineCheck = Get-SPSWeatherVersionBaselineSetting -Config $cfg
+            if (@($versionBaselineCheck.Messages).Count -gt 0) {
+                foreach ($versionBaselineMessage in @($versionBaselineCheck.Messages)) { Add-CheckResult -Section 'Config' -Name "Key 'VersionBaseline'" -Status 'WARN' -Detail $versionBaselineMessage }
+            }
+            else {
+                Add-CheckResult -Section 'Config' -Name "Key 'VersionBaseline'" -Status 'PASS' -Detail "$(@($versionBaselineCheck.Disabled).Count) check(s) turned off, $(@($versionBaselineCheck.Exceptions).Count) exception(s), warning $($versionBaselineCheck.WarnBeforeEndDays) day(s) before an end of support, CVE of severity $($versionBaselineCheck.MinSeverity) and above"
+            }
+        }
+        else {
+            Add-CheckResult -Section 'Config' -Name "Key 'VersionBaseline'" -Status 'SKIP' -Detail 'SPSWeather.Common is not loaded'
+        }
+    }
+
+    # The version baseline file (on by default, so checked whatever the configuration says, unless the check is excluded): it must be readable, and it says when it was updated.
+    # Same question as the entry script, $ExclusionRules.Contains('VersionBaselineStatus'), so that readiness and a run agree on what is excluded
+    $versionBaselineExcluded = $false
+    $exclusionRules = $cfg['ExclusionRules']
+    if ($null -ne $exclusionRules) {
+        try { $versionBaselineExcluded = [bool]$exclusionRules.Contains('VersionBaselineStatus') } catch { $versionBaselineExcluded = $false }
+    }
+    if ($versionBaselineExcluded) {
+        Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'SKIP' -Detail 'VersionBaselineStatus is in ExclusionRules'
+    }
+    elseif (Get-Command -Name Get-SPSVersionBaselineData -ErrorAction SilentlyContinue) {
+        $baselineCheck = Get-SPSVersionBaselineData -ConfigFolder (Join-Path -Path $PSScriptRoot -ChildPath 'Config')
+        if ($baselineCheck.Error) {
+            Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail "$($baselineCheck.Error): the versions are not checked"
+        }
+        else {
+            # An entry that is ignored is a WARN, and so is the age of the file: the one does not hide the other
+            foreach ($baselineMessage in @($baselineCheck.Messages)) { Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail $baselineMessage }
+            $baseline = $baselineCheck.Baseline
+            $baselineAge = if ($null -ne $baseline.UpdatedOn) { [int]((Get-Date).Date - $baseline.UpdatedOn).TotalDays } else { $null }
+            $baselineDetail = "updated $(if ($null -eq $baselineAge) { 'on an unknown date' } elseif ($baselineAge -lt 0) { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), which is in the future" } else { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), $baselineAge day(s) ago" }); $(@($baseline.Lifecycle).Count) lifecycle, $(@($baseline.Advisories).Count) CVE, $(@($baseline.SharePointBuilds).Count) SharePoint build(s), $(@($baseline.Minimums).Count) minimum(s)"
+            $baselineLimit = if (Get-Command -Name Get-SPSWeatherVersionBaselineSetting -ErrorAction SilentlyContinue) { (Get-SPSWeatherVersionBaselineSetting -Config $cfg).StaleAfterDays } else { 60 }
+            if ($null -eq $baselineAge -or $baselineAge -lt 0) {
+                Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail "$baselineDetail (check the UpdatedOn date of the file)"
+            }
+            elseif ($baselineAge -gt $baselineLimit) {
+                Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail "$baselineDetail (older than $baselineLimit days: update SPSWeather or add the recent entries to VersionBaseline.custom.json)"
+            }
+            elseif (@($baselineCheck.Messages).Count -eq 0) { Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'PASS' -Detail $baselineDetail }
+        }
+    }
+    else {
+        Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'SKIP' -Detail 'SPSWeather.Common is not loaded'
+    }
+
     # Limits (optional): the thresholds, the checks turned off and the exceptions of the supported-limit checks. A value that cannot be
     # used is a WARN, never a FAIL: the run keeps the default of that check and says so (Event ID 2001).
     if ($cfg.Contains('Limits')) {

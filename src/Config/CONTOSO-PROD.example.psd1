@@ -48,7 +48,7 @@
     # ExclusionRules : checks to skip. Authorized values: None, APIHttpStatus,
     # SPSiteHttpStatus, EvtViewerStatus, IISW3WPStatus, HealthStatus, WSPStatus,
     # FailedTimerJob, TimerServiceStatus, SQLInstanceStatus, SQLDatabaseStatus,
-    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus.
+    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus, VersionBaselineStatus.
     ExclusionRules    = @(
         'SPSiteHttpStatus'
         'EvtViewerStatus'
@@ -230,6 +230,39 @@
         Disabled   = @()
         Exceptions = @()
         MaxQueries = 200
+    }
+
+    # VersionBaseline (optional): the version baseline check, which is ON by default. It compares the
+    # versions that each server of the farm runs with the file Config\VersionBaseline.json (shipped with
+    # SPSWeather, replaced by an update) and the optional Config\VersionBaseline.custom.json (yours,
+    # never replaced: add a CVE or a Public Update there the day it is published). It reports Windows
+    # Server past the end of its extended support, a SharePoint Server Subscription Edition build whose
+    # Public Update is no longer supported (a Public Update is supported one year), a build under the
+    # one that fixes a critical CVE (.NET Framework, Windows, SharePoint), and a component under its
+    # minimum version (Workflow Manager client). What is fine is said too, with the date of the
+    # baseline. It only reads: it never installs an update. The values below are the defaults.
+    #   Disabled          : checks to turn off, among LifecycleEnded, LifecycleEnding, AdvisoryNotFixed,
+    #                       BuildOutOfSupport, BuildSupportEnding, BelowMinimum, NotInBaseline,
+    #                       BaselineStale; VersionBaselineStatus in ExclusionRules turns them all off.
+    #                       NotChecked (a version could not be read) cannot be turned off.
+    #   Exceptions        : deliberate differences. A table with Check and at least one of Target (the
+    #                       Id of a CVE, of a lifecycle entry or of a minimum), Product (Windows Server,
+    #                       .NET Framework, SharePoint Server, Workflow Manager client) and Server;
+    #                       Reason is for the people who read this file. Example (Windows Server 2016
+    #                       under an Extended Security Update subscription):
+    #                       @{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Reason = 'ESU' }
+    #   WarnBeforeEndDays : how many days before an end of support the warning starts (0 to 3650).
+    #   StaleAfterDays    : the age of the baseline file after which a warning says that it may be out of
+    #                       date (1 to 3650).
+    #   MinSeverity       : the lowest severity of a CVE that is judged: Critical, Important, Moderate or
+    #                       Low. Below it a CVE is neither reported nor said to be fixed.
+    # A value that cannot be used is reported and ignored. See the wiki page Version baseline.
+    VersionBaseline             = @{
+        Disabled          = @()
+        Exceptions        = @()
+        WarnBeforeEndDays = 90
+        StaleAfterDays    = 60
+        MinSeverity       = 'Critical'
     }
 
     # Dashboard : where the per-farm dashboard HTML is written and how the email CTA

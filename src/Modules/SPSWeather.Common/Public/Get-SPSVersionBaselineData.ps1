@@ -1,0 +1,304 @@
+﻿function Get-SPSVersionBaselineData {
+    <#
+        .SYNOPSIS
+        Reads the version baseline: the shipped file, and the optional file of the site, merged.
+
+        .DESCRIPTION
+        The baseline is the data that decides that a version is too old: the end of support of Windows Server, the build that fixes a
+        critical CVE, every Public Update of SharePoint Server Subscription Edition, and the minimum version of a component. It is a file,
+        so that a new CVE or a new Public Update is a line in a file and not a release of SPSWeather. Nothing is downloaded: the servers
+        often have no Internet access, and a remote file that raises red alerts is a trust risk.
+
+        VersionBaseline.json is shipped with SPSWeather and replaced by an update. VersionBaseline.custom.json, in the same folder, is the
+        file of the site, never replaced: its entries are added to the shipped ones, and replace an entry that has the same Id (the same
+        Version for a SharePoint build).
+
+        The shipped file that is missing, that is not JSON or that has a schema this version does not know is an Error: nothing can be
+        judged. An entry that is not valid, and a custom file that cannot be used, are reported in Messages and ignored, so that one typo
+        does not stop the check. The dates of the SharePoint builds are completed here: the end of support of a Public Update is the second
+        Tuesday of the month of its release in the following year, unless the entry gives SupportEnd.
+
+        An entry is read apart from the others: whatever is wrong with one (a value that is not of the right type, a number that is too
+        big, a line that the judge does not know) is reported and the entry is ignored, never an exception. The shape of Fixed is checked
+        for its product: a line of .NET Framework is 4.8 or 4.8.1 and its build starts with 4, a Windows build is the key and the fixed
+        build is <build>.<revision> (not the 10.0.<build>.<revision> of the update guide), SharePoint has the line SE and a build of 16.0.
+        A custom entry that would replace a shipped one with a line that never matches is thus refused, instead of switching a check off.
+
+        Returns Baseline (UpdatedOn, Lifecycle, Advisories, SharePointBuilds, Minimums; $null with an Error), Error and Messages.
+
+        .PARAMETER ConfigFolder
+        The folder that holds the baseline files (the Config folder of SPSWeather).
+
+        .PARAMETER FileName
+        The name of the shipped file.
+
+        .PARAMETER CustomFileName
+        The name of the file of the site.
+
+        .EXAMPLE
+        $data = Get-SPSVersionBaselineData -ConfigFolder $pathConfigFolder
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Management.Automation.PSCustomObject])]
+    param
+    (
+        [Parameter(Mandatory = $true)]
+        [System.String]
+        $ConfigFolder,
+
+        [Parameter()]
+        [System.String]
+        $FileName = 'VersionBaseline.json',
+
+        [Parameter()]
+        [System.String]
+        $CustomFileName = 'VersionBaseline.custom.json'
+    )
+
+    $supportedSchema = 1
+    $knownSeverities = @('Critical', 'Important', 'Moderate', 'Low')
+    $advisoryProducts = @('WindowsServer', 'DotNetFramework', 'SharePointServer')
+    $minimumProducts = @('WorkflowManagerClient')
+    $messages = New-Object -TypeName System.Collections.ArrayList
+
+    # A date as a text (yyyy-MM-dd, or yyyy-MM for a month) or as a date, which PowerShell 7 may already have made of it
+    function ConvertTo-BaselineDate {
+        param($Raw)
+        if ($null -eq $Raw) { return $null }
+        # A date that has a time is not a day: Windows PowerShell 5.1 leaves such a text as a text, which is refused, and so is it here
+        if ($Raw -is [System.DateTime]) { if ($Raw.TimeOfDay.Ticks -ne 0) { return $null } return $Raw.Date }
+        if ($Raw -isnot [System.String]) { return $null }
+        $date = [System.DateTime]::MinValue
+        if ([System.DateTime]::TryParseExact($Raw.Trim(), [string[]]@('yyyy-MM-dd', 'yyyy-MM'), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$date) -and $date.Year -ge 1990 -and $date.Year -le 2200) { return $date }
+        return $null
+    }
+    function ConvertTo-BaselineVersion {
+        param($Raw)
+        if ($Raw -isnot [System.String]) { return $null }
+        $version = $null
+        if ([System.Version]::TryParse($Raw.Trim(), [ref]$version)) { return $version.ToString() }
+        return $null
+    }
+    function Test-WholeNumber {
+        param($Raw, [long]$Minimum, [long]$Maximum)
+        if ($Raw -isnot [System.Int32] -and $Raw -isnot [System.Int64]) { return $false }
+        return ([long]$Raw -ge $Minimum -and [long]$Raw -le $Maximum)
+    }
+    function Get-Raw {
+        param($Object, [string]$Name)
+        if ($null -eq $Object -or $null -eq $Object.PSObject) { return $null }
+        $property = $Object.PSObject.Properties[$Name]
+        if ($null -eq $property) { return $null }
+        return $property.Value
+    }
+    # A text; a KB number that JSON gives as a number is taken as its text, so that it is never dropped without a word
+    function Get-Text {
+        param($Object, [string]$Name)
+        $value = Get-Raw -Object $Object -Name $Name
+        if ($value -is [System.Int32] -or $value -is [System.Int64]) { return "$value" }
+        if ($value -isnot [System.String]) { return '' }
+        return $value.Trim()
+    }
+    function ConvertTo-LineMap {
+        param($Raw)
+        $map = [ordered]@{}
+        if ($null -eq $Raw -or $Raw -is [System.String] -or $null -eq $Raw.PSObject) { return $null }
+        foreach ($property in $Raw.PSObject.Properties) { $map["$($property.Name)"] = $property.Value }
+        return $map
+    }
+
+    # One file, parsed and checked: the entries that are valid, and what is wrong with the others
+    function Read-BaselineFile {
+        param([string]$Path, [string]$Label)
+        $parsed = $null
+        try {
+            $text = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+            # PowerShell 7 hands back the item of a list of one: the list is looked for in the text, so that both editions refuse it
+            if ($text.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n").StartsWith('[')) { return [PSCustomObject]@{ Error = "$Label must hold one JSON object" } }
+            $parsed = $text | ConvertFrom-Json -ErrorAction Stop
+        }
+        catch { return [PSCustomObject]@{ Error = "$Label cannot be read as JSON ($($_.Exception.Message))" } }
+        if ($null -eq $parsed -or $parsed -is [System.Array] -or $parsed -is [System.String]) { return [PSCustomObject]@{ Error = "$Label must hold one JSON object" } }
+
+        $schema = Get-Raw -Object $parsed -Name 'SchemaVersion'
+        if (-not (Test-WholeNumber -Raw $schema -Minimum $supportedSchema -Maximum $supportedSchema)) {
+            return [PSCustomObject]@{ Error = "$Label has a SchemaVersion that this version of SPSWeather does not know (it reads $supportedSchema)" }
+        }
+
+        $result = [ordered]@{ Error = ''; UpdatedOn = $null; Lifecycle = (New-Object -TypeName System.Collections.ArrayList); Advisories = (New-Object -TypeName System.Collections.ArrayList); SharePointBuilds = (New-Object -TypeName System.Collections.ArrayList); Minimums = (New-Object -TypeName System.Collections.ArrayList) }
+        $result.UpdatedOn = ConvertTo-BaselineDate -Raw (Get-Raw -Object $parsed -Name 'UpdatedOn')
+        if ($null -eq $result.UpdatedOn) { [void]$messages.Add("$Label has no valid UpdatedOn (yyyy-MM-dd): it is read as not updated.") }
+
+        function Get-Entries {
+            param([string]$Name)
+            # Read the property itself: a function that returns a list of one hands back its only item
+            $property = $parsed.PSObject.Properties[$Name]
+            if ($null -eq $property -or $null -eq $property.Value) { return @() }
+            $value = $property.Value
+            if ($value -is [System.Array] -or $value -is [System.Collections.IList]) { return @($value) }
+            [void]$messages.Add("$Label.$Name must be a list: it is ignored.")
+            return @()
+        }
+
+        # An entry is read apart from the others: whatever is wrong with one is a message and the entry is ignored, never an exception
+        function Read-Entries {
+            param([string]$List, [scriptblock]$Read)
+            $position = 0
+            foreach ($entry in @(Get-Entries -Name $List)) {
+                $position++
+                $at = "$Label.$List[$position]"
+                try { & $Read $entry $at }
+                catch { [void]$messages.Add("$at could not be read ($($_.Exception.Message)): it is ignored.") }
+            }
+        }
+        # The fixed build of each line, checked for the product: a line that the judge never asks for would switch the CVE off without a word
+        function Get-FixedTable {
+            param($Raw, [string]$Product)
+            $table = ConvertTo-LineMap -Raw $Raw
+            if ($null -eq $table -or $table.Count -eq 0) { return $null }
+            $fixed = [ordered]@{}
+            foreach ($line in $table.Keys) {
+                $text = ConvertTo-BaselineVersion -Raw $table[$line]
+                if ($null -eq $text) { return $null }
+                $version = [System.Version]$text
+                switch ($Product) {
+                    'DotNetFramework' { if (@('4.8', '4.8.1') -notcontains $line -or $version.Major -ne 4) { return $null } }
+                    'WindowsServer' { if ($line -notmatch '^[1-9][0-9]{0,8}$' -or $version.Major -ne [int]$line -or $version.Minor -lt 0 -or $version.Build -ge 0) { return $null } }
+                    'SharePointServer' { if ($line -ne 'SE' -or $version.Major -ne 16) { return $null } }
+                }
+                $fixed[$line] = $text
+            }
+            return $fixed
+        }
+
+        Read-Entries -List 'Lifecycle' -Read {
+            param($entry, $at)
+            $id = Get-Text -Object $entry -Name 'Id'
+            $name = Get-Text -Object $entry -Name 'Name'
+            $build = Get-Raw -Object $entry -Name 'WindowsBuild'
+            $main = ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'MainstreamEnd')
+            $ext = ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'ExtendedEnd')
+            if (-not $id -or -not $name -or (Get-Text -Object $entry -Name 'Product') -ne 'WindowsServer' -or -not (Test-WholeNumber -Raw $build -Minimum 1 -Maximum 999999999) -or $null -eq $main -or $null -eq $ext -or $ext -lt $main) {
+                [void]$messages.Add("$at needs an Id, a Name, Product WindowsServer, a numeric WindowsBuild, and MainstreamEnd and ExtendedEnd as yyyy-MM-dd dates (the extended end not before the mainstream end): it is ignored.")
+                return
+            }
+            [void]$result.Lifecycle.Add([PSCustomObject][ordered]@{ Id = $id; Product = 'WindowsServer'; Name = $name; WindowsBuild = [int]$build; MainstreamEnd = $main; ExtendedEnd = $ext; Source = (Get-Text -Object $entry -Name 'Source') })
+        }
+
+        Read-Entries -List 'Advisories' -Read {
+            param($entry, $at)
+            $id = Get-Text -Object $entry -Name 'Id'
+            $severity = @($knownSeverities | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Severity') })[0]
+            $product = @($advisoryProducts | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Product') })[0]
+            $fixed = if ($null -ne $product) { Get-FixedTable -Raw (Get-Raw -Object $entry -Name 'Fixed') -Product $product } else { $null }
+            # The file is read on every server by its name: it must be a plain file name, never a path
+            $file = Get-Text -Object $entry -Name 'File'
+            $fileValid = ($file.Length -eq 0) -or ($file -match '^[A-Za-z0-9_.\-]+\.dll$' -and $file -notmatch '\.\.')
+            if (-not $id -or $null -eq $severity -or $null -eq $product -or $null -eq $fixed -or -not $fileValid) {
+                [void]$messages.Add("$at needs an Id, a Severity ($($knownSeverities -join ', ')), a Product ($($advisoryProducts -join ', ')), Fixed, the fixed build of each line for that product (.NET Framework: the lines 4.8 and 4.8.1 and a build such as 4.8.4813.0; Windows Server: the Windows build as the key and <build>.<revision> such as 20348.5900; SharePoint: the line SE and a build such as 16.0.20326.20440), and a File that is the name of a DLL (System.Web.dll), not a path: it is ignored.")
+                return
+            }
+            $kb = [ordered]@{}
+            $kbRaw = ConvertTo-LineMap -Raw (Get-Raw -Object $entry -Name 'Kb')
+            if ($null -ne $kbRaw) {
+                foreach ($build in $kbRaw.Keys) {
+                    # .NET Framework: the KB of each line, for each Windows build. Windows and SharePoint: the KB itself, under the key of Fixed
+                    if ($kbRaw[$build] -is [System.String]) { $kb["$build"] = $kbRaw[$build].Trim(); continue }
+                    if ($kbRaw[$build] -is [System.Int32] -or $kbRaw[$build] -is [System.Int64]) { $kb["$build"] = "$($kbRaw[$build])"; continue }
+                    $lines = ConvertTo-LineMap -Raw $kbRaw[$build]
+                    if ($null -eq $lines) { continue }
+                    $byLine = [ordered]@{}
+                    foreach ($line in $lines.Keys) { $byLine["$line"] = "$($lines[$line])" }
+                    $kb["$build"] = $byLine
+                }
+            }
+            [void]$result.Advisories.Add([PSCustomObject][ordered]@{ Id = $id; Title = (Get-Text -Object $entry -Name 'Title'); Severity = $severity; Published = (ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'Published')); Product = $product; File = $file; Fixed = $fixed; Kb = $kb; Source = (Get-Text -Object $entry -Name 'Source') })
+        }
+
+        Read-Entries -List 'SharePointBuilds' -Read {
+            param($entry, $at)
+            $text = ConvertTo-BaselineVersion -Raw (Get-Raw -Object $entry -Name 'Version')
+            # A build has four components: 16.0.20326 and 16.0.20326.0 are the same build, and one entry
+            $version = if ($null -ne $text) { $parsed = [System.Version]$text; if ($parsed.Major -ne 16) { $null } else { (New-Object -TypeName System.Version -ArgumentList $parsed.Major, ([System.Math]::Max($parsed.Minor, 0)), ([System.Math]::Max($parsed.Build, 0)), ([System.Math]::Max($parsed.Revision, 0))).ToString() } } else { $null }
+            $released = ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'Released')
+            $explicit = Get-Raw -Object $entry -Name 'SupportEnd'
+            $end = if ($null -ne $explicit) { ConvertTo-BaselineDate -Raw $explicit } else { $null }
+            if ($null -eq $version -or $null -eq $released -or ($null -ne $explicit -and $null -eq $end)) {
+                [void]$messages.Add("$at needs a Version (a build of 16.0, as 16.0.20326.20440), Released (yyyy-MM-dd or yyyy-MM) and, if it is given, SupportEnd as a yyyy-MM-dd date: it is ignored.")
+                return
+            }
+            if ($null -eq $end) { $end = Get-SPSSecondTuesday -Year ($released.Year + 1) -Month $released.Month }
+            [void]$result.SharePointBuilds.Add([PSCustomObject][ordered]@{ Version = $version; Kb = (Get-Text -Object $entry -Name 'Kb'); Released = $released; SupportEnd = $end })
+        }
+
+        Read-Entries -List 'Minimums' -Read {
+            param($entry, $at)
+            $id = Get-Text -Object $entry -Name 'Id'
+            $product = @($minimumProducts | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Product') })[0]
+            $minimum = ConvertTo-BaselineVersion -Raw (Get-Raw -Object $entry -Name 'Minimum')
+            $severity = @(@('Critical', 'Warning') | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Severity') })[0]
+            if (-not $id -or $null -eq $product -or $null -eq $minimum -or $null -eq $severity) {
+                [void]$messages.Add("$at needs an Id, a Product ($($minimumProducts -join ', ')), a Minimum version (as 16.0.19127.20336) and a Severity (Critical or Warning): it is ignored.")
+                return
+            }
+            [void]$result.Minimums.Add([PSCustomObject][ordered]@{ Id = $id; Product = $product; Minimum = $minimum; Kb = (Get-Text -Object $entry -Name 'Kb'); Severity = $severity; Reason = (Get-Text -Object $entry -Name 'Reason'); Source = (Get-Text -Object $entry -Name 'Source') })
+        }
+        return [PSCustomObject]$result
+    }
+
+    $shippedPath = Join-Path -Path $ConfigFolder -ChildPath $FileName
+    if (-not (Test-Path -LiteralPath $shippedPath -PathType Leaf)) {
+        return [PSCustomObject]@{ Baseline = $null; Error = "The version baseline file '$shippedPath' does not exist"; Messages = @() }
+    }
+    $shipped = Read-BaselineFile -Path $shippedPath -Label $FileName
+    if ($shipped.Error) { return [PSCustomObject]@{ Baseline = $null; Error = "$($shipped.Error)"; Messages = @($messages) } }
+
+    $lifecycle = New-Object -TypeName System.Collections.ArrayList
+    $advisories = New-Object -TypeName System.Collections.ArrayList
+    $builds = New-Object -TypeName System.Collections.ArrayList
+    $minimums = New-Object -TypeName System.Collections.ArrayList
+    $updatedOn = $shipped.UpdatedOn
+
+    # An entry of the site replaces the shipped entry that has the same key
+    function Merge-Entries {
+        param($Target, $Source, [string]$Key, [string]$AlsoKey = '')
+        foreach ($entry in @($Source)) {
+            # The judge looks a Windows build up by its build: an entry that has the same build replaces the shipped one whatever its Id
+            foreach ($same in @($Target | Where-Object -FilterScript { $_.$Key -ieq $entry.$Key -or ($AlsoKey -and $_.$AlsoKey -eq $entry.$AlsoKey) })) { $Target.Remove($same) }
+            [void]$Target.Add($entry)
+        }
+    }
+    Merge-Entries -Target $lifecycle -Source $shipped.Lifecycle -Key 'Id' -AlsoKey 'WindowsBuild'
+    Merge-Entries -Target $advisories -Source $shipped.Advisories -Key 'Id'
+    Merge-Entries -Target $builds -Source $shipped.SharePointBuilds -Key 'Version'
+    Merge-Entries -Target $minimums -Source $shipped.Minimums -Key 'Id'
+
+    $customPath = Join-Path -Path $ConfigFolder -ChildPath $CustomFileName
+    if (Test-Path -LiteralPath $customPath -PathType Leaf) {
+        $custom = Read-BaselineFile -Path $customPath -Label $CustomFileName
+        if ($custom.Error) { [void]$messages.Add("$($custom.Error): the file is ignored.") }
+        else {
+            Merge-Entries -Target $lifecycle -Source $custom.Lifecycle -Key 'Id' -AlsoKey 'WindowsBuild'
+            Merge-Entries -Target $advisories -Source $custom.Advisories -Key 'Id'
+            Merge-Entries -Target $builds -Source $custom.SharePointBuilds -Key 'Version'
+            Merge-Entries -Target $minimums -Source $custom.Minimums -Key 'Id'
+            if ($null -ne $custom.UpdatedOn -and $custom.UpdatedOn -gt (Get-Date).Date) {
+                # A date in the future would hide a baseline that is old: it is not used
+                [void]$messages.Add("$CustomFileName has an UpdatedOn in the future ($($custom.UpdatedOn.ToString('yyyy-MM-dd'))): the date is not used.")
+            }
+            elseif ($null -ne $custom.UpdatedOn -and ($null -eq $updatedOn -or $custom.UpdatedOn -gt $updatedOn)) { $updatedOn = $custom.UpdatedOn }
+        }
+    }
+
+    return [PSCustomObject]@{
+        Baseline = [PSCustomObject][ordered]@{
+            UpdatedOn        = $updatedOn
+            Lifecycle        = @($lifecycle)
+            Advisories       = @($advisories)
+            SharePointBuilds = @($builds | Sort-Object -Property { [System.Version]$_.Version })
+            Minimums         = @($minimums)
+        }
+        Error    = ''
+        Messages = @($messages)
+    }
+}

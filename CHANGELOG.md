@@ -5,6 +5,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Version baseline: compare the versions that each server runs with the end of support and the fixes that Microsoft publishes.** Whether a server is too old
+  changes every month, and SPSWeather could not see it: the *.NET version* row only says that .NET Framework 4.8 or later is installed, so a server without
+  the fix for a critical CVE, on a Windows Server that Microsoft no longer updates, or on a SharePoint build that is no longer supported, passed without a
+  word. SPSWeather now reads, **read-only** (it never installs an update), one time for each server, the Windows Server build and revision, the .NET Framework
+  line (4.8 or 4.8.1) with the file version that each CVE names (`System.Web.dll` by default, set by the `File` of the advisory, which must be a plain DLL
+  name and never a path), the file version of `Microsoft.SharePoint.dll` and the SharePoint Workflow Manager client, and compares them with a **version
+  baseline**: the data file `Config\VersionBaseline.json`, shipped with each release and replaced by an update, completed by your own
+  `Config\VersionBaseline.custom.json`, which an update never replaces and whose entries are merged by `Id` (by `Id` or Windows build for the lifecycle, by
+  `Version` for the Public Updates). It holds the end of mainstream and extended support of Windows Server by Windows build (`Lifecycle`), the CVE with its
+  severity and the fixed build of each line (`Advisories`, for instance .NET Framework 4.8 at 4.8.4813.0 and 4.8.1 at 4.8.9366.0 for CVE-2026-142748, with the
+  KB to install by Windows build), **every Public Update** of SharePoint Server Subscription Edition (`SharePointBuilds`), whose support ends on the second
+  Tuesday of the month of its release in the following year, computed and not typed, and the minimum versions (`Minimums`, the Workflow Manager client
+  16.0.19127.20336, KB5002799). **Nothing is downloaded at run time**: a new CVE or a new Public Update is a line in the custom file the day it is published,
+  and the builds are compared within their own line, never as one raw number. SPSWeather reports a failure for a Windows Server past the end of its extended
+  support (`LifecycleEnded`), a warning that starts `WarnBeforeEndDays` days before (`LifecycleEnding`, 90 by default), a failure for a build under the fix of
+  a Critical CVE and a warning for a CVE below Critical (`AdvisoryNotFixed`, only from `MinSeverity`), a failure for a SharePoint build that is no longer
+  supported (`BuildOutOfSupport`) and a warning when its support ends soon (`BuildSupportEnding`), a warning for a component under its minimum
+  (`BelowMinimum`, a failure when the entry says Critical), a warning when the baseline cannot judge what a server runs (`NotInBaseline`: a Windows build that
+  it does not know, a .NET Framework older than 4.8, which SharePoint Server Subscription Edition does not support, a baseline with no Public Update, or a
+  SharePoint build newer than the last Public Update of a baseline whose end of support has passed) and for a baseline older than `StaleAfterDays` days,
+  with no valid date or dated in the future (`BaselineStale`, 60 by default). A version that could not be read, or a farm whose servers cannot be listed, gives a `NotChecked`
+  warning that says what was not checked: it is never taken for a clean server, and cannot be turned off. What is **fine is said too**: a `Verified` row lists
+  the servers that are in line with the baseline of its date (for instance *Windows Server 2022 is supported until 2031-10-14*), as information that never
+  raises an alert, and an exception or a check that is off never says that its subject is fine. The rows have their own area, *Versions & support*, in the
+  dashboard, the short alert email, the cockpit and the journal (en-US, fr-FR), with **one section for each product**: each is a line of the card with its own
+  count of OK and of alerts and its own table of detail, so that the card says at a glance which product is fine and which is not (*Versions - Windows
+  Server*, *Versions - SharePoint Server*, *Versions - .NET Framework*, *Versions - Workflow Manager*, and *Versions - Baseline and checks not done*, in
+  French *Versions - Référentiel et contrôles non faits*, for what is about no product: the baseline file, the list of the servers of the farm that cannot be
+  read, a server whose versions cannot be read, and any product that has no section yet, so that no row is ever lost). The rows of the *.NET Framework*
+  section say the installed .NET version (*.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748*). The cockpit follows a
+  row of a product section by its server, its check and its target (`APP1 / AdvisoryNotFixed / CVE-2026-142748`), since the section says the product, and a
+  row of the last section by its server, its check, its product and its target. The products are listed in one place (`Get-SPSVersionBaselineProduct`), so
+  that SQL Server (planned for 3.10.0) and, after it, applications such as Notepad++, SQL Server Management Studio or Visual Studio Code are an entry in that
+  list, a section in the report and the code that reads and judges them. An optional `VersionBaseline` block turns checks off (`Disabled`), lists deliberate
+  differences (`Exceptions`, by `Target`, `Product` and `Server`, for instance a Windows Server 2016 under an Extended Security Update subscription; an
+  exception that holds a key that is not known, a misspelled `Server` for instance, is ignored as a whole, since it would apply to every server) and sets
+  `WarnBeforeEndDays`, `StaleAfterDays` and `MinSeverity`; `VersionBaselineStatus` in `ExclusionRules` turns the whole check off, and
+  `Test-SPSWeatherReadiness.ps1` reports each problem of the block and of the baseline file (missing, not valid, an entry that is ignored, older than
+  `StaleAfterDays` days, dated in the future: the age is told in addition to the ignored entries) as a `[WARN]`, and skips the file when the check is
+  excluded, reading `ExclusionRules` as a run does. Each entry of the baseline is read apart and checked for its product (a fixed build that would never match, such as the `10.0.20348.5900` of the
+  update guide for `20348.5900`, or the key `020348`, is refused instead of switching a CVE off): one that is not valid is ignored and reported as a warning of the transcript of
+  the run, not as an event, and a custom `UpdatedOn` in the future is not used. The Workflow Manager server and SQL Server are not covered yet. New wiki page
+  *Version baseline* (#172).
+
+### Changed
+
+- **The installed .NET Framework version is in the Versions & support area.** The section *System - .NET Framework*, which gave the installed .NET Framework
+  version of each server, is gone from the *System* area: the version is now said in the rows of the *Versions - .NET Framework* section of the *Versions &
+  support* area (*.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748*), next to the fix for a critical CVE that the
+  version baseline judges on the same servers. The old table (`SYSDOTNETVersion`) is still read in every run and is kept for the servers that the *Versions -
+  .NET Framework* section says nothing about: when `VersionBaselineStatus` is in `ExclusionRules`, when the check of the CVE is turned off
+  (`Disabled = @('AdvisoryNotFixed')`), when an exception hides the row of a server, or when the baseline has nothing to judge for it. A server that a row of
+  the section speaks about is not in the old table, so that no server is listed twice and none is left without its version. Its title changes (*Versions - .NET Framework
+  installed*, in French *Versions - .NET Framework installé*) and it moves to the *Versions & support* area, after the sections of the products. The table
+  itself does not change: its data in the report (`SYSDOTNETVersion`), its columns, the history and the comparison of two runs are the same (#172).
+
 ## [3.8.0] - 2026-12-03
 
 ### Added

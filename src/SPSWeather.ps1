@@ -169,6 +169,7 @@ $tbIISSiteCertStatus = @()
 $tbIISDriftStatus = @()
 $tbOfficeOnlineStatus = @()
 $tbKerberosSpnStatus = @()
+$tbVersionBaselineStatus = @()
 $tbSYSEventViewerAppErrors = @()
 $tbSYSLastRebootStatus = @()
 $tbSYSDOTNETVersion = @()
@@ -276,7 +277,8 @@ else {
         $officeOnlineSetting = Get-SPSWeatherOfficeOnlineSetting -Config $envCfg
         $searchCrawlSetting = Get-SPSWeatherSearchCrawlSetting -Config $envCfg
         $kerberosSpnSetting = Get-SPSWeatherKerberosSpnSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting
+        $versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting -VersionBaselineSetting $versionBaselineSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
         foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
@@ -284,6 +286,7 @@ else {
         foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) { Write-Warning -Message $officeOnlineMessage }
         foreach ($searchCrawlMessage in $searchCrawlSetting.Messages) { Write-Warning -Message $searchCrawlMessage }
         foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) { Write-Warning -Message $kerberosSpnMessage }
+        foreach ($versionBaselineMessage in $versionBaselineSetting.Messages) { Write-Warning -Message $versionBaselineMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
         $sqlDiskThreshold = $runSetting.Value.SQLDiskFreeThresholdPercent
@@ -329,6 +332,9 @@ else {
         }
         foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather Kerberos SPN configuration: $kerberosSpnMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($versionBaselineMessage in $versionBaselineSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather version baseline configuration: $versionBaselineMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($cockpitMessage in $cockpitSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather cockpit configuration: $cockpitMessage" -EntryType 'Warning' -EventID 2001
@@ -508,6 +514,17 @@ else {
                         -Setting $kerberosSpnSetting
                 }
 
+                # The versions the servers run against the version baseline file: the end of support, the CVE that a build does not fix, a minimum version (read-only)
+                if (-not($ExclusionRules.Contains('VersionBaselineStatus'))) {
+                    Write-Output 'Checking the versions of the servers against the version baseline'
+                    $tbVersionBaselineStatus += Get-SPSVersionBaselineStatus -Server $spTargetServer `
+                        -InstallAccount $ADM `
+                        -Farm "$($spFarm.Name)" `
+                        -Servers $spServers `
+                        -Setting $versionBaselineSetting `
+                        -ConfigFolder $pathConfigFolder
+                }
+
                 # Get Last Reboot Status
                 Write-Output 'Getting Last Reboot Status for Each SharePoint Server'
                 $tbSYSLastRebootStatus += Get-SYSLastRebootStatus -Server $spTargetServer `
@@ -515,7 +532,8 @@ else {
                     -Farm "$($spFarm.Name)" `
                     -Servers $spServers
 
-                # Get .net framework version
+                # Get .net framework version. The version baseline says the version in the rows of its .NET Framework section, but not for a server that
+                # it says nothing about (the check excluded or its CVE check turned off, an exception, nothing to judge): this table is kept for those servers
                 Write-Output 'Getting .Net Framework Version for Each SharePoint Server'
                 $tbSYSDOTNETVersion += Get-SYSDOTNETVersion -Server $spTargetServer `
                     -InstallAccount $ADM `
@@ -539,6 +557,19 @@ else {
                     -Farm "$($spFarm.Name)" `
                     -Servers $spServers `
                     -WarningPercentage 20
+            }
+            elseif (-not($ExclusionRules.Contains('VersionBaselineStatus'))) {
+                # Without the list of the servers nothing can be said about their versions: that is told, never left out
+                $tbVersionBaselineStatus += [PSCustomObject][ordered]@{
+                    Farm           = "$($spFarm.Name)"
+                    Server         = ''
+                    Product        = 'Versions'
+                    Check          = 'NotChecked'
+                    Target         = ''
+                    Detail         = 'The list of the servers of the farm could not be read: the versions of the servers were not checked.'
+                    Recommendation = 'This is not a finding about the servers. Check that the account of the run can read the servers of the farm (Get-SPServer); the check is done again at the next run.'
+                    IsInfo         = $true
+                }
             }
 
             $sqlStatus = $null
@@ -586,6 +617,9 @@ else {
             -Environment $Environment `
             -Application $Application
 
+        # One section for each product of the version baseline: a card line with its own table for each
+        $versionSections = Get-SPSVersionBaselineSection -Row $tbVersionBaselineStatus -DotNetVersion $tbSYSDOTNETVersion
+
         Write-Output 'Assembling the SPSWeather report object:'
         $reportSections = [ordered]@{
             SPHealthAnalyzer         = $tbhealthListItems
@@ -607,10 +641,15 @@ else {
             IISDriftStatus           = $tbIISDriftStatus
             OfficeOnlineStatus       = $tbOfficeOnlineStatus
             KerberosSpnStatus        = $tbKerberosSpnStatus
+            VersionWindowsServerStatus    = $versionSections['VersionWindowsServerStatus']
+            VersionSharePointServerStatus = $versionSections['VersionSharePointServerStatus']
+            VersionDotNetFrameworkStatus  = $versionSections['VersionDotNetFrameworkStatus']
+            VersionWorkflowManagerStatus  = $versionSections['VersionWorkflowManagerStatus']
+            VersionBaselineStatus         = $versionSections['VersionBaselineStatus']
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
             SYSLastRebootStatus      = $tbSYSLastRebootStatus
-            SYSDOTNETVersion         = $tbSYSDOTNETVersion
+            SYSDOTNETVersion         = $versionSections['SYSDOTNETVersion']
             SPWeatherListInfo        = $tbSPWeatherListInfo
             SPSContentDBStatus       = $tbSPSContentDBStatus
             SQLInstanceStatus        = $tbSQLInstanceStatus

@@ -438,6 +438,47 @@ $Extra
             (Get-CheckLine -Lines $spnAbsent -Key 'KerberosSpn') | Should -BeNullOrEmpty
         }
     }
+
+    Context 'VersionBaseline' {
+        BeforeAll {
+            $script:vbOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    VersionBaseline = @{ Disabled = @('BuildSupportEnding'); WarnBeforeEndDays = 30; StaleAfterDays = 45; MinSeverity = 'Important'; Exceptions = @(@{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Reason = 'ESU' }) }"
+            $script:vbEmpty = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    VersionBaseline = @{}"
+            $script:vbBad = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    VersionBaseline = @{ Disabled = @('NoSuchCheck'); WarnBeforeEndDays = -5; StaleAfterDays = 0; MinSeverity = 'Huge'; Exceptions = @(@{ Check = 'LifecycleEnded' }); Foo = 1 }"
+            $script:vbNotATable = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    VersionBaseline = 'yes'"
+            $script:vbAbsent = Invoke-Readiness -Extra "    SMTPEnabled = `$false"
+        }
+
+        It 'reports a valid block with the checks that are off, the exceptions, the delay and the lowest severity of a CVE' {
+            $line = Get-CheckLine -Lines $vbOk -Key 'VersionBaseline'
+            $line | Should -Match '^\[ OK \]'
+            $line | Should -Match '1 check\(s\) turned off, 1 exception\(s\), warning 30 day\(s\) before an end of support, CVE of severity Important and above'
+        }
+
+        It 'accepts an empty block, which is the check with its defaults' {
+            (Get-CheckLine -Lines $vbEmpty -Key 'VersionBaseline') | Should -Match '^\[ OK \].*0 check\(s\) turned off, 0 exception\(s\), warning 90 day\(s\) before an end of support, CVE of severity Critical and above'
+        }
+
+        It 'warns, never fails, for a value that cannot be used, and says which one' {
+            $lines = @($vbBad | Where-Object { $_ -match "Key 'VersionBaseline'" })
+            $lines.Count | Should -BeGreaterThan 0
+            foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+            ($lines -join "`n") | Should -Match 'NoSuchCheck'
+            ($lines -join "`n") | Should -Match 'WarnBeforeEndDays'
+            ($lines -join "`n") | Should -Match 'StaleAfterDays'
+            ($lines -join "`n") | Should -Match 'MinSeverity'
+            ($lines -join "`n") | Should -Match 'Exceptions\[1\]'
+            ($lines -join "`n") | Should -Match 'Foo'
+            ($vbBad -join "`n") | Should -Not -Match "\[FAIL\]\s+Key 'VersionBaseline'"
+        }
+
+        It 'warns, never fails, when the block is not a table' {
+            (Get-CheckLine -Lines $vbNotATable -Key 'VersionBaseline') | Should -Match '^\[WARN\]'
+        }
+
+        It 'says nothing about the block when none is configured' {
+            (Get-CheckLine -Lines $vbAbsent -Key 'VersionBaseline') | Should -BeNullOrEmpty
+        }
+    }
 }
 
 Describe 'Readiness script cockpit page (Dashboard.Cockpit)' {
@@ -636,5 +677,291 @@ $block
         $help = Get-Content -Path $scriptPath -Raw
         $help | Should -Match 'temporary file, removed at once'
         $help | Should -Not -Match '(?i)Set-Content|Out-File|New-Item'
+    }
+}
+
+Describe 'Readiness script version baseline file' {
+    BeforeAll {
+        # The script reads the baseline in the Config folder next to it: a copy of the script and of the module, with a Config folder of its own
+        $script:hostExe = (Get-Process -Id $PID).Path
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:site = Join-Path -Path $TestDrive -ChildPath 'site'
+        $script:siteConfig = Join-Path -Path $site -ChildPath 'Config'
+        New-Item -Path $siteConfig -ItemType Directory -Force | Out-Null
+        Copy-Item -Path (Join-Path -Path $repoRoot -ChildPath 'src/Test-SPSWeatherReadiness.ps1') -Destination $site
+        Copy-Item -Path (Join-Path -Path $repoRoot -ChildPath 'src/Modules') -Destination $site -Recurse
+
+        function Get-BaselineJson {
+            param([int]$AgeDays = 3)
+            $updated = (Get-Date).Date.AddDays(-$AgeDays).ToString('yyyy-MM-dd')
+            @"
+{
+  "SchemaVersion": 1,
+  "UpdatedOn": "$updated",
+  "Lifecycle": [ { "Id": "WindowsServer2022", "Product": "WindowsServer", "Name": "Windows Server 2022", "WindowsBuild": 20348, "MainstreamEnd": "2026-10-13", "ExtendedEnd": "2031-10-14" } ],
+  "Advisories": [ { "Id": "CVE-2026-142748", "Severity": "Critical", "Product": "DotNetFramework", "Fixed": { "4.8": "4.8.4813.0", "4.8.1": "4.8.9366.0" } } ],
+  "SharePointBuilds": [
+    { "Version": "16.0.20326.20190", "Kb": "5002927", "Released": "2026-10-13" },
+    { "Version": "16.0.20326.20278", "Kb": "5002945", "Released": "2026-11-10" }
+  ],
+  "Minimums": [ { "Id": "WorkflowManagerClient-KB5002799", "Product": "WorkflowManagerClient", "Minimum": "16.0.19127.20336", "Severity": "Warning", "Kb": "5002799" } ]
+}
+"@
+        }
+        function Invoke-Site {
+            param([string]$Baseline, [string]$Custom, [string]$Extra = '')
+            foreach ($name in 'VersionBaseline.json', 'VersionBaseline.custom.json') { Remove-Item -Path (Join-Path -Path $siteConfig -ChildPath $name) -Force -ErrorAction SilentlyContinue }
+            if ($PSBoundParameters.ContainsKey('Baseline')) { [System.IO.File]::WriteAllText((Join-Path -Path $siteConfig -ChildPath 'VersionBaseline.json'), $Baseline) }
+            if ($PSBoundParameters.ContainsKey('Custom')) { [System.IO.File]::WriteAllText((Join-Path -Path $siteConfig -ChildPath 'VersionBaseline.custom.json'), $Custom) }
+            $cfgPath = Join-Path -Path $TestDrive -ChildPath ('cfg-' + [guid]::NewGuid().ToString('N') + '.psd1')
+            $body = @"
+@{
+    ConfigurationName = 'PROD'
+    ApplicationName   = 'lab'
+    Domain            = 'contoso.com'
+    CredentialKey     = 'svc'
+    Farms             = @( @{ Name = 'CONTENT'; Server = 'app1' } )
+    SMTPEnabled       = `$false
+$Extra
+}
+"@
+            Set-Content -Path $cfgPath -Value $body -Encoding UTF8
+            $out = & $hostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path -Path $site -ChildPath 'Test-SPSWeatherReadiness.ps1') -ConfigFile $cfgPath -SkipNetwork -SkipSharePoint 2>&1 | Out-String
+            $out -split "`r?`n"
+        }
+        function Get-BaselineLines {
+            param([string[]]$Lines)
+            , @($Lines | Where-Object { $_ -match 'Version baseline file' })
+        }
+
+        $script:fresh = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3)
+        $script:missing = Invoke-Site
+        $script:notJson = Invoke-Site -Baseline 'this is not JSON'
+        $script:unknownSchema = Invoke-Site -Baseline '{ "SchemaVersion": 7, "UpdatedOn": "2026-01-01" }'
+        $script:staleWithBadEntry = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 100) -Custom '{ "SchemaVersion": 1, "UpdatedOn": "2020-01-01", "Lifecycle": [ { "Id": "X" } ] }'
+        $script:badEntry = Invoke-Site -Baseline ((Get-BaselineJson -AgeDays 3) -replace '"MainstreamEnd": "2026-10-13"', '"MainstreamEnd": "soon"')
+        $script:badCustom = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom 'not json either'
+        $script:goodCustom = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom '{ "SchemaVersion": 1, "UpdatedOn": "2026-01-01", "Advisories": [ { "Id": "CVE-2027-0001", "Severity": "Low", "Product": "DotNetFramework", "Fixed": { "4.8": "4.8.4820.0" } } ] }'
+        $script:atLimit = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 60)
+        $script:pastLimit = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 61)
+        $script:longLimit = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 100) -Extra "    VersionBaseline = @{ StaleAfterDays = 120 }"
+        $script:shortLimit = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 45) -Extra "    VersionBaseline = @{ StaleAfterDays = 30 }"
+        $script:excludedMissing = Invoke-Site -Extra "    ExclusionRules = @('WSPStatus', 'VersionBaselineStatus')"
+        $script:excludedInvalid = Invoke-Site -Baseline 'this is not JSON' -Custom 'nor this' -Extra "    ExclusionRules = @('VersionBaselineStatus')"
+        $script:excludedStale = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = @('VersionBaselineStatus')"
+        $script:excludedAsText = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = 'VersionBaselineStatus'"
+        $script:excludedInText = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = 'WSPStatus,VersionBaselineStatus'"
+        $script:excludedOtherCase = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = @('versionbaselinestatus')"
+        $script:excludedWithBlock = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Extra "    ExclusionRules = @('VersionBaselineStatus')`n    VersionBaseline = @{ StaleAfterDays = 30 }"
+        $script:otherExclusion = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 400) -Extra "    ExclusionRules = @('WSPStatus', 'KerberosSpnStatus')"
+        $script:today = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 0)
+        $script:tomorrow = Invoke-Site -Baseline (Get-BaselineJson -AgeDays -1)
+        $script:nextYear = Invoke-Site -Baseline (Get-BaselineJson -AgeDays -365)
+        $script:noDate = Invoke-Site -Baseline ((Get-BaselineJson -AgeDays 3) -replace '"UpdatedOn": "[^"]*",', '')
+    }
+
+    It 'passes for a file that is recent, with its date, its age and the number of entries of each list' {
+        $lines = Get-BaselineLines -Lines $fresh
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[ OK \]'
+        $lines[0] | Should -Match ('updated ' + (Get-Date).Date.AddDays(-3).ToString('yyyy-MM-dd') + ', 3 day\(s\) ago; 1 lifecycle, 1 CVE, 2 SharePoint build\(s\), 1 minimum\(s\)')
+        ($fresh -join "`n") | Should -Not -Match '\[FAIL\]\s+Version baseline file'
+    }
+
+    It 'is there whatever the configuration says, with no VersionBaseline block' {
+        ($fresh -join "`n") | Should -Not -Match "Key 'VersionBaseline'"
+        (Get-BaselineLines -Lines $fresh).Count | Should -Be 1
+    }
+
+    It 'warns, never fails, when the file is missing, and says that the versions are not checked' {
+        $lines = Get-BaselineLines -Lines $missing
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[WARN\]'
+        $lines[0] | Should -Match 'VersionBaseline\.json'
+        $lines[0] | Should -Match 'the versions are not checked'
+        ($missing -join "`n") | Should -Not -Match "\[FAIL\]\s+Version baseline file"
+    }
+
+    It 'warns when the file is not JSON, or in a schema that this version does not know' {
+        $json = Get-BaselineLines -Lines $notJson
+        $json.Count | Should -Be 1
+        $json[0] | Should -Match '^\[WARN\].*cannot be read as JSON.*the versions are not checked'
+        $schema = Get-BaselineLines -Lines $unknownSchema
+        $schema.Count | Should -Be 1
+        $schema[0] | Should -Match '^\[WARN\].*SchemaVersion.*the versions are not checked'
+    }
+
+    It 'warns for each entry that is ignored, and for a custom file that cannot be used, naming the file and the entry' {
+        $entry = Get-BaselineLines -Lines $badEntry
+        $entry.Count | Should -Be 1
+        $entry[0] | Should -Match '^\[WARN\].*Lifecycle\[1\]'
+        $custom = Get-BaselineLines -Lines $badCustom
+        $custom.Count | Should -BeGreaterThan 0
+        foreach ($line in $custom) { $line | Should -Match '^\[WARN\]' }
+        ($custom -join "`n") | Should -Match 'VersionBaseline\.custom\.json'
+    }
+
+    It 'passes for a custom file that is valid, with its entries in the counts' {
+        $lines = Get-BaselineLines -Lines $goodCustom
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[ OK \].*2 CVE'
+    }
+
+    It 'warns when the file is older than 60 days, the default of StaleAfterDays, and not before' {
+        (Get-BaselineLines -Lines $atLimit)[0] | Should -Match '^\[ OK \].*60 day\(s\) ago'
+        $stale = Get-BaselineLines -Lines $pastLimit
+        $stale.Count | Should -Be 1
+        $stale[0] | Should -Match '^\[WARN\].*61 day\(s\) ago'
+        $stale[0] | Should -Match 'older than 60 days: update SPSWeather or add the recent entries to VersionBaseline\.custom\.json'
+        ($pastLimit -join "`n") | Should -Not -Match '\[FAIL\]\s+Version baseline file'
+    }
+
+    It 'warns about the age of the file and about an entry that is ignored, both: the one does not hide the other' {
+        $lines = Get-BaselineLines -Lines $staleWithBadEntry
+        $lines.Count | Should -Be 2
+        foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+        ($lines -join "`n") | Should -Match 'Lifecycle\[1\]'
+        ($lines -join "`n") | Should -Match '100 day\(s\) ago'
+    }
+
+    It 'says that the check is excluded, with a SKIP and no WARN, when VersionBaselineStatus is in ExclusionRules and the file is missing' {
+        $lines = Get-BaselineLines -Lines $excludedMissing
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[SKIP\]'
+        $lines[0] | Should -Match 'VersionBaselineStatus is in ExclusionRules'
+        ($excludedMissing -join "`n") | Should -Not -Match '\[(WARN|FAIL)\]\s+Version baseline file'
+    }
+
+    It 'does not read the file at all when the check is excluded: an invalid file and a custom file that is not JSON raise nothing' {
+        $lines = Get-BaselineLines -Lines $excludedInvalid
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[SKIP\].*VersionBaselineStatus is in ExclusionRules'
+        ($excludedInvalid -join "`n") | Should -Not -Match 'cannot be read as JSON|VersionBaseline\.custom\.json'
+    }
+
+    It 'does not warn about a file that is older than the limit when the check is excluded, whether ExclusionRules is a list or a text' {
+        foreach ($output in $excludedStale, $excludedAsText) {
+            $lines = Get-BaselineLines -Lines $output
+            $lines.Count | Should -Be 1
+            $lines[0] | Should -Match '^\[SKIP\].*VersionBaselineStatus is in ExclusionRules'
+            ($output -join "`n") | Should -Not -Match 'day\(s\) ago|older than'
+        }
+    }
+
+    It 'reads ExclusionRules the way the entry script does: a text that holds the name excludes the check' {
+        $lines = Get-BaselineLines -Lines $excludedInText
+        $lines[0] | Should -Match '^\[SKIP\].*VersionBaselineStatus is in ExclusionRules'
+        ($excludedInText -join "`n") | Should -Not -Match 'Version baseline file.*(older|days)'
+    }
+
+    It 'reads ExclusionRules the way the entry script does: a name written in another case does not exclude the check, as in a run' {
+        $lines = Get-BaselineLines -Lines $excludedOtherCase
+        $lines[0] | Should -Not -Match 'VersionBaselineStatus is in ExclusionRules'
+        ($excludedOtherCase -join "`n") | Should -Match '\[WARN\]\s+Version baseline file'
+    }
+
+    It 'still checks the VersionBaseline block, and only the block, when the check is excluded' {
+        ($excludedWithBlock -join "`n") | Should -Match "\[ OK \]\s+Key 'VersionBaseline'"
+        $lines = Get-BaselineLines -Lines $excludedWithBlock
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[SKIP\]'
+    }
+
+    It 'keeps checking the file when ExclusionRules holds other names' {
+        $lines = Get-BaselineLines -Lines $otherExclusion
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[WARN\].*400 day\(s\) ago'
+        ($otherExclusion -join "`n") | Should -Not -Match 'VersionBaselineStatus is in ExclusionRules'
+    }
+
+    It 'passes for a file updated today, with 0 day(s) ago' {
+        $lines = Get-BaselineLines -Lines $today
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[ OK \].*0 day\(s\) ago'
+    }
+
+    It 'warns, never fails, when UpdatedOn is in the future, with the date, the reason and what to check, even one day ahead' {
+        foreach ($case in @(@{ Output = $tomorrow; Days = 1 }, @{ Output = $nextYear; Days = 365 })) {
+            $lines = Get-BaselineLines -Lines $case.Output
+            $lines.Count | Should -Be 1
+            $lines[0] | Should -Match '^\[WARN\]'
+            $lines[0] | Should -Match ('updated ' + (Get-Date).Date.AddDays($case.Days).ToString('yyyy-MM-dd') + ', which is in the future; 1 lifecycle, 1 CVE, 2 SharePoint build\(s\), 1 minimum\(s\)')
+            $lines[0] | Should -Match '\(check the UpdatedOn date of the file\)$'
+            $lines[0] | Should -Not -Match 'day\(s\) ago|older than'
+            ($case.Output -join "`n") | Should -Not -Match '\[FAIL\]\s+Version baseline file'
+        }
+    }
+
+    It 'warns, naming UpdatedOn, when the file has no valid date' {
+        $lines = Get-BaselineLines -Lines $noDate
+        $lines.Count | Should -BeGreaterThan 0
+        foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+        ($lines -join "`n") | Should -Match 'UpdatedOn'
+    }
+
+    It 'takes the limit from StaleAfterDays of the VersionBaseline block' {
+        (Get-BaselineLines -Lines $longLimit)[0] | Should -Match '^\[ OK \].*100 day\(s\) ago'
+        $short = Get-BaselineLines -Lines $shortLimit
+        $short[0] | Should -Match '^\[WARN\].*45 day\(s\) ago'
+        $short[0] | Should -Match 'older than 30 days'
+    }
+}
+
+Describe 'Readiness script without the module' {
+    BeforeAll {
+        $script:hostExe = (Get-Process -Id $PID).Path
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $site = Join-Path -Path $TestDrive -ChildPath 'bare'
+        New-Item -Path $site -ItemType Directory -Force | Out-Null
+        Copy-Item -Path (Join-Path -Path $repoRoot -ChildPath 'src/Test-SPSWeatherReadiness.ps1') -Destination $site
+        $cfgPath = Join-Path -Path $TestDrive -ChildPath 'bare.psd1'
+        Set-Content -Path $cfgPath -Encoding UTF8 -Value @"
+@{
+    ConfigurationName = 'PROD'
+    ApplicationName   = 'lab'
+    Domain            = 'contoso.com'
+    CredentialKey     = 'svc'
+    Farms             = @( @{ Name = 'CONTENT'; Server = 'app1' } )
+    SMTPEnabled       = `$false
+    VersionBaseline   = @{}
+}
+"@
+        $out = & $hostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path -Path $site -ChildPath 'Test-SPSWeatherReadiness.ps1') -ConfigFile $cfgPath -SkipNetwork -SkipSharePoint 2>&1 | Out-String
+        $script:lines = $out -split "`r?`n"
+
+        $excludedPath = Join-Path -Path $TestDrive -ChildPath 'bare-excluded.psd1'
+        Set-Content -Path $excludedPath -Encoding UTF8 -Value @"
+@{
+    ConfigurationName = 'PROD'
+    ApplicationName   = 'lab'
+    Domain            = 'contoso.com'
+    CredentialKey     = 'svc'
+    Farms             = @( @{ Name = 'CONTENT'; Server = 'app1' } )
+    SMTPEnabled       = `$false
+    ExclusionRules    = @('VersionBaselineStatus')
+}
+"@
+        $out = & $hostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path -Path $site -ChildPath 'Test-SPSWeatherReadiness.ps1') -ConfigFile $excludedPath -SkipNetwork -SkipSharePoint 2>&1 | Out-String
+        $script:excludedLines = $out -split "`r?`n"
+    }
+
+    It 'skips the check of the VersionBaseline block, and says why' {
+        $line = @($lines | Where-Object { $_ -match "Key 'VersionBaseline'" })[0]
+        $line | Should -Match '^\[SKIP\]'
+        $line | Should -Match 'SPSWeather\.Common is not loaded'
+    }
+
+    It 'skips the baseline file, which it cannot read without the module, and says why' {
+        $line = @($lines | Where-Object { $_ -match 'Version baseline file' })
+        $line.Count | Should -Be 1
+        $line[0] | Should -Match '^\[SKIP\]'
+        $line[0] | Should -Match 'SPSWeather\.Common is not loaded'
+    }
+    It 'says that the check is excluded, not that the module is missing, when VersionBaselineStatus is in ExclusionRules' {
+        $line = @($excludedLines | Where-Object { $_ -match 'Version baseline file' })
+        $line.Count | Should -Be 1
+        $line[0] | Should -Match '^\[SKIP\]'
+        $line[0] | Should -Match 'VersionBaselineStatus is in ExclusionRules'
+        $line[0] | Should -Not -Match 'not loaded'
     }
 }
