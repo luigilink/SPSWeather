@@ -14,7 +14,7 @@ BeforeAll {
         param([hashtable]$Override = @{})
         $registry = @{
             Windows = [PSCustomObject]@{ ProductName = 'Windows Server 2022 Datacenter'; CurrentBuild = '20348'; UBR = 5870 }
-            Net     = [PSCustomObject]@{ Release = 528449 }
+            Net     = [PSCustomObject]@{ Release = 528449; Version = '4.8.04161' }
             Web     = [PSCustomObject]@{ Location = 'C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\16\' }
             Apps    = @(
                 [PSCustomObject]@{ DisplayName = 'SharePoint Workflow Manager Client'; DisplayVersion = '16.0.15601.20418' },
@@ -129,6 +129,7 @@ Describe 'Get-SPSVersionBaselineFact: what is read on a server' {
         $fact.OsBuild | Should -BeOfType [System.Int32]
         $fact.OsUbr | Should -Be 5870
         $fact.DotNetRelease | Should -Be 528449
+        $fact.DotNetVersion | Should -Be '4.8.04161'
         @($fact.DotNetFiles).Count | Should -Be 1
         $fact.DotNetFiles[0].Name | Should -Be 'System.Web.dll'
         $fact.DotNetFiles[0].Version | Should -Be '4.8.4805.0'
@@ -269,7 +270,7 @@ Describe 'Get-SPSVersionBaselineFact: what is read on a server' {
 
     It 'has the same properties on every fact that it reads, so that the judge never meets a missing one' {
         $fact = (Invoke-Fact -Servers @('WFE1'))[0]
-        @($fact.PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Error', 'OsName', 'OsBuild', 'OsUbr', 'DotNetRelease', 'DotNetFiles', 'SharePointBuild', 'WorkflowManagerClient', 'WorkflowManagerClientState')
+        @($fact.PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Error', 'OsName', 'OsBuild', 'OsUbr', 'DotNetRelease', 'DotNetVersion', 'DotNetFiles', 'SharePointBuild', 'WorkflowManagerClient', 'WorkflowManagerClientState')
     }
 
     It 'only reads: the reader holds no command that writes, installs, starts or downloads' {

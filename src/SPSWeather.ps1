@@ -532,12 +532,15 @@ else {
                     -Farm "$($spFarm.Name)" `
                     -Servers $spServers
 
-                # Get .net framework version
-                Write-Output 'Getting .Net Framework Version for Each SharePoint Server'
-                $tbSYSDOTNETVersion += Get-SYSDOTNETVersion -Server $spTargetServer `
-                    -InstallAccount $ADM `
-                    -Farm "$($spFarm.Name)" `
-                    -Servers $spServers
+                # Get .net framework version. The version baseline gives the version in the rows of its .NET Framework section, so that this table is only
+                # read when that check does not run (excluded, or the check of the CVE turned off)
+                if ($ExclusionRules.Contains('VersionBaselineStatus') -or @($versionBaselineSetting.Disabled) -contains 'AdvisoryNotFixed') {
+                    Write-Output 'Getting .Net Framework Version for Each SharePoint Server'
+                    $tbSYSDOTNETVersion += Get-SYSDOTNETVersion -Server $spTargetServer `
+                        -InstallAccount $ADM `
+                        -Farm "$($spFarm.Name)" `
+                        -Servers $spServers
+                }
 
                 # Get Errors from Event Viewer Application
                 if (-not($ExclusionRules.Contains('EvtViewerStatus'))) {
@@ -616,6 +619,9 @@ else {
             -Environment $Environment `
             -Application $Application
 
+        # One section for each product of the version baseline: a card line with its own table for each
+        $versionSections = Get-SPSVersionBaselineSection -Row $tbVersionBaselineStatus
+
         Write-Output 'Assembling the SPSWeather report object:'
         $reportSections = [ordered]@{
             SPHealthAnalyzer         = $tbhealthListItems
@@ -637,7 +643,11 @@ else {
             IISDriftStatus           = $tbIISDriftStatus
             OfficeOnlineStatus       = $tbOfficeOnlineStatus
             KerberosSpnStatus        = $tbKerberosSpnStatus
-            VersionBaselineStatus    = $tbVersionBaselineStatus
+            VersionWindowsServerStatus    = $versionSections['VersionWindowsServerStatus']
+            VersionSharePointServerStatus = $versionSections['VersionSharePointServerStatus']
+            VersionDotNetFrameworkStatus  = $versionSections['VersionDotNetFrameworkStatus']
+            VersionWorkflowManagerStatus  = $versionSections['VersionWorkflowManagerStatus']
+            VersionBaselineStatus         = $versionSections['VersionBaselineStatus']
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
             SYSLastRebootStatus      = $tbSYSLastRebootStatus

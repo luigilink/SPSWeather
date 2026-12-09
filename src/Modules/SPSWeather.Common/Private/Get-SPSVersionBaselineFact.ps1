@@ -6,7 +6,7 @@
         .DESCRIPTION
         One read-only remote call per server, directly to it (one hop, like the other per-server collectors). It gathers facts only, never
         a judgement (that is Get-SPSVersionBaselineRow): the Windows product name, build and revision (OsName, OsBuild, OsUbr), the .NET
-        Framework Release key and the file versions of the files that the CVE of the baseline name (DotNetFiles, a list of Name and Version;
+        Framework Release key and its version text (DotNetRelease, DotNetVersion: 4.8.04161), and the file versions of the files that the CVE of the baseline name (DotNetFiles, a list of Name and Version;
         System.Web.dll by default, the file that the fix for CVE-2026-142748 changes), the file version of Microsoft.SharePoint.dll, which is the build that the server runs (SharePointBuild), and the
         version of the SharePoint Workflow Manager client when it is installed (WorkflowManagerClient, and WorkflowManagerClientState: Absent when
         it is not installed, Installed, or Unreadable when the list of the programs could not be read or an entry of the client has no version).
@@ -75,7 +75,7 @@
                 $fact = [ordered]@{
                     Farm = "$($params.Farm)"; Server = "$($params.Server)"; Error = ''
                     OsName = ''; OsBuild = 0; OsUbr = -1
-                    DotNetRelease = 0; DotNetFiles = @()
+                    DotNetRelease = 0; DotNetVersion = ''; DotNetFiles = @()
                     SharePointBuild = ''; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent'
                 }
                 # Each version is read apart: one that cannot be read does not hide the others
@@ -95,6 +95,7 @@
                 try {
                     $net = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction Stop
                     if ($null -ne $net.Release) { $fact.DotNetRelease = [int]$net.Release }
+                    if ($null -ne $net.Version) { $fact.DotNetVersion = "$($net.Version)".Trim() }
                 }
                 catch { Write-Verbose -Message "The .NET Framework version could not be read: $($_.Exception.Message)" }
                 foreach ($name in @($params.DotNetFile)) {

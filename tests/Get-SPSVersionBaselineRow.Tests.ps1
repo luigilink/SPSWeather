@@ -54,8 +54,8 @@ BeforeAll {
     }
     # A server that is fine for everything: Windows Server 2022, .NET Framework 4.8 with the fix, SharePoint of November 2026, no Workflow Manager client
     function script:New-Fact {
-        param([string]$Server = 'WFE1', [string]$OsName = 'Windows Server 2022 Datacenter', $OsBuild = 20348, $OsUbr = 5870, $Release = 528449, [string]$SystemWeb = '4.8.4813.0', [string]$SharePoint = '16.0.20326.20278', [string]$Wfm = '', [string]$Error = '', $Files = $null)
-        [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Error = $Error; OsName = $OsName; OsBuild = $OsBuild; OsUbr = $OsUbr; DotNetRelease = $Release; DotNetFiles = $(if ($null -ne $Files) { @($Files) } else { @(if ($SystemWeb) { [PSCustomObject]@{ Name = 'System.Web.dll'; Version = $SystemWeb } }) }); SharePointBuild = $SharePoint; WorkflowManagerClient = $Wfm }
+        param([string]$Server = 'WFE1', [string]$OsName = 'Windows Server 2022 Datacenter', $OsBuild = 20348, $OsUbr = 5870, $Release = 528449, [string]$SystemWeb = '4.8.4813.0', [string]$SharePoint = '16.0.20326.20278', [string]$Wfm = '', [string]$Error = '', $Files = $null, [string]$DotNetVersion = '')
+        [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Error = $Error; OsName = $OsName; OsBuild = $OsBuild; OsUbr = $OsUbr; DotNetRelease = $Release; DotNetVersion = $DotNetVersion; DotNetFiles = $(if ($null -ne $Files) { @($Files) } else { @(if ($SystemWeb) { [PSCustomObject]@{ Name = 'System.Web.dll'; Version = $SystemWeb } }) }); SharePointBuild = $SharePoint; WorkflowManagerClient = $Wfm }
     }
     function script:Get-Setting {
         param($Config = $null)
@@ -411,6 +411,25 @@ Describe 'Get-SPSVersionBaselineRow: the CVE of .NET Framework' {
         $baseline = New-Baseline -Advisories @((New-Advisory -Id 'CVE-2026-9' -Product 'WindowsServer' -Fixed ([ordered]@{ '20348' = '20348.5900' })))
         $rows = Invoke-Judge -Facts @((New-Fact -OsUbr -1)) -Baseline $baseline
         (Select-Rows $rows -Check 'NotChecked' -Product 'Windows Server')[0].Detail | Should -Match 'revision of the Windows build'
+    }
+}
+
+Describe 'Get-SPSVersionBaselineRow: the .NET Framework version, which its section shows' {
+    It 'says the installed version of the .NET Framework in what is fine, and in what is not' {
+        $fine = Invoke-Judge -Facts @((New-Fact -DotNetVersion '4.8.04161'))
+        (Select-Rows $fine -Product '.NET Framework' -Check 'Verified')[0].Detail | Should -Match '^\.NET Framework 4\.8 \(4\.8\.04161\): System\.Web\.dll 4\.8\.4813\.0 has the fix for CVE-2026-142748'
+        $bad = Invoke-Judge -Facts @((New-Fact -SystemWeb '4.8.4805.0' -DotNetVersion '4.8.04161'))
+        (Select-Rows $bad -Check 'AdvisoryNotFixed')[0].Detail | Should -Match 'On \.NET Framework 4\.8 \(4\.8\.04161\), System\.Web\.dll is 4\.8\.4805\.0'
+    }
+
+    It 'says nothing about the version text when the fact has none, and groups the servers that have the same version only' {
+        $without = Invoke-Judge -Facts @((New-Fact))
+        (Select-Rows $without -Product '.NET Framework' -Check 'Verified')[0].Detail | Should -Match '^\.NET Framework 4\.8: System\.Web\.dll'
+        $rows = Invoke-Judge -Facts @((New-Fact -Server 'APP1' -DotNetVersion '4.8.04161'), (New-Fact -Server 'WFE1' -DotNetVersion '4.8.04161'), (New-Fact -Server 'WFE2' -DotNetVersion '4.8.09032'))
+        $net = Select-Rows $rows -Product '.NET Framework' -Check 'Verified'
+        $net.Count | Should -Be 2
+        ($net | Where-Object { $_.Detail -match '04161' }).Server | Should -Be 'APP1, WFE1'
+        ($net | Where-Object { $_.Detail -match '09032' }).Server | Should -Be 'WFE2'
     }
 }
 

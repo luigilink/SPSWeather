@@ -76,6 +76,7 @@ Describe 'SPSWeather.Common module' {
             'Get-SPSUpgradeStatus'
             'Get-SPSVersion'
             'Get-SPSVersionBaselineData'
+            'Get-SPSVersionBaselineSection'
             'Get-SPSVersionBaselineStatus'
             'Get-SPSWeatherEventLogSetting'
             'Get-SPSWeatherHistory'

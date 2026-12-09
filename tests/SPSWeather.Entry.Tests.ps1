@@ -957,7 +957,10 @@ Describe 'Entry script version baseline' {
 
     It 'adds the section to the report, with its table started empty' {
         $entrySource | Should -Match '\$tbVersionBaselineStatus = @\(\)'
-        $entrySource | Should -Match 'VersionBaselineStatus\s+= \$tbVersionBaselineStatus'
+        $entrySource | Should -Match '\$versionSections = Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus'
+        foreach ($section in 'VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus') {
+            $entrySource | Should -Match "$section\s+= \`$versionSections\['$section'\]"
+        }
     }
 
     Context 'the block that checks the versions against the baseline' {

@@ -26,7 +26,8 @@ BeforeAll {
         param($Rows)
         $report = [PSCustomObject]@{}
         $report | Add-Member -MemberType NoteProperty -Name SPAPIHttpStatus -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'https://sp'; HTTPCode = 200; Status = 'OK'; IsInfo = $true })
-        if ($null -ne $Rows) { $report | Add-Member -MemberType NoteProperty -Name VersionBaselineStatus -Value @($Rows) }
+        # The rows go to the section of their product, as the entry script does
+        if ($null -ne $Rows) { foreach ($entry in (Get-SPSVersionBaselineSection -Row @($Rows)).GetEnumerator()) { $report | Add-Member -MemberType NoteProperty -Name $entry.Key -Value @($entry.Value) } }
         $report
     }
     function script:Get-Text {
@@ -47,31 +48,72 @@ Describe 'The Versions & support card of the dashboard' {
             # A card ends at its footer: what follows belongs to the next card or to the detail of the page
             @($Html -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] })
         }
+        function script:New-ProductRows {
+            @(
+                (New-VbRow -Server 'WFE2' -Product '.NET Framework' -Check 'AdvisoryNotFixed' -IsInfo $false),
+                (New-VbRow -Server 'APP1, WFE1' -Product '.NET Framework' -Check 'Verified' -Target '' -IsInfo $true -Detail '.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix' -Recommendation ''),
+                (New-VbRow -Server 'APP1, WFE1, WFE2' -Product 'Windows Server' -Check 'Verified' -Target '' -IsInfo $true -Detail 'Windows Server 2022 is supported until 2031-10-14' -Recommendation ''),
+                (New-VbRow -Server 'APP1, WFE1, WFE2' -Product 'SharePoint Server' -Check 'Verified' -Target '' -IsInfo $true -Detail 'build 16.0.20326.20278 is supported until 2027-11-09' -Recommendation ''),
+                (New-VbRow -Server 'APP1' -Product 'Workflow Manager client' -Check 'BelowMinimum' -Target 'WorkflowManagerClient-KB5002799' -IsInfo $true -Detail 'The Workflow Manager client is under the minimum' -Recommendation 'Install the update')
+            )
+        }
         function script:New-CardReport {
-            $report = New-ReportWith -Rows @((New-VerifiedRow))
-            $report | Add-Member -MemberType NoteProperty -Name SYSDOTNETVersion -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; NetVersion = '4.8.04161'; NetRequiredVersion = $true })
+            $report = New-ReportWith -Rows (New-ProductRows)
             $report | Add-Member -MemberType NoteProperty -Name SYSDiskUsageStatus -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; DriveLetter = 'C:'; FreePercent = 40; Status = 'OK'; IsInfo = $true })
             $report
         }
     }
 
-    It 'holds the installed .NET Framework version with the rows of the baseline, and the System card does not hold it any more (<Language>)' -ForEach @(
-        @{ Language = 'en-US'; Card = 'Versions &amp; support'; Support = 'Versions - Support and security updates'; Net = 'Versions - .NET Framework installed'; Old = 'System - .NET Framework'; System = 'System - Disk Usage' }
-        @{ Language = 'fr-FR'; Card = 'Versions et support'; Support = 'Versions - Support et mises &#224; jour de s&#233;curit&#233;'; Net = 'Versions - .NET Framework install&#233;'; Old = 'Syst&#232;me - .NET Framework'; System = 'Syst&#232;me - Utilisation des disques' }
+    It 'has one line for each product, with its own state, in the card of the area (<Language>)' -ForEach @(
+        @{ Language = 'en-US'; Card = 'Versions &amp; support'; Lines = @('Versions - Windows Server', 'Versions - SharePoint Server', 'Versions - .NET Framework', 'Versions - Workflow Manager') }
+        @{ Language = 'fr-FR'; Card = 'Versions et support'; Lines = @('Versions - Windows Server', 'Versions - SharePoint Server', 'Versions - .NET Framework', 'Versions - Workflow Manager') }
     ) {
         $html = Get-DashboardHtml -Report (New-CardReport) -Language $Language
         $cards = Get-Cards -Html $html
         $versions = @($cards | Where-Object { $_ -match "<h4>$([regex]::Escape($Card))</h4>" })
         $versions.Count | Should -Be 1
-        $versions[0] | Should -Match ([regex]::Escape($Support))
-        $versions[0] | Should -Match ([regex]::Escape($Net))
-        $system = @($cards | Where-Object { $_ -match '<h4>(System|Syst&#232;me)</h4>' })
-        $system.Count | Should -Be 1
-        $system[0] | Should -Not -Match '\.NET'
-        $html | Should -Not -Match ([regex]::Escape($Old))
+        foreach ($line in $Lines) { $versions[0] | Should -Match ([regex]::Escape($line)) }
+        # A line is a row of the card: its title, then its count
+        $lines = @([regex]::Matches($versions[0], '<div class="rowline"><span>([^<]+)</span><span class="v (ok|warn|fail)">([^<]+)</span></div>') | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
+        $lines.Count | Should -Be 4
+        $lines | Should -Contain 'Versions - Windows Server|ok|1 OK'
+        $lines | Should -Contain 'Versions - SharePoint Server|ok|1 OK'
+        @($lines | Where-Object { $_ -like 'Versions - Workflow Manager|warn|1 *' }).Count | Should -Be 1
+        @($lines | Where-Object { $_ -like 'Versions - .NET Framework|fail|1 *' }).Count | Should -Be 1
     }
 
-    It 'keeps the card when only the .NET Framework rows are there, as before the baseline, and shows no card for the baseline when it has no row' {
+    It 'gives each product its own table, in the detail of the page, with the rows of that product only' {
+        $html = Get-DashboardHtml -Report (New-CardReport)
+        foreach ($section in 'VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus') {
+            $html | Should -Match "id=`"d-$section`""
+        }
+        $html | Should -Not -Match 'id="d-VersionBaselineStatus"'
+        $detail = [regex]::Match($html, '(?s)id="d-VersionDotNetFrameworkStatus".*?</details>').Value
+        $detail | Should -Match 'AdvisoryNotFixed'
+        $detail | Should -Match '4\.8\.04161'
+        $detail | Should -Not -Match 'Windows Server 2022 is supported'
+    }
+
+    It 'does not hold the .NET Framework in the System card any more' {
+        $html = Get-DashboardHtml -Report (New-CardReport)
+        $system = @(Get-Cards -Html $html | Where-Object { $_ -match '<h4>System</h4>' })
+        $system.Count | Should -Be 1
+        $system[0] | Should -Not -Match '\.NET'
+    }
+
+    It 'puts a row that is about no product in the section of the baseline, and a product that has no section there too: no row is lost' {
+        $rows = @(
+            (New-VbRow -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -IsInfo $true -Detail 'The baseline is old' -Recommendation 'Update'),
+            (New-VbRow -Server 'SQL1' -Product 'SQL Server' -Check 'LifecycleEnded' -Target 'SqlServer2012' -IsInfo $false -Detail 'out of support' -Recommendation 'Move')
+        )
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows $rows)
+        $detail = [regex]::Match($html, '(?s)id="d-VersionBaselineStatus".*?</details>').Value
+        $detail | Should -Match 'BaselineStale'
+        $detail | Should -Match 'SQL Server'
+        $html | Should -Match 'Versions - Baseline and checks not done'
+    }
+
+    It 'keeps the .NET Framework table of before, in the same area, when the baseline does not give the version (the check is off or excluded)' {
         $report = [PSCustomObject]@{}
         $report | Add-Member -MemberType NoteProperty -Name SPAPIHttpStatus -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'https://sp'; HTTPCode = 200; Status = 'OK'; IsInfo = $true })
         $report | Add-Member -MemberType NoteProperty -Name SYSDOTNETVersion -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; NetVersion = '4.8.04161'; NetRequiredVersion = $true })
@@ -79,7 +121,7 @@ Describe 'The Versions & support card of the dashboard' {
         $versions = @($cards | Where-Object { $_ -match '<h4>Versions &amp; support</h4>' })
         $versions.Count | Should -Be 1
         $versions[0] | Should -Match '\.NET Framework installed'
-        $versions[0] | Should -Not -Match 'Support and security updates'
+        $versions[0] | Should -Not -Match 'Windows Server'
     }
 }
 
@@ -122,7 +164,9 @@ Describe 'A version baseline row in the severity model' {
 Describe 'Dashboard with version baseline rows' {
     It 'shows the area and the section with their names, and the rows' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VbRow), (New-WarnRow), (New-VerifiedRow)))
-        $html | Should -Match 'Versions - Support and security updates'
+        $html | Should -Match 'Versions - \.NET Framework'
+        $html | Should -Match 'Versions - SharePoint Server'
+        $html | Should -Match 'Versions - Windows Server'
         $html | Should -Match '<h4>Versions &amp; support</h4>'
         $html | Should -Match 'APP1'
         $html | Should -Match 'AdvisoryNotFixed'
@@ -144,24 +188,23 @@ Describe 'Dashboard with version baseline rows' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VbRow)))
         $links = @([regex]::Matches($html, '<div class="foot"><a href="#(d-[A-Za-z0-9_-]+)">') | ForEach-Object { $_.Groups[1].Value })
         $sections = @([regex]::Matches($html, '<details class="sec" id="(d-[A-Za-z0-9_-]+)"') | ForEach-Object { $_.Groups[1].Value })
-        $links | Should -Contain 'd-VersionBaselineStatus'
-        $sections | Should -Contain 'd-VersionBaselineStatus'
+        $links | Should -Contain 'd-VersionDotNetFrameworkStatus'
+        $sections | Should -Contain 'd-VersionDotNetFrameworkStatus'
     }
 
     It 'speaks French when asked, and keeps the values untouched' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VbRow))) -Language 'fr-FR'
-        $html | Should -Match 'Versions - Support et mises (&#224;|à) jour de s(&#233;|é)curit(&#233;|é)'
+        $html | Should -Match 'Versions - \.NET Framework'
         $html | Should -Match '<h4>Versions et support</h4>'
         $html | Should -Match 'AdvisoryNotFixed'
         $html | Should -Match 'CVE-2026-142748'
-        $html | Should -Not -Match 'Support and security updates'
         $html | Should -Not -Match 'Versions &amp; support'
     }
 
     It 'adds nothing for a farm with no row: no area card, no section, and the page of before' {
         $quiet = Get-DashboardHtml -Report (New-ReportWith -Rows @())
         $absent = Get-DashboardHtml -Report (New-ReportWith -Rows $null)
-        $quiet | Should -Not -Match 'Support and security updates'
+        $quiet | Should -Not -Match 'Versions - Windows Server'
         $quiet | Should -Not -Match '<h4>Versions &amp; support</h4>'
         $quiet.Length | Should -Be $absent.Length
     }
@@ -325,26 +368,26 @@ Describe 'Cockpit dataset with version baseline rows' {
 
     It 'lists a difference as an item to watch, with its name, its section and its severity, and no item for a Verified row' {
         $data = Get-VbData -Current (New-ReportWith -Rows @((New-VbRow), (New-WarnRow), (New-VerifiedRow)))
-        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'VersionBaselineStatus' })
+        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -like 'Version*Status' })
         $items.Count | Should -Be 2
-        ($items | Where-Object { $_.name -eq 'APP1 / AdvisoryNotFixed / .NET Framework / CVE-2026-142748' }).severity | Should -Be 'fail'
-        ($items | Where-Object { $_.name -eq 'APP2 / BuildSupportEnding / SharePoint Server / 16.0.19127.20100' }).severity | Should -Be 'warn'
+        ($items | Where-Object { $_.name -eq 'APP1 / AdvisoryNotFixed / CVE-2026-142748' }).severity | Should -Be 'fail'
+        ($items | Where-Object { $_.name -eq 'APP2 / BuildSupportEnding / 16.0.19127.20100' }).severity | Should -Be 'warn'
         ($items | Where-Object { $_.name -like '*Verified*' }) | Should -BeNullOrEmpty
         ($items | Where-Object { $_.severity -eq 'warn' }).cause | Should -Match 'is supported until'
     }
 
     It 'lists nothing when the farm has no row, or only a Verified one' {
         $none = Get-VbData -Current (New-ReportWith -Rows @())
-        @(@($none.farms)[0].attention | Where-Object { $_.section -eq 'VersionBaselineStatus' }).Count | Should -Be 0
+        @(@($none.farms)[0].attention | Where-Object { $_.section -like 'Version*Status' }).Count | Should -Be 0
         $verified = Get-VbData -Current (New-ReportWith -Rows @((New-VerifiedRow)))
-        @(@($verified.farms)[0].attention | Where-Object { $_.section -eq 'VersionBaselineStatus' }).Count | Should -Be 0
+        @(@($verified.farms)[0].attention | Where-Object { $_.section -like 'Version*Status' }).Count | Should -Be 0
     }
 
     It 'follows an item from one run to the next: a build that changes in the detail is the same item, with the same start' {
         $previous = New-ReportWith -Rows @((New-VbRow -Detail 'System.Web.dll 4.8.4806.0 is under 4.8.4813.0, the build that fixes CVE-2026-142748.'))
         $current = New-ReportWith -Rows @((New-VbRow -Detail 'System.Web.dll 4.8.4810.0 is under 4.8.4813.0, the build that fixes CVE-2026-142748.'))
         $data = Get-VbData -Previous $previous -Current $current
-        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'VersionBaselineStatus' })
+        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -like 'Version*Status' })
         $items.Count | Should -Be 1
         $items[0].since | Should -Be '2026-12-07'
     }
@@ -353,7 +396,7 @@ Describe 'Cockpit dataset with version baseline rows' {
         $previous = New-ReportWith -Rows @((New-VbRow -Product 'SharePoint Server' -Check 'BuildSupportEnding' -Target '16.0.19127.20100' -IsInfo $true))
         $current = New-ReportWith -Rows @((New-VbRow -Product 'SharePoint Server' -Check 'BuildOutOfSupport' -Target '16.0.19127.20100'))
         $data = Get-VbData -Previous $previous -Current $current
-        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'VersionBaselineStatus' })
+        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -like 'Version*Status' })
         $items.Count | Should -Be 1
         $items[0].since | Should -Be '2026-12-09'
         $items[0].severity | Should -Be 'fail'
@@ -411,11 +454,13 @@ Describe 'Texts of the version baseline check' {
         InModuleScope SPSWeather.Common {
             $en = Get-SPSWeatherResource -Language 'en-US'
             $fr = Get-SPSWeatherResource -Language 'fr-FR'
-            foreach ($key in 'Area_Versions', 'Section_VersionBaselineStatus') {
+            foreach ($key in 'Area_Versions', 'Section_VersionWindowsServerStatus', 'Section_VersionSharePointServerStatus', 'Section_VersionDotNetFrameworkStatus', 'Section_VersionWorkflowManagerStatus', 'Section_VersionBaselineStatus') {
                 $en[$key] | Should -Not -BeNullOrEmpty
                 $fr[$key] | Should -Not -BeNullOrEmpty
-                $fr[$key] | Should -Not -Be $en[$key]
             }
+            # The product names are the same in both languages; what is said about the baseline is not
+            $fr['Section_VersionBaselineStatus'] | Should -Not -Be $en['Section_VersionBaselineStatus']
+            $fr['Area_Versions'] | Should -Not -Be $en['Area_Versions']
         }
     }
 

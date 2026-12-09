@@ -87,7 +87,8 @@
     if (-not $minRank) { $minRank = 4 }
     $today = $Now.Date
     $invariant = [System.Globalization.CultureInfo]::InvariantCulture
-    $names = @{ WindowsServer = 'Windows Server'; DotNetFramework = '.NET Framework'; SharePointServer = 'SharePoint Server'; WorkflowManagerClient = 'Workflow Manager client'; Versions = 'Versions' }
+    $names = @{}
+    foreach ($product in @(Get-SPSVersionBaselineProduct)) { $names[$product.Key] = $product.Name }
     $unreadAdvice = 'This is not a finding about the server. Check that the account of the run can read it (remote session, registry and files); the check is done again at the next run.'
 
     function Get-Value {
@@ -262,6 +263,8 @@
         $release = 0
         [void][int]::TryParse("$(Get-Value -Object $serverFact -Name 'DotNetRelease')", [ref]$release)
         $dotNetFiles = @(Get-Value -Object $serverFact -Name 'DotNetFiles' | Where-Object -FilterScript { $null -ne $_ })
+        $dotNetText = "$(Get-Value -Object $serverFact -Name 'DotNetVersion')".Trim()
+        $dotNetShown = if ($dotNetText) { " ($dotNetText)" } else { '' }
         if ($release -le 0) { Add-NotChecked -Server $server -Product 'DotNetFramework' -Detail 'The .NET Framework version of this server could not be read' }
         else {
             $line = if ($release -ge 533320) { '4.8.1' } elseif ($release -ge 528040) { '4.8' } else { '' }
@@ -287,11 +290,11 @@
                 }
                 if ($installed -lt $fixed) {
                     Add-Finding -Server $server -Product 'DotNetFramework' -Check 'AdvisoryNotFixed' -Target $advisory.Id -Severity (Get-AdvisorySeverity -Advisory $advisory) `
-                        -Detail "$(Get-AdvisoryText -Advisory $advisory). On .NET Framework $line, $file is $systemWeb, under the build that fixes it, $($advisory.Fixed[$line])." `
+                        -Detail "$(Get-AdvisoryText -Advisory $advisory). On .NET Framework $line$dotNetShown, $file is $systemWeb, under the build that fixes it, $($advisory.Fixed[$line])." `
                         -Recommendation (Get-AdvisoryAdvice -Advisory $advisory -KbKey "$osBuild" -Line $line)
                 }
                 elseif (-not (Test-Excepted -Check 'AdvisoryNotFixed' -Target $advisory.Id -Product $names['DotNetFramework'] -Server $server)) {
-                    Add-Part -Product 'DotNetFramework' -Sentence ".NET Framework $line`: $file $systemWeb has the fix for $($advisory.Id)"
+                    Add-Part -Product 'DotNetFramework' -Sentence ".NET Framework $line$dotNetShown`: $file $systemWeb has the fix for $($advisory.Id)"
                 }
             }
         }
