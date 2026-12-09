@@ -63,6 +63,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed*, in French *Versions - .NET Framework installé*) and it moves to the *Versions & support* area, after the sections of the products. The table
   itself does not change: its data in the report (`SYSDOTNETVersion`), its columns, the history and the comparison of two runs are the same (#172).
 
+### Fixed
+
+- **An exception with a misspelled key hid more than it was written for.** In the `IisDrift`, `OfficeOnline` and `KerberosSpn` blocks, an exception that held a key that
+  is not known (`Sevrer` for `Server`, `WebApplicaton` for `WebApplication`, for instance) was kept **without** that key, so that an exception meant for one server,
+  one site or one web application applied to every one of them and hid the difference everywhere, with only a warning that nobody reads in a scheduled run. Such an
+  exception is now **ignored as a whole**, and the message says so (*the exception is ignored, since without it the exception would apply more widely than written*,
+  in the transcript, in Event ID 2001 and in `Test-SPSWeatherReadiness.ps1`): the difference is reported again until the key is corrected. It is the rule that the
+  `VersionBaseline` block already has. An exception that holds only the known keys, `Reason` included, is unchanged. `SearchCrawl` is not concerned: its only
+  narrowing key is `Source`, and an exception without it is already refused (#174).
+
 ## [3.8.0] - 2026-12-03
 
 ### Added

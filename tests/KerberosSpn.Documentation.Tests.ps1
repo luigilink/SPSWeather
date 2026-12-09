@@ -114,4 +114,22 @@ Describe 'Documentation of the Kerberos SPN check' {
         $changelog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
         $changelog | Should -Match '(?s)- \*\*Kerberos SPNs:(?:(?!\n- \*\*).)*?`KerberosSpn`(?:(?!\n- \*\*).)*?\(#156\)'
     }
+
+    It 'says that an exception with a key that is not known is ignored as a whole, as the code does (#174)' {
+        $flat = $wiki -replace '\s+', ' '
+        $flat | Should -Match 'An exception that holds a \*\*key that is not known\*\* \(`WebApplicaton` for `WebApplication`, `Spnn` for `Spn`, for instance\) is \*\*ignored as a whole\*\*, and the message says so'
+        $flat | Should -Match 'would apply to \*\*every\*\* one of them, and hide the difference everywhere'
+        foreach ($exception in @(@{ Check = 'SpnMissing'; Spn = 'HTTP/portal.contoso.com'; WebApplicaton = 'https://portal.contoso.com' }, @{ Check = 'SpnMissing'; Spnn = 'HTTP/portal.contoso.com' })) {
+            $setting = Get-SPSWeatherKerberosSpnSetting -Config @{ KerberosSpn = @{ Exceptions = @($exception) } }
+            @($setting.Exceptions).Count | Should -Be 0
+            $setting.Messages[0] | Should -Match 'the exception is ignored'
+        }
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $changelog = (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw) -replace '\s+', ' '
+        $fixed = [regex]::Match($changelog, '(?s)## \[Unreleased\].*?### Fixed(?<body>.*?)(?= ## \[\d)').Groups['body'].Value
+        $fixed | Should -Match 'An exception with a misspelled key hid more than it was written for'
+        $fixed | Should -Match 'In the `IisDrift`, `OfficeOnline` and `KerberosSpn` blocks'
+        $fixed | Should -Match '`KerberosSpn`'
+        $fixed | Should -Match '\(#174\)\.$'
+    }
 }

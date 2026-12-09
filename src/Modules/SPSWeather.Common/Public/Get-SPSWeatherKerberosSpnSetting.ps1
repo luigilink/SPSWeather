@@ -13,8 +13,9 @@
         Reason that is only for the people who read the configuration. MaxQueries is the number of directory queries that a run may make
         (a whole number from 10 to 1000, 200 by default); what is left over is said in a NotChecked row.
 
-        A bad value (a name that is not one of the checks, an exception without anything to narrow it, an SPN that is not one, a
-        MaxQueries out of range) is reported in Messages and ignored: it never stops a run. KerberosSpnStatus in ExclusionRules turns the
+        A bad value (a name that is not one of the checks, an exception without anything to narrow it, an exception that holds a key that
+        is not known such as a misspelled WebApplication, an SPN that is not one, a MaxQueries out of range) is reported in Messages and
+        ignored, the exception as a whole: kept without that key it would apply to more than it was written for. It never stops a run. KerberosSpnStatus in ExclusionRules turns the
         whole check off.
 
         Returns Checks (the names of the checks), Disabled, Exceptions (Check, Spn, WebApplication, Reason; '' for a part that is not
@@ -118,10 +119,13 @@
                     [void]$messages.Add("$label must be a table with Check and Spn or WebApplication (got $(Get-ShownValue -Raw $item)); it is ignored.")
                     continue
                 }
-                foreach ($key in @($item.Keys)) {
-                    if ($exceptionKeys -notcontains "$key") {
-                        [void]$messages.Add("$label.$key is not a known setting and is ignored ($($exceptionKeys -join ', ') are).")
+                # A key that is not known is most often a misspelled one: kept without it, the exception would apply to more than it was written for
+                $unknownKeys = @($item.Keys | Where-Object -FilterScript { $exceptionKeys -notcontains "$_" })
+                if ($unknownKeys.Count -gt 0) {
+                    foreach ($key in $unknownKeys) {
+                        [void]$messages.Add("$label.$key is not a known setting ($($exceptionKeys -join ', ') are): the exception is ignored, since without it the exception would apply more widely than written.")
                     }
+                    continue
                 }
                 $check = if ($item.Contains('Check') -and $item['Check'] -is [System.String]) { @($known | Where-Object -FilterScript { $_ -ieq $item['Check'].Trim() })[0] } else { $null }
                 if (-not $check) {

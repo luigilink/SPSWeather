@@ -108,6 +108,9 @@ Exceptions = @(
   the checks that list bindings: `MissingBinding`, `UnknownBinding`, `AmbiguousBinding` and `ServerDifference`.
 - An exception with only a `Site` or a `Server` drops the rows of that check for that site, or that server. A `Server` is its short name: `srv1` and `srv1.contoso.com` are the same, and a value with nothing before the first dot (`.contoso.com`) is refused.
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
+- An exception that holds a **key that is not known** (`Sevrer` for `Server`, `Sitee` for `Site`, for instance) is **ignored as a whole**, and the message says so: kept without
+  that key, an exception that was meant for one server, one site or one binding would apply to **every** one of them, and hide the difference everywhere. The difference is then
+  reported again, which is what a misspelled exception should do.
 - A value that cannot be used (a name that is not a check, a binding that is not `address:port:host`, a text that is not text) is reported
   (transcript, Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and **ignored**; a run is never stopped by it.
 
