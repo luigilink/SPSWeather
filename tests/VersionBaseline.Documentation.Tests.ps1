@@ -970,7 +970,7 @@ Describe 'Documentation of the sections of the version baseline' {
 
         function Get-ChangeLogPart {
             param([string]$Heading)
-            $unreleased = [regex]::Match($changeLog, '(?s)## \[Unreleased\](?<body>.*?)(?=\r?\n## \[\d)').Groups['body'].Value
+            $unreleased = (@([regex]::Matches($changeLog, '(?s)## \[(?:Unreleased|3\.9\.0)\][^\r\n]*(?<body>.*?)(?=\r?\n## \[\d|\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
             [regex]::Match($unreleased, '(?s)### ' + $Heading + '(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
         }
         function Get-ChangeLogEntry {
@@ -1410,7 +1410,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $dotNet | Should -Not -Match '_\(always\)_'
         }
 
-        It 'has the version baseline entry of the change log in the unreleased part, under Added, with its sections, and it ends with its issue' {
+        It 'has the version baseline entry of the change log in the unreleased part or in the version that shipped it, under Added, with its sections, and it ends with its issue' {
             $entry = Get-ChangeLogEntry -Part (Get-ChangeLogPart -Heading 'Added') -Title 'Version baseline: '
             $entry | Should -Not -BeNullOrEmpty
             $entry | Should -Match '\(#172\)\.$'
@@ -1425,7 +1425,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $entry | Should -Match '`LifecycleEnding`, 90 by default\)'
         }
 
-        It 'has the .NET Framework entry of the change log in the unreleased part, under Changed, that says the version, the old table and the titles, and it ends with its issue' {
+        It 'has the .NET Framework entry of the change log in the unreleased part or in the version that shipped it, under Changed, that says the version, the old table and the titles, and it ends with its issue' {
             $entry = Get-ChangeLogEntry -Part (Get-ChangeLogPart -Heading 'Changed') -Title 'The installed .NET Framework version is in the Versions & support area.'
             $entry | Should -Not -BeNullOrEmpty
             $entry | Should -Match '\(#172\)\.$'

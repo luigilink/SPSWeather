@@ -5,6 +5,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-09
+
 ### Added
 
 - **Version baseline: compare the versions that each server runs with the end of support and the fixes that Microsoft publishes.** Whether a server is too old
