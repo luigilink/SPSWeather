@@ -13,9 +13,9 @@ Describe 'Documentation of the version baseline check' {
     BeforeAll {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
         $script:wikiPath = Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md'
-        $script:wiki = Get-Content -Path $wikiPath -Raw
+        $script:wiki = Get-Content -Path $wikiPath -Raw -Encoding UTF8
         $script:examplePath = Join-Path -Path $repoRoot -ChildPath 'src/Config/CONTOSO-PROD.example.psd1'
-        $script:example = Get-Content -Path $examplePath -Raw
+        $script:example = Get-Content -Path $examplePath -Raw -Encoding UTF8
         $script:configFolder = Join-Path -Path $repoRoot -ChildPath 'src/Config'
         $script:defaults = Get-SPSWeatherVersionBaselineSetting -Config @{}
         $script:checks = @($defaults.Checks)
@@ -74,14 +74,14 @@ Describe 'Documentation of the version baseline check' {
         $flat | Should -Match 'within `WarnBeforeEndDays` days\*\* \(90 by default\)'
         $flat | Should -Match 'WarnBeforeEndDays = 90 '
         $flat | Should -Not -Match '\b180 days|WarnBeforeEndDays\W+(=\s*)?180\b'
-        $changeLog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
+        $changeLog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw -Encoding UTF8
         ($changeLog -replace '\s+', ' ') | Should -Match '`LifecycleEnding`, 90 by default\)'
         $old = 'SystemWeb' + 'Version'
         foreach ($text in $wiki, $changeLog, $example) { $text | Should -Not -Match $old }
         foreach ($path in 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1', 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineRow.ps1', 'src/Modules/SPSWeather.Common/Public/Get-SPSVersionBaselineStatus.ps1') {
-            (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath $path) -Raw) | Should -Not -Match $old
+            (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath $path) -Raw -Encoding UTF8) | Should -Not -Match $old
         }
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw) | Should -Match 'DotNetFiles'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw -Encoding UTF8) | Should -Match 'DotNetFiles'
     }
 
     It 'documents the defaults and the ranges that the code uses, and the block of the wiki is understood without a message' {
@@ -165,30 +165,30 @@ Describe 'Documentation of the version baseline check' {
     It 'documents VersionBaselineStatus where the other exclusions are listed' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
         $example | Should -Match 'OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus, VersionBaselineStatus\.'
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '`VersionBaselineStatus`'
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw) | Should -Match '`VersionBaselineStatus`'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw -Encoding UTF8) | Should -Match '`VersionBaselineStatus`'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw -Encoding UTF8) | Should -Match '`VersionBaselineStatus`'
         $wiki | Should -Match '`VersionBaselineStatus`'
     }
 
     It 'is in the sidebar, and linked from the pages that speak about the check' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/_Sidebar.md') -Raw) | Should -Match '\(Version-Baseline\)'
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw) | Should -Match '(?m)^\| Version baseline \|.*\(Version-Baseline\).*`VersionBaselineStatus` \|$'
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '`VersionBaseline`'
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '\(Version-Baseline\)'
-        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Cockpit-Data.md') -Raw) | Should -Match '\(Version-Baseline\)'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/_Sidebar.md') -Raw -Encoding UTF8) | Should -Match '\(Version-Baseline\)'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw -Encoding UTF8) | Should -Match '(?m)^\| Version baseline \|.*\(Version-Baseline\).*`VersionBaselineStatus` \|$'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw -Encoding UTF8) | Should -Match '`VersionBaseline`'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw -Encoding UTF8) | Should -Match '\(Version-Baseline\)'
+        (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Cockpit-Data.md') -Raw -Encoding UTF8) | Should -Match '\(Version-Baseline\)'
     }
 
     It 'tells in the page of the cockpit data which settings the journal keeps for the check' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $cockpit = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Cockpit-Data.md') -Raw
+        $cockpit = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Cockpit-Data.md') -Raw -Encoding UTF8
         foreach ($key in 'VersionBaseline.Exceptions', 'VersionBaseline.WarnBeforeEndDays', 'VersionBaseline.StaleAfterDays', 'VersionBaseline.<Check>') { $cockpit | Should -Match ([regex]::Escape($key)) }
         foreach ($key in 'VersionBaseline.Exceptions', 'VersionBaseline.WarnBeforeEndDays', 'VersionBaseline.StaleAfterDays', 'VersionBaseline.<Check>') { $wiki | Should -Match ([regex]::Escape($key)) }
     }
 
     It 'tells in the page what the readiness script reports about the check' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $readiness = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Test-SPSWeatherReadiness.ps1') -Raw
+        $readiness = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Test-SPSWeatherReadiness.ps1') -Raw -Encoding UTF8
         $readiness | Should -Match ([regex]::Escape("Key 'VersionBaseline'"))
         $readiness | Should -Match 'Version baseline file'
         $wiki | Should -Match ([regex]::Escape('`Key ''VersionBaseline''`'))
@@ -197,7 +197,7 @@ Describe 'Documentation of the version baseline check' {
 
     It 'tells what the readiness script does with the baseline file when the check is excluded, when its date is in the future and when it is old, in the words of the script' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $readiness = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Test-SPSWeatherReadiness.ps1') -Raw
+        $readiness = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Test-SPSWeatherReadiness.ps1') -Raw -Encoding UTF8
         foreach ($phrase in 'VersionBaselineStatus is in ExclusionRules', 'which is in the future', '(check the UpdatedOn date of the file)', 'SPSWeather.Common is not loaded', ': the versions are not checked') {
             $readiness | Should -Match ([regex]::Escape($phrase))
         }
@@ -210,7 +210,7 @@ Describe 'Documentation of the version baseline check' {
 
     It 'is in the change log with its issue, in the unreleased part or in the version that shipped it' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $changelog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
+        $changelog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw -Encoding UTF8
         $changelog | Should -Match '(?s)- \*\*Version baseline:(?:(?!\n- \*\*).)*?`VersionBaseline`(?:(?!\n- \*\*).)*?\(#172\)'
         foreach ($check in $checks) { $changelog | Should -Match ('(?s)- \*\*Version baseline:(?:(?!\n- \*\*).)*?`' + $check + '`') }
         $changelog | Should -Match '(?s)- \*\*Version baseline:(?:(?!\n- \*\*).)*?`NotChecked`'
@@ -219,7 +219,7 @@ Describe 'Documentation of the version baseline check' {
 
     It 'says in the change log the rules of File, the cases of NotInBaseline and what the readiness script and the transcript do' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $changelog = (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw) -replace '\s+', ' '
+        $changelog = (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw -Encoding UTF8) -replace '\s+', ' '
         $entry = [regex]::Match($changelog, '- \*\*Version baseline:.*?(?= ## \[)').Value
         $entry | Should -Not -BeNullOrEmpty
         foreach ($phrase in '`File` of the advisory', 'plain DLL name and never a path', 'a .NET Framework older than 4.8', 'does not support', 'a baseline with no Public Update', 'dated in the future', 'skips the file when the check is excluded', 'warning of the transcript of the run, not as an event') {
@@ -231,7 +231,7 @@ Describe 'Documentation of the version baseline check' {
 Describe 'Documentation of the version baseline file' {
     BeforeAll {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $script:wiki = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md') -Raw
+        $script:wiki = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md') -Raw -Encoding UTF8
         $script:configFolder = Join-Path -Path $repoRoot -ChildPath 'src/Config'
         $script:shippedPath = Join-Path -Path $configFolder -ChildPath 'VersionBaseline.json'
         $script:shipped = Get-Content -Path $shippedPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -355,7 +355,7 @@ Describe 'Documentation of the version baseline file' {
 Describe 'Documentation of the rules of the version baseline' {
     BeforeAll {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $script:wiki = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md') -Raw
+        $script:wiki = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md') -Raw -Encoding UTF8
         $script:flat = $wiki -replace '\s+', ' '
         $script:shippedPath = Join-Path -Path $repoRoot -ChildPath 'src/Config/VersionBaseline.json'
         $script:setting = Get-SPSWeatherVersionBaselineSetting -Config @{}
@@ -460,7 +460,7 @@ Describe 'Documentation of the rules of the version baseline' {
             $baseline.Advisories[0].File | Should -Be 'System.Web.dll'
             $flat | Should -Match '`System.Web.dll` when it is absent'
             $flat | Should -Match 'the folder `Microsoft.NET\\Framework64\\v4.0.30319` of the Windows folder'
-            $fact = Get-Content -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw
+            $fact = Get-Content -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw -Encoding UTF8
             $fact | Should -Match ([regex]::Escape('Microsoft.NET\Framework64\v4.0.30319'))
         }
 
@@ -578,7 +578,7 @@ Describe 'Documentation of the rules of the version baseline' {
 
         It 'are not read by the entry script, which writes the messages of the VersionBaseline block as the event 2001 and nothing else about the check' {
             $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-            $entry = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+            $entry = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw -Encoding UTF8
             $entry | Should -Not -Match 'Get-SPSVersionBaselineData'
             $entry | Should -Match 'SPSWeather version baseline configuration: \$versionBaselineMessage'
         }
@@ -891,7 +891,7 @@ Describe 'Documentation of the rules of the version baseline' {
             (& $isWfm (Get-Rows -Baseline $baseline -Fact (New-Fact -WorkflowManagerClientState 'Unreadable') -Setting $off) 'NotChecked') | Should -Be 0
             $noMinimum = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = $baseline.Lifecycle; Advisories = $baseline.Advisories; SharePointBuilds = $baseline.SharePointBuilds; Minimums = @() }
             (& $isWfm (Get-Rows -Baseline $noMinimum -Fact (New-Fact -WorkflowManagerClientState 'Unreadable')) 'NotChecked') | Should -Be 0
-            $reader = Get-Content -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw
+            $reader = Get-Content -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw -Encoding UTF8
             foreach ($state in 'Absent', 'Installed', 'Unreadable') {
                 $reader | Should -Match ("WorkflowManagerClientState = '" + $state + "'")
                 $flat | Should -Match ('\*\*' + $state + '\*\*')
@@ -944,7 +944,7 @@ Describe 'Documentation of the rules of the version baseline' {
         }
 
         It 'gives a farm whose servers cannot be listed one NotChecked row, as the page says, in the words of the entry script' {
-            $entry = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+            $entry = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw -Encoding UTF8
             $sentence = 'The list of the servers of the farm could not be read: the versions of the servers were not checked'
             $entry | Should -Match ([regex]::Escape($sentence))
             $flat | Should -Match ([regex]::Escape($sentence))
@@ -956,11 +956,11 @@ Describe 'Documentation of the rules of the version baseline' {
 Describe 'Documentation of the sections of the version baseline' {
     BeforeAll {
         $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $script:wiki = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md') -Raw
+        $script:wiki = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Version-Baseline.md') -Raw -Encoding UTF8
         $script:flat = $wiki -replace '\s+', ' '
-        $script:changeLog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
-        $script:healthChecks = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw
-        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+        $script:changeLog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw -Encoding UTF8
+        $script:healthChecks = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw -Encoding UTF8
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw -Encoding UTF8
         $script:moduleRoot = Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common'
         $script:shippedPath = Join-Path -Path $repoRoot -ChildPath 'src/Config/VersionBaseline.json'
         $script:products = @(InModuleScope SPSWeather.Common { Get-SPSVersionBaselineProduct })
@@ -1148,7 +1148,7 @@ Describe 'Documentation of the sections of the version baseline' {
 
     Context 'the .NET version in the rows of the .NET Framework section' {
         It 'reads the version text of the registry key that the wiki names, apart from the Release key' {
-            $reader = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSVersionBaselineFact.ps1') -Raw
+            $reader = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSVersionBaselineFact.ps1') -Raw -Encoding UTF8
             $reader | Should -Match 'DotNetRelease = 0; DotNetVersion = '''''
             $reader | Should -Match '\$net\.Version'
             $reader | Should -Match ([regex]::Escape('HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full'))
@@ -1273,7 +1273,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $addingFlat | Should -Match 'Get-SPSVersionBaselineStatus'
             $addingFlat | Should -Match '`Section_<key>` in the `en-US` and `fr-FR` strings, which start with `Versions - `'
             foreach ($name in 'Export-SPSWeatherReport', 'ConvertTo-SPSWeatherEmailBody', 'Get-SPSWeatherEmailAreaMap', 'Get-SPSWeatherItemIdentity') {
-                $source = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath $sources[$name]) -Raw
+                $source = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath $sources[$name]) -Raw -Encoding UTF8
                 foreach ($product in $products) { $source | Should -Match ([regex]::Escape($product.Section)) -Because "$name and $($product.Section)" }
             }
             foreach ($product in $products) { $entrySource | Should -Match ([regex]::Escape($product.Section)) -Because "the entry script and $($product.Section)" }
@@ -1283,7 +1283,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $rows = Get-JudgedRow -Fact (New-DotNetFact)
             $names = @($products | ForEach-Object -Process { $_.Name })
             foreach ($row in $rows) { $names | Should -Contain $row.Product }
-            $judge = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSVersionBaselineRow.ps1') -Raw
+            $judge = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSVersionBaselineRow.ps1') -Raw -Encoding UTF8
             $judge | Should -Match 'foreach \(\$product in @\(Get-SPSVersionBaselineProduct\)\) \{ \$names\[\$product\.Key\] = \$product\.Name \}'
             $addingFlat | Should -Match 'which takes the name of each product from the registry'
             $addingFlat | Should -Match 'a `Name` \(the text of the `Product` column, which an exception names\)'

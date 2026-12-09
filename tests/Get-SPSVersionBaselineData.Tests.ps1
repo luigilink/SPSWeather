@@ -101,7 +101,7 @@ Describe 'The shipped version baseline file' {
     }
 
     It 'has the same number of entries as the file, so that no entry is dropped as invalid' {
-        $json = Get-Content -LiteralPath (Join-Path -Path $script:shippedFolder -ChildPath 'VersionBaseline.json') -Raw | ConvertFrom-Json
+        $json = Get-Content -LiteralPath (Join-Path -Path $script:shippedFolder -ChildPath 'VersionBaseline.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         @($script:shipped.Baseline.Lifecycle).Count | Should -Be @($json.Lifecycle).Count
         @($script:shipped.Baseline.Advisories).Count | Should -Be @($json.Advisories).Count
         @($script:shipped.Baseline.SharePointBuilds).Count | Should -Be @($json.SharePointBuilds).Count

@@ -274,7 +274,7 @@ Describe 'Get-SPSVersionBaselineFact: what is read on a server' {
     }
 
     It 'only reads: the reader holds no command that writes, installs, starts or downloads' {
-        $source = Get-Content -LiteralPath (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw
+        $source = Get-Content -LiteralPath (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineFact.ps1') -Raw -Encoding UTF8
         $source | Should -Not -Match '\b(Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|Remove-Item|Set-Content|Add-Content|Out-File|Start-Process|Restart-Service|Stop-Service|Install-\w+|Invoke-WebRequest|Invoke-RestMethod|Set-Service|Restart-Computer)\b'
     }
 }

@@ -132,11 +132,11 @@ Describe 'Get-SPSVersionBaselineSection' {
 Describe 'Every place that knows a section of the version baseline knows each section of the registry' {
     BeforeAll {
         $script:sectionNames = @(Get-Products | ForEach-Object -Process { $_.Section })
-        $script:reportSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Public/Export-SPSWeatherReport.ps1') -Raw
-        $script:emailSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Public/ConvertTo-SPSWeatherEmailBody.ps1') -Raw
-        $script:areaSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherEmailAreaMap.ps1') -Raw
-        $script:identitySource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherItemIdentity.ps1') -Raw
-        $script:entrySource = Get-Content -LiteralPath (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+        $script:reportSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Public/Export-SPSWeatherReport.ps1') -Raw -Encoding UTF8
+        $script:emailSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Public/ConvertTo-SPSWeatherEmailBody.ps1') -Raw -Encoding UTF8
+        $script:areaSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherEmailAreaMap.ps1') -Raw -Encoding UTF8
+        $script:identitySource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherItemIdentity.ps1') -Raw -Encoding UTF8
+        $script:entrySource = Get-Content -LiteralPath (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw -Encoding UTF8
     }
 
     It 'has the section in the Versions area of the dashboard (<Section>)' -ForEach @(

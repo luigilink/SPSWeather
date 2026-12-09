@@ -465,7 +465,7 @@ Describe 'Texts of the version baseline check' {
     }
 
     It 'shows the number of exceptions of the check in the cockpit as a count, and the two delays as days' {
-        $js = Get-Content -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src/Modules/SPSWeather.Common/Assets/Cockpit.js') -Raw
+        $js = Get-Content -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src/Modules/SPSWeather.Common/Assets/Cockpit.js') -Raw -Encoding UTF8
         $js | Should -Match "name === 'VersionBaseline\.Exceptions'\) return n0\(v\)"
         $js | Should -Not -Match "name\.indexOf\('VersionBaseline\.'\) === 0\) return n0\(v\)"
     }
