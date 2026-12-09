@@ -557,6 +557,19 @@ else {
                     -Servers $spServers `
                     -WarningPercentage 20
             }
+            elseif (-not($ExclusionRules.Contains('VersionBaselineStatus'))) {
+                # Without the list of the servers nothing can be said about their versions: that is told, never left out
+                $tbVersionBaselineStatus += [PSCustomObject][ordered]@{
+                    Farm           = "$($spFarm.Name)"
+                    Server         = ''
+                    Product        = 'Versions'
+                    Check          = 'NotChecked'
+                    Target         = ''
+                    Detail         = 'The list of the servers of the farm could not be read: the versions of the servers were not checked.'
+                    Recommendation = 'This is not a finding about the servers. Check that the account of the run can read the servers of the farm (Get-SPServer); the check is done again at the next run.'
+                    IsInfo         = $true
+                }
+            }
 
             $sqlStatus = $null
             # Get SQL Server health for the farm (Tier 1+2+3), unless every SQL

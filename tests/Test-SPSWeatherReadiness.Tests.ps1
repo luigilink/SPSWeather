@@ -738,6 +738,7 @@ $Extra
         $script:missing = Invoke-Site
         $script:notJson = Invoke-Site -Baseline 'this is not JSON'
         $script:unknownSchema = Invoke-Site -Baseline '{ "SchemaVersion": 7, "UpdatedOn": "2026-01-01" }'
+        $script:staleWithBadEntry = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 100) -Custom '{ "SchemaVersion": 1, "UpdatedOn": "2020-01-01", "Lifecycle": [ { "Id": "X" } ] }'
         $script:badEntry = Invoke-Site -Baseline ((Get-BaselineJson -AgeDays 3) -replace '"MainstreamEnd": "2026-10-13"', '"MainstreamEnd": "soon"')
         $script:badCustom = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom 'not json either'
         $script:goodCustom = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom '{ "SchemaVersion": 1, "UpdatedOn": "2026-01-01", "Advisories": [ { "Id": "CVE-2027-0001", "Severity": "Low", "Product": "DotNetFramework", "Fixed": { "4.8": "4.8.4820.0" } } ] }'
@@ -811,6 +812,14 @@ $Extra
         $stale[0] | Should -Match '^\[WARN\].*61 day\(s\) ago'
         $stale[0] | Should -Match 'older than 60 days: update SPSWeather or add the recent entries to VersionBaseline\.custom\.json'
         ($pastLimit -join "`n") | Should -Not -Match '\[FAIL\]\s+Version baseline file'
+    }
+
+    It 'warns about the age of the file and about an entry that is ignored, both: the one does not hide the other' {
+        $lines = Get-BaselineLines -Lines $staleWithBadEntry
+        $lines.Count | Should -Be 2
+        foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+        ($lines -join "`n") | Should -Match 'Lifecycle\[1\]'
+        ($lines -join "`n") | Should -Match '100 day\(s\) ago'
     }
 
     It 'says that the check is excluded, with a SKIP and no WARN, when VersionBaselineStatus is in ExclusionRules and the file is missing' {

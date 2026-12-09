@@ -395,6 +395,128 @@ Describe 'Get-SPSVersionBaselineData: the entries' {
     }
 }
 
+Describe 'Get-SPSVersionBaselineData: what a review found' {
+    It 'refuses a table Fixed whose lines or builds the judge would never match, and keeps the shipped CVE that it would replace (<Name>)' -ForEach @(
+        @{ Name = '.NET Framework, the line 4.8.0'; Product = 'DotNetFramework'; Fixed = @{ '4.8.0' = '4.8.4813.0' } }
+        @{ Name = '.NET Framework, a line that does not exist'; Product = 'DotNetFramework'; Fixed = @{ '4.7.2' = '4.7.4152.0' } }
+        @{ Name = '.NET Framework, the build of the product (4.8.1.9366) under a build of 4.8'; Product = 'DotNetFramework'; Fixed = @{ '4.8' = '10.0.1.1' } }
+        @{ Name = 'Windows, the build of the update guide with 10.0.'; Product = 'WindowsServer'; Fixed = @{ '20348' = '10.0.20348.5900' } }
+        @{ Name = 'Windows, a build that is not the key'; Product = 'WindowsServer'; Fixed = @{ '20348' = '17763.5900' } }
+        @{ Name = 'Windows, a key that is not a build'; Product = 'WindowsServer'; Fixed = @{ '2022' = '2022.5900.1.1' } }
+        @{ Name = 'Windows, a build with four parts'; Product = 'WindowsServer'; Fixed = @{ '20348' = '20348.5900.1.1' } }
+        @{ Name = 'SharePoint, the line SPSE'; Product = 'SharePointServer'; Fixed = @{ 'SPSE' = '16.0.20326.20440' } }
+        @{ Name = 'SharePoint, a build of 15'; Product = 'SharePointServer'; Fixed = @{ 'SE' = '15.0.5000.1000' } }
+        @{ Name = 'one good line and one bad line'; Product = 'DotNetFramework'; Fixed = @{ '4.8' = '4.8.4813.0'; '4.9' = '4.9.1.1' } }
+    ) {
+        $folder = New-Folder
+        $good = New-AdvisoryEntry -Id 'CVE-SHIPPED'
+        Write-Baseline -Folder $folder -Content (New-Doc -Advisories @($good))
+        $bad = New-AdvisoryEntry -Id 'CVE-SHIPPED'
+        $bad['Product'] = $Product
+        $bad['Fixed'] = $Fixed
+        Write-Baseline -Folder $folder -Name 'VersionBaseline.custom.json' -Content (New-Doc -Advisories @($bad))
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        @($data.Messages).Count | Should -Be 1
+        $data.Messages[0] | Should -Match 'Advisories\[1\]'
+        @($data.Baseline.Advisories).Count | Should -Be 1
+        $data.Baseline.Advisories[0].Product | Should -Be 'DotNetFramework'
+        $data.Baseline.Advisories[0].Fixed['4.8'] | Should -Be '4.8.4813.0'
+    }
+
+    It 'accepts the fixed builds that the judge asks for (<Name>)' -ForEach @(
+        @{ Name = '.NET Framework, both lines'; Product = 'DotNetFramework'; Fixed = @{ '4.8' = '4.8.4813.0'; '4.8.1' = '4.8.9366.0' } }
+        @{ Name = 'Windows, the build and the revision'; Product = 'WindowsServer'; Fixed = @{ '20348' = '20348.5900'; '17763' = '17763.7000' } }
+        @{ Name = 'SharePoint, SE'; Product = 'SharePointServer'; Fixed = @{ 'SE' = '16.0.20326.20440' } }
+    ) {
+        $folder = New-Folder
+        $entry = New-AdvisoryEntry
+        $entry['Product'] = $Product
+        $entry['Fixed'] = $Fixed
+        Write-Baseline -Folder $folder -Content (New-Doc -Advisories @($entry))
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        @($data.Messages) | Should -BeNullOrEmpty
+        @($data.Baseline.Advisories).Count | Should -Be 1
+    }
+
+    It 'ignores a lifecycle entry whose build is out of range, instead of failing for the whole file (<Name>)' -ForEach @(
+        @{ Name = 'bigger than an Int32'; Build = 2147483648 }
+        @{ Name = 'zero'; Build = 0 }
+        @{ Name = 'negative'; Build = -1 }
+    ) {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content (New-Doc -Lifecycle @((New-LifecycleEntry)))
+        $bad = New-LifecycleEntry -Id 'WindowsServer9999'
+        $bad['WindowsBuild'] = $Build
+        Write-Baseline -Folder $folder -Name 'VersionBaseline.custom.json' -Content (New-Doc -Lifecycle @($bad))
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        $data.Error | Should -BeNullOrEmpty
+        @($data.Messages).Count | Should -Be 1
+        @($data.Baseline.Lifecycle).Count | Should -Be 1
+    }
+
+    It 'does not fail for a schema number that does not fit an Int32, or a release in the year 9998' {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content (New-Doc -SharePointBuilds @((New-BuildEntry)))
+        Write-Baseline -Folder $folder -Name 'VersionBaseline.custom.json' -Content '{ "SchemaVersion": 5000000000 }' -Raw
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        $data.Error | Should -BeNullOrEmpty
+        @($data.Messages).Count | Should -Be 1
+        $folder2 = New-Folder
+        Write-Baseline -Folder $folder2 -Content (New-Doc -SharePointBuilds @((New-BuildEntry), (New-BuildEntry -Version '16.0.99999.1' -Released '9998-12-01')))
+        $data2 = Get-SPSVersionBaselineData -ConfigFolder $folder2
+        $data2.Error | Should -BeNullOrEmpty
+        @($data2.Baseline.SharePointBuilds).Count | Should -Be 1
+        $data2.Messages[0] | Should -Match 'SharePointBuilds\[2\]'
+    }
+
+    It 'replaces a shipped lifecycle entry that has the same Windows build, whatever the Id of the custom one' {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content (New-Doc -Lifecycle @((New-LifecycleEntry -Id 'WindowsServer2022' -ExtendedEnd '2031-10-14')))
+        Write-Baseline -Folder $folder -Name 'VersionBaseline.custom.json' -Content (New-Doc -Lifecycle @((New-LifecycleEntry -Id 'WS2022-ESU' -ExtendedEnd '2034-10-10')))
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        @($data.Baseline.Lifecycle).Count | Should -Be 1
+        $data.Baseline.Lifecycle[0].Id | Should -Be 'WS2022-ESU'
+        $data.Baseline.Lifecycle[0].ExtendedEnd.ToString('yyyy-MM-dd') | Should -Be '2034-10-10'
+    }
+
+    It 'takes 16.0.20326 and 16.0.20326.0 for one build, so that the custom entry replaces the shipped one' {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content (New-Doc -SharePointBuilds @((New-BuildEntry -Version '16.0.20326.0' -Kb '1')))
+        Write-Baseline -Folder $folder -Name 'VersionBaseline.custom.json' -Content (New-Doc -SharePointBuilds @((New-BuildEntry -Version '16.0.20326' -Kb '2')))
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        @($data.Baseline.SharePointBuilds).Count | Should -Be 1
+        $data.Baseline.SharePointBuilds[0].Kb | Should -Be '2'
+        $data.Baseline.SharePointBuilds[0].Version | Should -Be '16.0.20326.0'
+    }
+
+    It 'ignores a SharePoint build that is not a build of 16.0' {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content (New-Doc -SharePointBuilds @((New-BuildEntry), (New-BuildEntry -Version '15.0.5000.1000' -Released '2020-01-01')))
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        @($data.Baseline.SharePointBuilds).Count | Should -Be 1
+        $data.Messages[0] | Should -Match 'SharePointBuilds\[2\]'
+    }
+
+    It 'refuses a file that is a list, as Windows PowerShell 5.1 does, and as PowerShell 7 would not without looking at the text' {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content '[ { "SchemaVersion": 1, "UpdatedOn": "2026-12-09" } ]' -Raw
+        (Get-SPSVersionBaselineData -ConfigFolder $folder).Error | Should -Match 'must hold one JSON object'
+    }
+
+    It 'refuses a date that has a time, as Windows PowerShell 5.1 does, and a year that is not plausible (<Name>)' -ForEach @(
+        @{ Name = 'a time with an offset'; Value = '2026-12-09T00:30:00-05:00' }
+        @{ Name = 'a date and an hour'; Value = '2026-12-09 10:00' }
+        @{ Name = 'the year 1'; Value = '0001-01-01' }
+        @{ Name = 'the year 9999'; Value = '9999-12-31' }
+    ) {
+        $folder = New-Folder
+        Write-Baseline -Folder $folder -Content (New-Doc -UpdatedOn $Value)
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        $data.Baseline.UpdatedOn | Should -BeNullOrEmpty
+        @($data.Messages | Where-Object -FilterScript { $_ -match 'UpdatedOn' }).Count | Should -Be 1
+    }
+}
+
 Describe 'Get-SPSVersionBaselineData: the file of the site' {
     It 'adds the entries of the file of the site to the shipped ones' {
         $folder = New-Folder

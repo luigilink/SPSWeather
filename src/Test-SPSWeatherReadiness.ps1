@@ -294,10 +294,9 @@ if ($null -ne $cfg) {
         if ($baselineCheck.Error) {
             Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail "$($baselineCheck.Error): the versions are not checked"
         }
-        elseif (@($baselineCheck.Messages).Count -gt 0) {
-            foreach ($baselineMessage in @($baselineCheck.Messages)) { Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail $baselineMessage }
-        }
         else {
+            # An entry that is ignored is a WARN, and so is the age of the file: the one does not hide the other
+            foreach ($baselineMessage in @($baselineCheck.Messages)) { Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail $baselineMessage }
             $baseline = $baselineCheck.Baseline
             $baselineAge = if ($null -ne $baseline.UpdatedOn) { [int]((Get-Date).Date - $baseline.UpdatedOn).TotalDays } else { $null }
             $baselineDetail = "updated $(if ($null -eq $baselineAge) { 'on an unknown date' } elseif ($baselineAge -lt 0) { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), which is in the future" } else { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), $baselineAge day(s) ago" }); $(@($baseline.Lifecycle).Count) lifecycle, $(@($baseline.Advisories).Count) CVE, $(@($baseline.SharePointBuilds).Count) SharePoint build(s), $(@($baseline.Minimums).Count) minimum(s)"
@@ -308,7 +307,7 @@ if ($null -ne $cfg) {
             elseif ($baselineAge -gt $baselineLimit) {
                 Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail "$baselineDetail (older than $baselineLimit days: update SPSWeather or add the recent entries to VersionBaseline.custom.json)"
             }
-            else { Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'PASS' -Detail $baselineDetail }
+            elseif (@($baselineCheck.Messages).Count -eq 0) { Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'PASS' -Detail $baselineDetail }
         }
     }
     else {

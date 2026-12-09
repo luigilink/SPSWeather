@@ -81,7 +81,7 @@
     }
 
     # The files of the .NET Framework that a CVE of the baseline names: a new CVE that is fixed in another file needs no release of SPSWeather
-    $dotNetFiles = @(@('System.Web.dll') + @($data.Baseline.Advisories | Where-Object -FilterScript { $_.Product -eq 'DotNetFramework' -and $_.File } | ForEach-Object -Process { "$($_.File)" }) | Select-Object -Unique)
+    $dotNetFiles = @(@('System.Web.dll') + @($data.Baseline.Advisories | Where-Object -FilterScript { $_.Product -eq 'DotNetFramework' -and $_.File } | ForEach-Object -Process { "$($_.File)" }) | Group-Object -Property { $_.ToLowerInvariant() } | ForEach-Object -Process { $_.Group[0] })
     $facts = @()
     try { $facts = @(Get-SPSVersionBaselineFact -Server $Server -InstallAccount $InstallAccount -Farm $Farm -Servers $Servers -DotNetFile $dotNetFiles) }
     catch {

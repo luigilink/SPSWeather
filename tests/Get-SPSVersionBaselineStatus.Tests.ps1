@@ -28,7 +28,7 @@ BeforeAll {
             }
             Mock Get-SPSVersionBaselineFact {
                 $global:StatusTest.FactCalls++
-                $global:StatusTest.FactArguments = @{ Server = $Server; Farm = $Farm; Servers = @($Servers) }
+                $global:StatusTest.FactArguments = @{ Server = $Server; Farm = $Farm; Servers = @($Servers); DotNetFile = @($DotNetFile) }
                 if ($global:StatusTest.FactThrows) { throw 'no CredSSP' }
                 $global:StatusTest.Facts
             }
@@ -58,6 +58,21 @@ Describe 'Get-SPSVersionBaselineStatus: what it reads' {
         $global:StatusTest.FactArguments.Server | Should -Be 'APP1.contoso.com'
         $global:StatusTest.FactArguments.Farm | Should -Be 'CONTENT'
         @($global:StatusTest.FactArguments.Servers) | Should -Be @('WFE1', 'WFE2')
+    }
+
+    It 'asks for System.Web.dll and for the file of each CVE of .NET Framework of the baseline, each once' {
+        $first = [PSCustomObject]@{ Id = 'CVE-1'; Title = ''; Severity = 'Critical'; Product = 'DotNetFramework'; File = 'System.Data.dll'; Fixed = [ordered]@{ '4.8' = '4.8.1.1' }; Kb = [ordered]@{}; Source = '' }
+        $second = [PSCustomObject]@{ Id = 'CVE-2'; Title = ''; Severity = 'Critical'; Product = 'DotNetFramework'; File = 'SYSTEM.DATA.dll'; Fixed = [ordered]@{ '4.8' = '4.8.1.1' }; Kb = [ordered]@{}; Source = '' }
+        $other = [PSCustomObject]@{ Id = 'CVE-3'; Title = ''; Severity = 'Critical'; Product = 'WindowsServer'; File = 'ntdll.dll'; Fixed = [ordered]@{ '20348' = '20348.1' }; Kb = [ordered]@{}; Source = '' }
+        $baseline = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @($first, $second, $other); SharePointBuilds = @(); Minimums = @() }
+        $null = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $baseline; Error = ''; Messages = @() })
+        @($global:StatusTest.FactArguments.DotNetFile | Sort-Object) | Should -Be @('System.Data.dll', 'System.Web.dll')
+    }
+
+    It 'asks for System.Web.dll alone when the baseline has no CVE of .NET Framework' {
+        $baseline = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @(); SharePointBuilds = @(); Minimums = @() }
+        $null = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $baseline; Error = ''; Messages = @() })
+        @($global:StatusTest.FactArguments.DotNetFile) | Should -Be @('System.Web.dll')
     }
 
     It 'judges what it reads, with the shipped baseline: the CVE of .NET Framework is a failure, the rest of the lab is fine' {

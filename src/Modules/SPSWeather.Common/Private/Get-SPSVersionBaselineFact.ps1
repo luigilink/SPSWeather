@@ -8,7 +8,8 @@
         a judgement (that is Get-SPSVersionBaselineRow): the Windows product name, build and revision (OsName, OsBuild, OsUbr), the .NET
         Framework Release key and the file versions of the files that the CVE of the baseline name (DotNetFiles, a list of Name and Version;
         System.Web.dll by default, the file that the fix for CVE-2026-142748 changes), the file version of Microsoft.SharePoint.dll, which is the build that the server runs (SharePointBuild), and the
-        version of the SharePoint Workflow Manager client when it is installed (WorkflowManagerClient, '' when it is not).
+        version of the SharePoint Workflow Manager client when it is installed (WorkflowManagerClient, and WorkflowManagerClientState: Absent when
+        it is not installed, Installed, or Unreadable when the list of the programs could not be read or an entry of the client has no version).
 
         A value that cannot be read is left as 0, -1 or '' and the others are still given: the judge says which one was not read. A server
         that cannot be reached gives a fact with an Error text, never an exception, and the other servers are still read. Nothing is
@@ -75,7 +76,7 @@
                     Farm = "$($params.Farm)"; Server = "$($params.Server)"; Error = ''
                     OsName = ''; OsBuild = 0; OsUbr = -1
                     DotNetRelease = 0; DotNetFiles = @()
-                    SharePointBuild = ''; WorkflowManagerClient = ''
+                    SharePointBuild = ''; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent'
                 }
                 # Each version is read apart: one that cannot be read does not hide the others
                 function Get-FileBuild {
@@ -110,12 +111,18 @@
                 }
                 catch { Write-Verbose -Message "The SharePoint build could not be read: $($_.Exception.Message)" }
                 try {
+                    # A key that cannot be read is not a client that is not installed: only a list that was read and holds no client is Absent
                     $uninstall = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-                    $clients = @(Get-ItemProperty -Path $uninstall -ErrorAction SilentlyContinue | Where-Object -FilterScript { $_.DisplayName -match '^(SharePoint )?Workflow Manager Client' -and $_.DisplayVersion })
-                    $versions = @($clients | ForEach-Object -Process { "$($_.DisplayVersion)" } | Sort-Object -Property { try { [System.Version]$_ } catch { [System.Version]'0.0' } } -Descending)
-                    if ($versions.Count -gt 0) { $fact.WorkflowManagerClient = $versions[0] }
+                    $programs = @($uninstall | Where-Object -FilterScript { Test-Path -Path $_ } | ForEach-Object -Process { Get-ItemProperty -Path $_ -ErrorAction Stop })
+                    $clients = @($programs | Where-Object -FilterScript { $_.DisplayName -match '^(SharePoint )?Workflow Manager Client' })
+                    $versions = @($clients | Where-Object -FilterScript { $_.DisplayVersion } | ForEach-Object -Process { "$($_.DisplayVersion)" } | Sort-Object -Property { try { [System.Version]$_ } catch { [System.Version]'0.0' } } -Descending)
+                    if ($versions.Count -gt 0) { $fact.WorkflowManagerClient = $versions[0]; $fact.WorkflowManagerClientState = 'Installed' }
+                    elseif ($clients.Count -gt 0) { $fact.WorkflowManagerClientState = 'Unreadable' }
                 }
-                catch { Write-Verbose -Message "The Workflow Manager client version could not be read: $($_.Exception.Message)" }
+                catch {
+                    $fact.WorkflowManagerClientState = 'Unreadable'
+                    Write-Verbose -Message "The Workflow Manager client version could not be read: $($_.Exception.Message)"
+                }
                 return [PSCustomObject]$fact
             }
             # Invoke-Command hands back the error of the remote side as an output, it does not throw: only the facts count

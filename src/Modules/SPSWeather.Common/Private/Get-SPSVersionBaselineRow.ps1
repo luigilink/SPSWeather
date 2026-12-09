@@ -112,14 +112,23 @@
         return New-Object -TypeName System.Version -ArgumentList $version.Major, ([System.Math]::Max($version.Minor, 0)), ([System.Math]::Max($version.Build, 0)), ([System.Math]::Max($version.Revision, 0))
     }
     function Test-Enabled { param([string]$Check) return ($disabled -notcontains $Check) }
-    function Get-ShortName { param([string]$Name) $index = $Name.IndexOf('.'); if ($index -gt 0) { return $Name.Substring(0, $index) } return $Name }
+    # A short name matches the host of a name that has a domain; two names that have a domain, or an address, must be the same name
+    function Test-SameServer {
+        param([string]$Left, [string]$Right)
+        $Left = $Left.Trim(); $Right = $Right.Trim()
+        if ($Left -ieq $Right) { return $true }
+        $isAddress = { param($Name) $Name -match '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' -or $Name -match ':' }
+        if ((& $isAddress $Left) -or (& $isAddress $Right)) { return $false }
+        if ($Left.Contains('.') -and $Right.Contains('.')) { return $false }
+        return ((($Left -split '\.')[0]) -ieq (($Right -split '\.')[0]))
+    }
     function Test-Excepted {
         param([string]$Check, [string]$Target, [string]$Product, [string]$Server)
         foreach ($exception in $exceptions) {
             if ($exception.Check -ine $Check) { continue }
             if ($exception.Target.Length -gt 0 -and $exception.Target -ine $Target) { continue }
             if ($exception.Product.Length -gt 0 -and $exception.Product -ine $Product) { continue }
-            if ($exception.Server.Length -gt 0 -and (Get-ShortName -Name $exception.Server) -ine (Get-ShortName -Name $Server)) { continue }
+            if ($exception.Server.Length -gt 0 -and -not (Test-SameServer -Left $exception.Server -Right $Server)) { continue }
             return $true
         }
         return $false
@@ -204,7 +213,8 @@
         $osBuild = 0
         [void][int]::TryParse("$(Get-Value -Object $serverFact -Name 'OsBuild')", [ref]$osBuild)
         $ubr = -1
-        [void][int]::TryParse("$(Get-Value -Object $serverFact -Name 'OsUbr')", [ref]$ubr)
+        $parsedUbr = 0
+        if ([int]::TryParse("$(Get-Value -Object $serverFact -Name 'OsUbr')", [ref]$parsedUbr)) { $ubr = $parsedUbr }
         $osName = "$(Get-Value -Object $serverFact -Name 'OsName')".Trim()
         if ($osBuild -le 0) { Add-NotChecked -Server $server -Product 'WindowsServer' -Detail 'The Windows version of this server could not be read' }
         elseif (-not $osName -or $osName -match '^Windows Server') {
@@ -264,6 +274,7 @@
                     -Detail ".NET Framework Release $release is older than 4.8: the baseline holds no fixed build for it, so its CVE are not judged." `
                     -Recommendation 'SharePoint Server Subscription Edition needs .NET Framework 4.8 or later: update it, then the CVE of the baseline are judged.'
             }
+            $unreadFiles = @{}
             foreach ($advisory in $dotNetAdvisories) {
                 if (-not (Test-Enabled -Check 'AdvisoryNotFixed') -or -not $line) { break }
                 $fixed = Get-FixedFor -Advisory $advisory -Line $line
@@ -272,7 +283,10 @@
                 $fileFact = @($dotNetFiles | Where-Object -FilterScript { "$(Get-Value -Object $_ -Name 'Name')" -ieq $file })[0]
                 $systemWeb = "$(Get-Value -Object $fileFact -Name 'Version')".Trim()
                 $installed = ConvertTo-Comparable -Raw $systemWeb
-                if ($null -eq $installed) { Add-NotChecked -Server $server -Product 'DotNetFramework' -Detail "The version of $file on this server could not be read"; break }
+                if ($null -eq $installed) {
+                    if (-not $unreadFiles.ContainsKey($file.ToLowerInvariant())) { $unreadFiles[$file.ToLowerInvariant()] = $true; Add-NotChecked -Server $server -Product 'DotNetFramework' -Detail "The version of $file on this server could not be read" }
+                    continue
+                }
                 if ($installed -lt $fixed) {
                     Add-Finding -Server $server -Product 'DotNetFramework' -Check 'AdvisoryNotFixed' -Target $advisory.Id -Severity (Get-AdvisorySeverity -Advisory $advisory) `
                         -Detail "$(Get-AdvisoryText -Advisory $advisory). On .NET Framework $line, $file is $systemWeb, under the build that fixes it, $($advisory.Fixed[$line])." `
@@ -310,8 +324,15 @@
                     $exact = ((ConvertTo-Comparable -Raw "$($entry.Version)") -eq $spBuild)
                     $label = if ($exact) { "the $(Format-Month -Date $entry.Released) Public Update$(if ($entry.Kb) { ", KB$($entry.Kb)" })" } else { "above the $(Format-Month -Date $entry.Released) Public Update" }
                     if ($isLast -and -not $exact) {
-                        if ((Test-Enabled -Check 'BuildOutOfSupport') -and (Test-Enabled -Check 'BuildSupportEnding')) {
-                            Add-Part -Product 'SharePointServer' -Sentence "build $spText is newer than the last Public Update of the baseline ($($entry.Version), $(Format-Month -Date $entry.Released))"
+                        # Its support ends after the one of the last update that the baseline knows: it is supported until then, and not known to be after
+                        $lastEnd = ([System.DateTime]$entry.SupportEnd).Date
+                        if ($today -gt $lastEnd) {
+                            Add-Finding -Server $server -Product 'SharePointServer' -Check 'NotInBaseline' -Target $spText -Severity 'warn' `
+                                -Detail "SharePoint build $spText is newer than the last Public Update of the baseline ($($entry.Version), $(Format-Month -Date $entry.Released)), whose own support ended on $(Format-Day -Date $lastEnd): the baseline is too old to tell until when this build is supported." `
+                                -Recommendation 'Update SPSWeather (each release ships the Public Updates), or add the Public Updates that were published since to VersionBaseline.custom.json: the wiki page Version baseline says how.'
+                        }
+                        elseif ((Test-Enabled -Check 'BuildOutOfSupport') -and (Test-Enabled -Check 'BuildSupportEnding') -and -not (Test-Excepted -Check 'BuildOutOfSupport' -Target $spText -Product $names['SharePointServer'] -Server $server) -and -not (Test-Excepted -Check 'BuildSupportEnding' -Target $spText -Product $names['SharePointServer'] -Server $server)) {
+                            Add-Part -Product 'SharePointServer' -Sentence "build $spText is newer than the last Public Update of the baseline ($($entry.Version), $(Format-Month -Date $entry.Released)), supported at least until $(Format-Day -Date $lastEnd)"
                         }
                     }
                     else {
@@ -350,6 +371,9 @@
 
         # Workflow Manager client: a minimum version; a server without the client has nothing to say
         $wfmText = "$(Get-Value -Object $serverFact -Name 'WorkflowManagerClient')".Trim()
+        if (-not $wfmText -and "$(Get-Value -Object $serverFact -Name 'WorkflowManagerClientState')" -eq 'Unreadable' -and (Test-Enabled -Check 'BelowMinimum') -and @($minimums | Where-Object -FilterScript { $_.Product -eq 'WorkflowManagerClient' }).Count -gt 0) {
+            Add-NotChecked -Server $server -Product 'WorkflowManagerClient' -Detail 'The Workflow Manager client of this server could not be read (the list of the programs, or an entry of the client that has no version)'
+        }
         if ($wfmText) {
             $wfm = ConvertTo-Comparable -Raw $wfmText
             foreach ($minimum in $minimums | Where-Object -FilterScript { $_.Product -eq 'WorkflowManagerClient' }) {
@@ -375,7 +399,12 @@
         }
     }
 
-    if ($baselineDate -is [System.DateTime] -and ($today - $baselineDate.Date).TotalDays -gt $staleDays) {
+    if ($null -eq $baselineDate) {
+        Add-Finding -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -Severity 'warn' `
+            -Detail 'The version baseline has no valid UpdatedOn date: nobody can say how recent it is, and what is said to be fine is only in line with a date that is not known.' `
+            -Recommendation 'Restore VersionBaseline.json from the package of SPSWeather, or give it the UpdatedOn date (yyyy-MM-dd) that you checked the sources on.'
+    }
+    elseif (($today - $baselineDate.Date).TotalDays -gt $staleDays) {
         Add-Finding -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -Severity 'warn' `
             -Detail "The version baseline was last updated on $(Format-Day -Date $baselineDate), $([int]($today - $baselineDate.Date).TotalDays) days ago (more than $staleDays): a CVE or a Public Update published since is not in it, and what is said to be fine is only in line with that date." `
             -Recommendation 'Update SPSWeather (each release ships a new baseline), or add the recent entries to VersionBaseline.custom.json: the wiki page Version baseline says how.'

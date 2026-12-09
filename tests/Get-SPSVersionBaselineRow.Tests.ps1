@@ -81,7 +81,9 @@ BeforeAll {
     }
     function script:Select-Rows {
         param($Rows, [string]$Check = '', [string]$Product = '', [string]$Server = '')
-        @($Rows | Where-Object -FilterScript { ($Check -eq '' -or $_.Check -eq $Check) -and ($Product -eq '' -or $_.Product -eq $Product) -and ($Server -eq '' -or $_.Server -eq $Server) })
+        # One row is not an array on Windows PowerShell 5.1 (no Count): hand back a real array
+        $found = @($Rows | Where-Object -FilterScript { ($Check -eq '' -or $_.Check -eq $Check) -and ($Product -eq '' -or $_.Product -eq $Product) -and ($Server -eq '' -or $_.Server -eq $Server) })
+        , $found
     }
 }
 
@@ -409,6 +411,157 @@ Describe 'Get-SPSVersionBaselineRow: the CVE of .NET Framework' {
         $baseline = New-Baseline -Advisories @((New-Advisory -Id 'CVE-2026-9' -Product 'WindowsServer' -Fixed ([ordered]@{ '20348' = '20348.5900' })))
         $rows = Invoke-Judge -Facts @((New-Fact -OsUbr -1)) -Baseline $baseline
         (Select-Rows $rows -Check 'NotChecked' -Product 'Windows Server')[0].Detail | Should -Match 'revision of the Windows build'
+    }
+}
+
+Describe 'Get-SPSVersionBaselineRow: what a review found' {
+    It 'judges the other CVE of .NET Framework when the file of one of them cannot be read, and says it once (<Order>)' -ForEach @(
+        @{ Order = 'the unreadable one first'; Unreadable = 0 }
+        @{ Order = 'the unreadable one last'; Unreadable = 1 }
+    ) {
+        $bad = New-Advisory -Id 'CVE-2026-A'
+        $bad.File = 'System.Data.dll'
+        $second = New-Advisory -Id 'CVE-2026-B'
+        $third = New-Advisory -Id 'CVE-2026-C'
+        $third.File = 'System.Data.dll'
+        $advisories = if ($Unreadable -eq 0) { @($bad, $second, $third) } else { @($second, $bad, $third) }
+        $rows = Invoke-Judge -Facts @((New-Fact -SystemWeb '4.8.4805.0')) -Baseline (New-Baseline -Advisories $advisories)
+        @(Select-Rows $rows -Check 'AdvisoryNotFixed' | ForEach-Object -Process { $_.Target }) | Should -Be @('CVE-2026-B')
+        $unread = Select-Rows $rows -Check 'NotChecked' -Product '.NET Framework'
+        $unread.Count | Should -Be 1
+        $unread[0].Detail | Should -Match 'System\.Data\.dll'
+    }
+
+    It 'does not take a revision of Windows that is not a number for 0, and keeps 0 for a real revision (<Name>)' -ForEach @(
+        @{ Name = 'null'; Ubr = $null; Expected = 'NotChecked' }
+        @{ Name = 'a text'; Ubr = 'abc'; Expected = 'NotChecked' }
+        @{ Name = 'an empty text'; Ubr = ''; Expected = 'NotChecked' }
+        @{ Name = 'zero, which is a revision'; Ubr = 0; Expected = 'AdvisoryNotFixed' }
+        @{ Name = 'a revision as a text'; Ubr = '5870'; Expected = 'AdvisoryNotFixed' }
+    ) {
+        $baseline = New-Baseline -Advisories @((New-Advisory -Id 'CVE-2026-9' -Product 'WindowsServer' -Fixed ([ordered]@{ '20348' = '20348.5900' }) -Kb ([ordered]@{})))
+        $rows = Invoke-Judge -Facts @((New-Fact -OsUbr $Ubr)) -Baseline $baseline
+        (Select-Rows $rows -Check $Expected -Product 'Windows Server').Count | Should -Be 1
+    }
+
+    It 'judges a Windows whose name is empty when its build is known' {
+        $rows = Invoke-Judge -Facts @((New-Fact -OsName '' -OsBuild 14393)) -Now '2027-02-01'
+        (Select-Rows $rows -Check 'LifecycleEnded').Count | Should -Be 1
+    }
+
+    It 'keeps the last day of the support for a date that has a time, as the run gives it (<Now>)' -ForEach @(
+        @{ Now = '2027-01-12T00:00:00' }, @{ Now = '2027-01-12T15:30:00' }, @{ Now = '2027-01-12T23:59:59' }
+    ) {
+        $rows = Invoke-Judge -Facts @((New-Fact -OsBuild 14393)) -Now $Now
+        (Select-Rows $rows -Check 'LifecycleEnded').Count | Should -Be 0
+        (Select-Rows $rows -Check 'LifecycleEnding').Count | Should -Be 1
+        (Select-Rows (Invoke-Judge -Facts @((New-Fact -OsBuild 14393)) -Now '2027-01-13T00:00:01') -Check 'LifecycleEnded').Count | Should -Be 1
+    }
+
+    It 'judges an advisory that has no File on System.Web.dll, and says so' {
+        $advisory = New-Advisory -Id 'CVE-2026-NOFILE'
+        $advisory.File = ''
+        $files = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.1.0' }, [PSCustomObject]@{ Name = 'System.Data.dll'; Version = '9.9.9.9' })
+        $rows = Invoke-Judge -Facts @((New-Fact -Files $files)) -Baseline (New-Baseline -Advisories @($advisory))
+        $row = (Select-Rows $rows -Check 'AdvisoryNotFixed')[0]
+        $row.Detail | Should -Match 'System\.Web\.dll is 4\.8\.1\.0'
+        (Select-Rows $rows -Product '.NET Framework' -Check 'Verified').Count | Should -Be 0
+    }
+
+    It 'keeps the same order inside a severity: the check, then the server, then the product, then the target' {
+        $facts = @((New-Fact -Server 'WFE2' -SystemWeb '4.8.4805.0' -OsBuild 14393), (New-Fact -Server 'WFE1' -SystemWeb '4.8.4805.0' -OsBuild 14393))
+        $rows = Invoke-Judge -Facts $facts -Now '2027-02-01'
+        $failures = @($rows | Where-Object -FilterScript { -not $_.IsInfo })
+        $failures.Count | Should -Be 4
+        @($failures | ForEach-Object -Process { "$($_.Check)|$($_.Server)" }) | Should -Be @('AdvisoryNotFixed|WFE1', 'AdvisoryNotFixed|WFE2', 'LifecycleEnded|WFE1', 'LifecycleEnded|WFE2')
+    }
+
+    It 'does not say that a Windows or a SharePoint build is fine when an exception covers it, though it has no finding (<Name>)' -ForEach @(
+        @{ Name = 'Windows, the end of the support'; Product = 'Windows Server'; Exceptions = @(@{ Check = 'LifecycleEnded'; Product = 'Windows Server' }, @{ Check = 'LifecycleEnding'; Product = 'Windows Server' }) }
+        @{ Name = 'Windows, one of the two checks'; Product = 'Windows Server'; Exceptions = @(@{ Check = 'LifecycleEnding'; Product = 'Windows Server' }) }
+        @{ Name = 'SharePoint, a build of the table'; Product = 'SharePoint Server'; Exceptions = @(@{ Check = 'BuildOutOfSupport'; Product = 'SharePoint Server' }, @{ Check = 'BuildSupportEnding'; Product = 'SharePoint Server' }) }
+        @{ Name = 'SharePoint, one of the two checks'; Product = 'SharePoint Server'; Exceptions = @(@{ Check = 'BuildSupportEnding'; Product = 'SharePoint Server' }) }
+        @{ Name = 'SharePoint, a build newer than the table'; Product = 'SharePoint Server'; Newer = $true; Exceptions = @(@{ Check = 'BuildOutOfSupport'; Product = 'SharePoint Server' }, @{ Check = 'BuildSupportEnding'; Product = 'SharePoint Server' }) }
+        @{ Name = 'SharePoint, a build newer than the table, one check'; Product = 'SharePoint Server'; Newer = $true; Exceptions = @(@{ Check = 'BuildSupportEnding'; Product = 'SharePoint Server' }) }
+    ) {
+        $fact = if ($Newer) { New-Fact -SharePoint '16.0.20400.20001' } else { New-Fact }
+        $rows = Invoke-Judge -Facts @($fact) -Config @{ VersionBaseline = @{ Exceptions = $Exceptions } }
+        (Select-Rows $rows -Product $Product).Count | Should -Be 0
+    }
+
+    It 'does not say that a build newer than the last update is fine when one of the two checks of the build is turned off (<Check>)' -ForEach @(
+        @{ Check = 'BuildOutOfSupport' }, @{ Check = 'BuildSupportEnding' }
+    ) {
+        $rows = Invoke-Judge -Facts @((New-Fact -SharePoint '16.0.20400.20001')) -Config @{ VersionBaseline = @{ Disabled = @($Check) } }
+        (Select-Rows $rows -Product 'SharePoint Server').Count | Should -Be 0
+    }
+
+    It 'says that a build newer than the last update is supported at least until the end of the support of that update' {
+        $row = (Select-Rows (Invoke-Judge -Facts @((New-Fact -SharePoint '16.0.20400.20001'))) -Product 'SharePoint Server' -Check 'Verified')[0]
+        $row.Detail | Should -Match 'supported at least until 2027-12-14'
+    }
+
+    It 'does not say that a build newer than the last update is fine once the support of that update has ended: the baseline cannot say when the support of the newer build ends' {
+        $rows = Invoke-Judge -Facts @((New-Fact -SharePoint '16.0.20400.20001')) -Now '2027-12-15'
+        (Select-Rows $rows -Product 'SharePoint Server' -Check 'Verified').Count | Should -Be 0
+        $row = (Select-Rows $rows -Product 'SharePoint Server' -Check 'NotInBaseline')[0]
+        $row.Detail | Should -Match 'the baseline is too old to tell'
+        $row.IsInfo | Should -BeTrue
+        $row.Recommendation | Should -Match 'VersionBaseline\.custom\.json'
+        (Select-Rows (Invoke-Judge -Facts @((New-Fact -SharePoint '16.0.20400.20001')) -Now '2027-12-14') -Product 'SharePoint Server' -Check 'Verified').Count | Should -Be 1
+    }
+
+    It 'matches the Target of an exception whatever its case, and the other parts too' {
+        $baseline = New-Baseline -Advisories @((New-Advisory -Id 'CVE-WIN' -Product 'WindowsServer' -Fixed ([ordered]@{ '20348' = '20348.5900' }) -Kb ([ordered]@{})))
+        $config = @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'AdvisoryNotFixed'; Target = 'cve-win'; Product = 'WINDOWS SERVER'; Server = 'wfe1' }) } }
+        $rows = Invoke-Judge -Facts @((New-Fact -Server 'WFE1' -OsUbr 5000)) -Baseline $baseline -Config $config
+        (Select-Rows $rows -Check 'AdvisoryNotFixed').Count | Should -Be 0
+    }
+
+    It 'matches the server of an exception by its name, not by what looks like it (<Name>)' -ForEach @(
+        @{ Name = 'a short name for a name with a domain'; Exception = 'wfe1'; Server = 'wfe1.contoso.com'; Hidden = $true }
+        @{ Name = 'a name with a domain for a short name'; Exception = 'wfe1.contoso.com'; Server = 'WFE1'; Hidden = $true }
+        @{ Name = 'the same name with a domain'; Exception = 'WFE1.contoso.com'; Server = 'wfe1.CONTOSO.com'; Hidden = $true }
+        @{ Name = 'two names of different domains'; Exception = 'wfe1.lab.contoso.com'; Server = 'wfe1.prod.contoso.com'; Hidden = $false }
+        @{ Name = 'two addresses of the same network'; Exception = '10.1.2.10'; Server = '10.99.88.77'; Hidden = $false }
+        @{ Name = 'the same address'; Exception = '10.1.2.10'; Server = '10.1.2.10'; Hidden = $true }
+        @{ Name = 'two short names that differ'; Exception = 'wfe1'; Server = 'wfe2'; Hidden = $false }
+    ) {
+        $rows = Invoke-Judge -Facts @((New-Fact -Server $Server -OsBuild 14393)) -Now '2027-02-01' -Config @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'LifecycleEnded'; Server = $Exception }) } }
+        (Select-Rows $rows -Check 'LifecycleEnded').Count | Should -Be $(if ($Hidden) { 0 } else { 1 })
+    }
+
+    It 'says that the Workflow Manager client could not be read, and says nothing when it is not installed (<Name>)' -ForEach @(
+        @{ Name = 'unreadable'; State = 'Unreadable'; Expected = 1 }
+        @{ Name = 'absent'; State = 'Absent'; Expected = 0 }
+        @{ Name = 'no state, as an older fact'; State = $null; Expected = 0 }
+    ) {
+        $fact = New-Fact
+        $fact | Add-Member -NotePropertyName 'WorkflowManagerClientState' -NotePropertyValue $State
+        $rows = Invoke-Judge -Facts @($fact)
+        (Select-Rows $rows -Check 'NotChecked' -Product 'Workflow Manager client').Count | Should -Be $Expected
+        (Select-Rows $rows -Product 'Workflow Manager client' -Check 'Verified').Count | Should -Be 0
+    }
+
+    It 'does not say that the Workflow Manager client could not be read when the baseline has no minimum for it, or the check is off' {
+        $fact = New-Fact
+        $fact | Add-Member -NotePropertyName 'WorkflowManagerClientState' -NotePropertyValue 'Unreadable'
+        (Select-Rows (Invoke-Judge -Facts @($fact) -Baseline (New-Baseline -Minimums @(New-Minimum -Id 'X' -Minimum '1.0.0.0') -Advisories @())) -Check 'NotChecked' -Product 'Workflow Manager client').Count | Should -Be 1
+        $noMinimum = New-Baseline -Advisories @()
+        $noMinimum.Minimums = @()
+        (Select-Rows (Invoke-Judge -Facts @($fact) -Baseline $noMinimum) -Check 'NotChecked' -Product 'Workflow Manager client').Count | Should -Be 0
+        (Select-Rows (Invoke-Judge -Facts @($fact) -Config @{ VersionBaseline = @{ Disabled = @('BelowMinimum') } }) -Check 'NotChecked' -Product 'Workflow Manager client').Count | Should -Be 0
+    }
+
+    It 'warns when the baseline has no date, instead of saying what is fine without one' {
+        $baseline = New-Baseline
+        $baseline.UpdatedOn = $null
+        $rows = Invoke-Judge -Baseline $baseline
+        $row = (Select-Rows $rows -Check 'BaselineStale')[0]
+        $row.Detail | Should -Match 'no valid UpdatedOn'
+        $row.IsInfo | Should -BeTrue
+        $row.Recommendation | Should -Not -BeNullOrEmpty
+        (Select-Rows (Invoke-Judge -Baseline $baseline -Config @{ VersionBaseline = @{ Disabled = @('BaselineStale') } }) -Check 'BaselineStale').Count | Should -Be 0
     }
 }
 
