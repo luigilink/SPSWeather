@@ -10,7 +10,7 @@ IIS site (as SPSUpdate does), so operators browse a stable URL per farm.
   - an **overall-health donut** (OK / warning / failure split) with a weather glyph;
   - a **30-run history bar chart** with trend arrows versus the previous run;
   - **functional-area cards** (Farm & Upgrade, Trust Farm, Search, Distributed
-    Cache, Timer Jobs & Solutions, Health Analyzer, IIS, Office Online Server, Kerberos, Versions & support, System, SQL Server, and, only when
+    Cache, Timer Jobs & Solutions, Health Analyzer, IIS, Office Online Server, Web applications (Kerberos and settings), Versions & support, System, SQL Server, and, only when
     a supported limit is reached, Capacity & limits; empty areas are hidden), each with a line for each of its sections and a collapsible detail table. The
     *Versions & support* card has a line for each product (Windows Server, SharePoint Server, .NET Framework, Workflow Manager, SQL Server), with its OK or its
     alert (see [Version baseline](Version-Baseline)).

@@ -50,7 +50,8 @@ Each record of the journal says which thresholds the run really used, so that "w
   (`EventLog.AlertIds`, `EventLog.WarningIds`, `EventLog.ExcludedIds`), never an ID, and the number of exceptions of the [IIS drift](IIS-Drift)
   check (`IisDrift.Exceptions`), never a site, a server or a binding, and the number of exceptions of the [Office Online Server](Office-Online) check
   (`OfficeOnline.Exceptions`), never a server or a target, the number of exceptions and of queries of the [Kerberos SPNs](Kerberos-Spn) check
-  (`KerberosSpn.Exceptions`, `KerberosSpn.MaxQueries`), never an SPN, a web application or an account, and the two thresholds and the number of exceptions
+  (`KerberosSpn.Exceptions`, `KerberosSpn.MaxQueries`), never an SPN, a web application or an account, the number of exceptions and of expected Designer values of the [Web applications](Web-Applications) check
+  (`WebApplications.Exceptions`, `WebApplications.DesignerValues`), never a web application, an account or a value, and the two thresholds and the number of exceptions
   of the [Search crawl settings](Search-Crawl) check (`SearchCrawl.StaleAfterDays`, `SearchCrawl.MaxContentSourcesPerType`, `SearchCrawl.Exceptions`), never a content source, and the number of exceptions and the two delays of the
   [Version baseline](Version-Baseline) check (`VersionBaseline.Exceptions`, `VersionBaseline.WarnBeforeEndDays`, `VersionBaseline.StaleAfterDays`), never a server or a CVE.
 - `exclusionRules`: the exclusions that the run really applies. They are asked the same question as the entry script does
@@ -58,7 +59,7 @@ Each record of the journal says which thresholds the run really used, so that "w
   excludes nothing and is not recorded. The limit checks that are turned off with `Limits.Disabled` are listed as `Limits.<Check>`;
   the number of valid exceptions of the `Limits` block is recorded as `Limits.Exceptions`, and the name of an object never is. The checks of
   the [IIS drift](IIS-Drift) check that are turned off with `IisDrift.Disabled` are listed as `IisDrift.<Check>`, and the ones of the [Office Online Server](Office-Online) check that are turned off with
-  `OfficeOnline.Disabled` as `OfficeOnline.<Check>`, the ones of the [Kerberos SPNs](Kerberos-Spn) check as `KerberosSpn.<Check>`, and the ones of the
+  `OfficeOnline.Disabled` as `OfficeOnline.<Check>`, the ones of the [Kerberos SPNs](Kerberos-Spn) check as `KerberosSpn.<Check>`, the ones of the [Web applications](Web-Applications) check as `WebApplications.<Check>`, and the ones of the
   [Search crawl settings](Search-Crawl) check that are turned off with `SearchCrawl.Disabled` as `SearchCrawl.<Check>`, and the ones of the
   [Version baseline](Version-Baseline) check that are turned off with `VersionBaseline.Disabled` as `VersionBaseline.<Check>`.
 

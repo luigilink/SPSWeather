@@ -164,7 +164,7 @@ Describe 'Documentation of the version baseline check' {
 
     It 'documents VersionBaselineStatus where the other exclusions are listed' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $example | Should -Match 'OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus, VersionBaselineStatus\.'
+        $example | Should -Match 'OfficeOnlineStatus, KerberosSpnStatus, WebApplicationsStatus, SearchCrawlStatus, VersionBaselineStatus\.'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw -Encoding UTF8) | Should -Match '`VersionBaselineStatus`'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw -Encoding UTF8) | Should -Match '`VersionBaselineStatus`'
         $wiki | Should -Match '`VersionBaselineStatus`'

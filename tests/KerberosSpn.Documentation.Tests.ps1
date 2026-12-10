@@ -89,7 +89,7 @@ Describe 'Documentation of the Kerberos SPN check' {
 
     It 'documents KerberosSpnStatus where the other exclusions are listed' {
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
-        $example | Should -Match 'OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus, VersionBaselineStatus\.'
+        $example | Should -Match 'OfficeOnlineStatus, KerberosSpnStatus, WebApplicationsStatus, SearchCrawlStatus, VersionBaselineStatus\.'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '`KerberosSpnStatus`'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw) | Should -Match '`KerberosSpnStatus`'
         $wiki | Should -Match '`KerberosSpnStatus`'

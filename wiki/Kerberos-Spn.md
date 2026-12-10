@@ -112,10 +112,10 @@ Exceptions = @(
 
 ## In the report, the cockpit and the journal
 
-- The dashboard has a section **Kerberos - SPNs of the web applications** in its own **Kerberos** area, with the columns `Farm`, `WebApplication`,
+- The dashboard has a section **Kerberos - SPNs of the web applications** in the **Web applications** area (since 3.10.0, shared with the [web application settings](Web-Applications); it was the **Kerberos** area), with the columns `Farm`, `WebApplication`,
   `Spn`, `Check`, `Account`, `Detail` and `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks;
   information counts as healthy. The area is absent when there is no row (en-US, fr-FR).
-- The short alert email lists the rows under **Kerberos**, with the web application, the SPN and the check, and the detail.
+- The short alert email lists the rows under **Web applications**, with the web application, the SPN and the check, and the detail.
 - The cockpit follows a row from one run to the next by its **check, its web application and its SPN**: an account that changes in the detail stays the
   same item.
 - The journal of the runs records the **number** of exceptions (`KerberosSpn.Exceptions`), the number of queries (`KerberosSpn.MaxQueries`) and the
