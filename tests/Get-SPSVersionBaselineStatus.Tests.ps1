@@ -198,6 +198,39 @@ Describe 'Get-SPSVersionBaselineStatus: the SQL servers, which are the instances
         @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' })[0].Server | Should -Be 'sqlalias'
     }
 
+    It 'keeps the instance that was read when a later query of the same endpoint failed, whatever the order (<Name>)' -ForEach @(
+        @{ Name = 'the failure last'; FailureFirst = $false }
+        @{ Name = 'the failure first'; FailureFirst = $true }
+    ) {
+        # Get-SPSSqlStatus adds the instance row first and, if a later query throws, an unreachable row named by the endpoint: both come from one connection
+        $read = New-Instance -SqlServer 'sqlalias' -ServerName 'SQL1'
+        $later = New-Instance -SqlServer 'sqlalias' -ServerName 'sqlalias' -Version '' -Edition 'unreachable' -Level '' -Recommendation 'Query failed: timeout on msdb'
+        $instances = if ($FailureFirst) { @($later, $read) } else { @($read, $later) }
+        $rows = Invoke-Status -Setting $script:important -SqlInstance $instances
+        $sql = @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' })
+        @($sql | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }).Count | Should -Be 0
+        @($sql | Where-Object -FilterScript { $_.Check -eq 'AdvisoryNotFixed' }).Count | Should -Be 1
+        @($sql | ForEach-Object -Process { $_.Server } | Select-Object -Unique) | Should -Be @('SQL1')
+    }
+
+    It 'does not take for the read of an endpoint a row that has no version, whatever its edition says' {
+        $empty = New-Instance -SqlServer 'sqlalias' -ServerName 'sqlalias' -Version '' -Edition 'Developer Edition (64-bit)'
+        $read = New-Instance -SqlServer 'sqlalias' -ServerName 'SQL1'
+        $rows = Invoke-Status -Setting $script:important -SqlInstance @($empty, $read)
+        $sql = @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' })
+        @($sql | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }).Count | Should -Be 0
+        @($sql | Where-Object -FilterScript { $_.Check -eq 'AdvisoryNotFixed' }).Count | Should -Be 1
+    }
+
+    It 'keeps one NotChecked row for an endpoint that failed twice, and one for each endpoint that failed' {
+        $a1 = New-Instance -SqlServer 'sqlalias' -ServerName 'sqlalias' -Version '' -Edition 'unreachable' -Recommendation 'Query failed: first'
+        $a2 = New-Instance -SqlServer 'SQLALIAS' -ServerName 'SQLALIAS' -Version '' -Edition 'unreachable' -Recommendation 'Query failed: second'
+        $b = New-Instance -SqlServer 'other' -ServerName 'other' -Version '' -Edition 'unreachable' -Recommendation 'Query failed: third'
+        $rows = Invoke-Status -SqlInstance @($a1, $a2, $b)
+        $notChecked = @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' -and $_.Check -eq 'NotChecked' })
+        @($notChecked | ForEach-Object -Process { $_.Server } | Sort-Object) | Should -Be @('other', 'sqlalias')
+    }
+
     It 'judges an instance that two aliases reach once' {
         $rows = Invoke-Status -Setting $script:important -SqlInstance @((New-Instance -SqlServer 'alias1'), (New-Instance -SqlServer 'alias2'))
         @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' -and $_.Check -eq 'AdvisoryNotFixed' }).Count | Should -Be 1

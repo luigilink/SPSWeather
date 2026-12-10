@@ -126,10 +126,16 @@
         return New-Object -TypeName System.Version -ArgumentList $version.Major, ([System.Math]::Max($version.Minor, 0)), ([System.Math]::Max($version.Build, 0)), ([System.Math]::Max($version.Revision, 0))
     }
     function Test-Enabled { param([string]$Check) return ($disabled -notcontains $Check) }
+    # A SQL Server instance is named HOST\INSTANCE: the instance names must be the same (none is the default instance), and only the host follows the rule below.
     # A short name matches the host of a name that has a domain; two names that have a domain (an address has dots too) must be the same name
     function Test-SameServer {
         param([string]$Left, [string]$Right)
-        $Left = $Left.Trim(); $Right = $Right.Trim()
+        $leftParts = $Left.Trim() -split '\\', 2
+        $rightParts = $Right.Trim() -split '\\', 2
+        $leftInstance = if ($leftParts.Count -gt 1) { $leftParts[1].Trim() } else { '' }
+        $rightInstance = if ($rightParts.Count -gt 1) { $rightParts[1].Trim() } else { '' }
+        if ($leftInstance -ine $rightInstance) { return $false }
+        $Left = $leftParts[0].Trim(); $Right = $rightParts[0].Trim()
         if ($Left -ieq $Right) { return $true }
         if ($Left.Contains('.') -and $Right.Contains('.')) { return $false }
         return ((($Left -split '\.')[0]) -ieq (($Right -split '\.')[0]))
@@ -417,12 +423,20 @@
         }
     }
 
-    # SQL Server: its end of support, the security updates and a minimum build. One instance is judged once, whatever the name it was reached by
-    $sqlJudged = @{}
-    foreach ($sqlItem in $sqlFacts) {
+    # SQL Server: its end of support, the security updates and a minimum build. One instance is judged once, whatever the name it was reached by, from the first
+    # fact of that name that was read and has a version (a fact that failed, or whose version is not a version, only stands when there is no other)
+    $sqlChosen = [ordered]@{}
+    foreach ($candidate in $sqlFacts) {
+        $candidateName = "$(Get-Value -Object $candidate -Name 'Server')".Trim()
+        if (-not $candidateName) { continue }
+        $usable = (-not "$(Get-Value -Object $candidate -Name 'Error')".Trim()) -and ($null -ne (ConvertTo-Comparable -Raw "$(Get-Value -Object $candidate -Name 'Version')"))
+        $key = $candidateName.ToLowerInvariant()
+        if (-not $sqlChosen.Contains($key)) { $sqlChosen[$key] = [PSCustomObject]@{ Fact = $candidate; Usable = $usable } }
+        elseif ($usable -and -not $sqlChosen[$key].Usable) { $sqlChosen[$key] = [PSCustomObject]@{ Fact = $candidate; Usable = $true } }
+    }
+    foreach ($chosen in @($sqlChosen.Values)) {
+        $sqlItem = $chosen.Fact
         $server = "$(Get-Value -Object $sqlItem -Name 'Server')".Trim()
-        if (-not $server -or $sqlJudged.ContainsKey($server.ToLowerInvariant())) { continue }
-        $sqlJudged[$server.ToLowerInvariant()] = $true
         $parts = @{}
         $sqlAdvice = 'This is not a finding about the database server. Check that the account of the run can connect to the instance (Windows authentication, the same access as the SQL checks); the check is done again at the next run.'
         $readError = "$(Get-Value -Object $sqlItem -Name 'Error')".Trim()

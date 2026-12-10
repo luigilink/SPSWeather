@@ -381,6 +381,32 @@ Describe 'Get-SPSVersionBaselineRow: what is turned off, and what an exception h
     }
 }
 
+Describe 'Get-SPSVersionBaselineRow: an exception and the instance of a SQL Server' {
+    It 'matches the instance by its name too: an exception for <Exception> <Outcome> the row of <Row>' -ForEach @(
+        @{ Exception = 'SQL1.contoso.com\INST2'; Row = 'SQL1'; Hidden = $false; Outcome = 'does not hide' }
+        @{ Exception = 'SQL1.contoso.com\INST2'; Row = 'SQL1\INST2'; Hidden = $true; Outcome = 'hides' }
+        @{ Exception = 'SQL1\INST2'; Row = 'SQL1\inst2'; Hidden = $true; Outcome = 'hides' }
+        @{ Exception = 'SQL1\INST2'; Row = 'SQL1\INST3'; Hidden = $false; Outcome = 'does not hide' }
+        @{ Exception = 'SQL1'; Row = 'SQL1\INST2'; Hidden = $false; Outcome = 'does not hide' }
+        @{ Exception = 'SQL1'; Row = 'SQL1'; Hidden = $true; Outcome = 'hides' }
+        @{ Exception = 'SQL1\INST2'; Row = 'SQL1'; Hidden = $false; Outcome = 'does not hide' }
+        @{ Exception = 'SQL1.contoso.com\INST2'; Row = 'SQL1.fabrikam.com\INST2'; Hidden = $false; Outcome = 'does not hide' }
+        @{ Exception = 'sql1\INST2'; Row = 'SQL1.contoso.com\INST2'; Hidden = $true; Outcome = 'hides' }
+    ) {
+        $config = @{ VersionBaseline = @{ MinSeverity = 'Important'; Exceptions = @(@{ Check = 'AdvisoryNotFixed'; Server = $Exception; Reason = 'x' }) } }
+        $rows = Invoke-SqlJudge -Config $config -Facts @((New-SqlFact -Server $Row -Version '16.0.1000.6' -Update ''))
+        (Select-Rows $rows -Check 'AdvisoryNotFixed').Count | Should -Be $(if ($Hidden) { 0 } else { 1 })
+    }
+
+    It 'still matches a Windows server by its short name or its name with a domain, which have no instance' {
+        $config = @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'LifecycleEnded'; Server = 'APP1.contoso.com' }) } }
+        $facts = @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; Error = ''; OsName = 'Windows Server 2016 Standard'; OsBuild = 14393; OsUbr = 5000; DotNetRelease = 0; DotNetVersion = ''; DotNetFiles = @(); SharePointBuild = ''; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent' })
+        $baseline = New-SqlBaseline -Lifecycle @([PSCustomObject]@{ Id = 'WindowsServer2016'; Product = 'WindowsServer'; Name = 'Windows Server 2016'; WindowsBuild = 14393; MainstreamEnd = [datetime]'2022-01-11'; ExtendedEnd = [datetime]'2026-01-12'; Source = '' })
+        $rows = Invoke-SqlJudge -Baseline $baseline -Config $config -ServerFacts $facts -Facts @()
+        (Select-Rows $rows -Check 'LifecycleEnded').Count | Should -Be 0
+    }
+}
+
 Describe 'Get-SPSVersionBaselineRow: a minimum build of SQL Server' {
     It 'finds a SQL Server 2016 under its minimum build, with the severity of the entry and the KB' {
         $baseline = New-SqlBaseline -Minimums @((New-SqlMinimum))
@@ -469,6 +495,44 @@ Describe 'Get-SPSVersionBaselineRow: the instances of SQL Server' {
         (Select-Rows $rows -Check 'AdvisoryNotFixed').Count | Should -Be 1
         (Select-Rows $rows -Check 'AdvisoryNotFixed')[0].Server | Should -Be 'SQL1'
         (Select-Rows $rows -Check 'Verified' -Server 'SQL1\INST2')[0].Detail | Should -Match 'has the fix for SQL2022-2026-12'
+    }
+
+    It 'judges the instance from the fact that was read when another fact of the same name failed, whatever the order (<Name>)' -ForEach @(
+        @{ Name = 'the failure first'; Order = 'failed-first' }
+        @{ Name = 'the failure last'; Order = 'failed-last' }
+    ) {
+        $failed = New-SqlFact -Server 'SQL1' -Version '' -Level '' -Update '' -Error 'timeout'
+        $read = New-SqlFact -Server 'SQL1' -Version '16.0.1000.6' -Update ''
+        $facts = if ($Order -eq 'failed-first') { @($failed, $read) } else { @($read, $failed) }
+        $rows = Invoke-SqlJudge -Facts $facts
+        (Select-Rows $rows -Check 'NotChecked').Count | Should -Be 0
+        (Select-Rows $rows -Check 'AdvisoryNotFixed').Count | Should -Be 1
+    }
+
+    It 'judges the instance from the fact with a version that can be read, not from one whose version is not a version' {
+        $rows = Invoke-SqlJudge -Facts @((New-SqlFact -Server 'SQL1' -Version 'banana'), (New-SqlFact -Server 'SQL1' -Version '16.0.1000.6' -Update ''))
+        (Select-Rows $rows -Check 'NotChecked').Count | Should -Be 0
+        (Select-Rows $rows -Check 'AdvisoryNotFixed').Count | Should -Be 1
+    }
+
+    It 'does not take for the read of an instance a fact that says it failed, even when it has a version' {
+        $rows = Invoke-SqlJudge -Facts @((New-SqlFact -Server 'SQL1' -Version '16.0.1000.6' -Update '' -Error 'the read did not finish'), (New-SqlFact -Server 'SQL1' -Version '16.0.4335.5'))
+        (Select-Rows $rows -Check 'NotChecked').Count | Should -Be 0
+        (Select-Rows $rows -Check 'AdvisoryNotFixed').Count | Should -Be 0
+        (Select-Rows $rows -Check 'Verified')[0].Detail | Should -Match 'build 16.0.4335.5 is on the CU track and has the fix'
+    }
+
+    It 'judges the first fact that can be used when two facts of the same name can, so that the result does not depend on the later ones' {
+        $rows = Invoke-SqlJudge -Facts @((New-SqlFact -Server 'SQL1' -Version '16.0.4335.5'), (New-SqlFact -Server 'sql1' -Version '16.0.1000.6' -Update ''))
+        (Select-Rows $rows -Check 'AdvisoryNotFixed').Count | Should -Be 0
+        (Select-Rows $rows -Check 'Verified')[0].Detail | Should -Match 'build 16.0.4335.5'
+    }
+
+    It 'keeps one NotChecked row for an instance when none of its facts can be used, with the reason of the first' {
+        $rows = Invoke-SqlJudge -Facts @((New-SqlFact -Server 'SQL1' -Version '' -Error 'first reason'), (New-SqlFact -Server 'sql1' -Version '' -Error 'second reason'))
+        $found = Select-Rows $rows -Check 'NotChecked'
+        $found.Count | Should -Be 1
+        $found[0].Detail | Should -Match 'first reason'
     }
 
     It 'gives no row for no instance, and ignores a null in the list' {

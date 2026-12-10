@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a farm on a SQL Server past its extended support, or on a build without a security update, passed without a word. SPSWeather now judges **each SQL server of the farm**, in
   its own section of the *Versions & support* area (*Versions - SQL Server*), with the same checks as the other products and no new read of a server: the versions are those of the
   **instances that the SQL checks already read** in the run (`SERVERPROPERTY('ProductVersion')`), so it opens no connection and no remote session of its own. An instance that
-  two aliases reach is judged once, by the name that SQL Server says; an instance that cannot be reached is a `NotChecked` row that says why. The baseline file gets the **end of
+  two aliases reach is judged once, by the name that SQL Server says, from the read that has a version (a query that failed later on the same connection does not hide it); an instance that cannot be reached is a `NotChecked` row that says why.
+  An exception names an instance as `HOST\INSTANCE`: the instance name must be the same, and only the host follows the short-name rule. The baseline file gets the **end of
   support of SQL Server 2016, 2017, 2019, 2022 and 2025** (`Lifecycle`, found by the major version `SqlMajor`, with the `CuStart` of the version: the build of its first cumulative
   update) and **the security updates of December 8, 2026** for 2017, 2019, 2022 and 2025 (`Advisories`, `Product` `SqlServer`): **one entry for each update and each major
   version**, with its CVE (`Cves`, 58 to 93 of them), its KB and its **fixed build on each servicing track**. A SQL Server build is on the **GDR track** (the security fixes on the RTM

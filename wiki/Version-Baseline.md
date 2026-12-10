@@ -450,6 +450,8 @@ Exceptions = @(
 - **A server is matched by its name.** A **short name** (`APP1`) matches the server whatever its domain (`app1.contoso.com`, `app1.fabrikam.com`), and a name with a domain matches its own
   short name. Two names that **both have a domain**, or two **IPv4 addresses**, must be **identical**: `app1.contoso.com` does not cover `app1.fabrikam.com`, and `10.0.0.5` does not cover
   `10.0.0.9`.
+- **A SQL Server instance is named `HOST\INSTANCE`**, and the name of the instance must be the same: `SQL1\INST2` and `SQL1.contoso.com\INST2` cover the same instance, but neither covers the default
+  instance `SQL1`, and `SQL1` does not cover `SQL1\INST2`. Only the host follows the rule above.
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
 - A value that cannot be used (a name that is not a check, a `Product` that is not one of the five, a text that is not text, `NotChecked`) is reported (transcript,
   Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and **ignored**; a run is never stopped by it.

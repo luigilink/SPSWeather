@@ -131,6 +131,12 @@ Describe 'The wiki page: SQL Server in the rest of the page' {
         $setting.Exceptions[2].Product | Should -Be 'SQL Server'
     }
 
+    It 'says that the name of the instance must be the same in an exception, as the judge does' {
+        $flat | Should -Match 'A SQL Server instance is named `HOST\\INSTANCE`\*\*, and the name of the instance must be the same'
+        $flat | Should -Match 'neither covers the default instance `SQL1`, and `SQL1` does not cover `SQL1\\INST2`'
+        $flat | Should -Match 'Only the host follows the rule above'
+    }
+
     It 'says what to do for SQL Server, and that the track is the choice of the database administrator and never SPSWeather''s' {
         $flat | Should -Match '\*\*`AdvisoryNotFixed` on SQL Server\.\*\* Install the update that the row names \(the KB of the \*\*track\*\* of the build\)'
         $flat | Should -Match 'back up the databases, and plan the restart of the SQL Server service'

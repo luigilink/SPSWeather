@@ -107,8 +107,21 @@
             })
     }
 
-    # A SQL server that could not be reached has no version and says why; the same instance reached by two aliases is judged once by the judge
-    $sqlFacts = @(@($SqlInstance | Where-Object -FilterScript { $null -ne $_ }) | ForEach-Object -Process {
+    # One connection can give two rows: the instance that was read, and, when a later query threw, an unreachable row named by the endpoint. For each endpoint
+    # (the name that SPSWeather connected to) the row with a version stands, and an unreachable row only when there is no other. The failure of the later query
+    # stays in the SQL checks. The same instance reached by two aliases is judged once by the judge.
+    $sqlRows = New-Object -TypeName System.Collections.ArrayList
+    $sqlByEndpoint = @{}
+    foreach ($row in @($SqlInstance | Where-Object -FilterScript { $null -ne $_ })) {
+        # A hashtable ignores the case of its keys, as the name of a server does
+        $endpoint = "$($row.SqlServer)".Trim()
+        if (-not $endpoint) { $endpoint = "$($row.ServerName)".Trim() }
+        $isRead = ("$($row.Edition)" -ne 'unreachable') -and ("$($row.Version)".Trim().Length -gt 0)
+        if (-not $sqlByEndpoint.ContainsKey($endpoint)) { $sqlByEndpoint[$endpoint] = @{ Index = $sqlRows.Count; Read = $isRead }; [void]$sqlRows.Add($row) }
+        elseif ($isRead -and -not $sqlByEndpoint[$endpoint].Read) { $sqlRows[$sqlByEndpoint[$endpoint].Index] = $row; $sqlByEndpoint[$endpoint].Read = $true }
+    }
+    # A SQL server that could not be reached has no version and says why
+    $sqlFacts = @(@($sqlRows) | ForEach-Object -Process {
             $name = "$($_.ServerName)".Trim()
             if (-not $name) { $name = "$($_.SqlServer)".Trim() }
             $version = "$($_.Version)".Trim()
