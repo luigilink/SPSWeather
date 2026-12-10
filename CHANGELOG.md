@@ -5,6 +5,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **SQL Server in the version baseline: its end of support and its security updates.** The version baseline did not look at SQL Server, which holds every SharePoint database:
+  a farm on a SQL Server past its extended support, or on a build without a security update, passed without a word. SPSWeather now judges **each SQL server of the farm**, in
+  its own section of the *Versions & support* area (*Versions - SQL Server*), with the same checks as the other products and no new read of a server: the versions are those of the
+  **instances that the SQL checks already read** in the run (`SERVERPROPERTY('ProductVersion')`), so it opens no connection and no remote session of its own. An instance that
+  two aliases reach is judged once, by the name that SQL Server says, from the read that has a version (a query that failed later on the same connection does not hide it); an instance that cannot be reached is a `NotChecked` row that says why.
+  An exception names an instance as `HOST\INSTANCE`: the instance name must be the same, and only the host follows the short-name rule. The baseline file gets the **end of
+  support of SQL Server 2016, 2017, 2019, 2022 and 2025** (`Lifecycle`, found by the major version `SqlMajor`, with the `CuStart` of the version: the build of its first cumulative
+  update) and **the security updates of December 8, 2026** for 2017, 2019, 2022 and 2025 (`Advisories`, `Product` `SqlServer`): **one entry for each update and each major
+  version**, with its CVE (`Cves`, 58 to 93 of them), its KB and its **fixed build on each servicing track**. A SQL Server build is on the **GDR track** (the security fixes on the RTM
+  base, `16.0.1xxx` for SQL Server 2022) or on the **CU track** (the cumulative updates, which carry their own security fixes, `16.0.4xxx`, a `CU28 + GDR` build included), told
+  from the first cumulative update of the version, and it is compared with the fixed build **of its own track, never as one raw number across the tracks** (`16.0.1230.4` is under
+  `16.0.4335.5` as a number, and is the fix of the GDR track). The lab SQL Server, a SQL Server 2022 RTM `16.0.1000.6` that no update ever touched, is found under the fix of the GDR
+  track, with KB5136059. **Microsoft rates these monthly updates Important**, so they are judged from `MinSeverity = 'Important'` (a warning); with the default (`Critical`) they are
+  neither reported nor said to be fixed. The **end of support** is judged whatever `MinSeverity` says: a SQL Server past its extended support is a `LifecycleEnded` failure (every SQL
+  Server 2016 since 2026-07-14, unless an exception says that an Extended Security Update subscription covers it), and `LifecycleEnding` warns `WarnBeforeEndDays` days before. `Minimums`
+  accepts `SqlServer` (a build of four components, compared with the SQL servers of that major version only), and `Exceptions` accept the product `SQL Server`, by the `Id` of the lifecycle
+  entry or of the update. What the baseline cannot judge is a `NotInBaseline` warning, never silence: a major version that has no lifecycle entry, a version that has no `CuStart` (the track of
+  a build is then not known) and a fixed build that is not on its track (a GDR build from the first cumulative update on, a CU build under it), which the loader also does not let switch an update off
+  by a typo: a `Fixed` table whose line is not a major version followed by `.0` (`16.0`), whose track is not `GDR` or `CU`, whose build is not of that major version or whose GDR build is not under its CU build is refused. The
+  entry script now judges the baseline **after the SQL checks**, and says in the transcript when every SQL check is in `ExclusionRules` and SQL Server was therefore not judged. The report, the
+  short alert email, the cockpit (identity: server, check and target) and the titles in en-US and fr-FR follow the other product sections. New wiki section *SQL Server* of the page *Version baseline*,
+  and its day-to-day how-to *Adding a CVE, a Public Update or a SQL Server update* (#177).
+
 ## [3.9.0] - 2026-12-09
 
 ### Added

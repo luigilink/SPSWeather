@@ -15,6 +15,11 @@
         BuildOutOfSupport (failure): the SharePoint Server Subscription Edition build is past the end of support of its Public Update.
         BuildSupportEnding (warning): that end is within WarnBeforeEndDays days.
         BelowMinimum (the severity of the entry): a component is under the minimum version of the baseline.
+        SQL Server (Fact of the SQL servers, SqlFact): the same checks. Its lifecycle is found by the major version (16 for SQL Server 2022). A
+        security update has two fixed builds for each major version, one for each servicing track (GDR, the security fixes on the RTM base, and CU,
+        the cumulative updates with their own security fixes), and the build of a server is compared with the fixed build of its own track, never
+        as a raw number across the tracks. The track comes from the build: under the first cumulative update of the major version (CuStart of its
+        lifecycle entry) the build is on the GDR track, from it on the CU track.
         NotInBaseline (warning): the baseline has no entry for the Windows build of a server.
         BaselineStale (warning): the baseline file is older than StaleAfterDays days, has no date, or is dated in the future.
         NotChecked (warning): a version could not be read, or the baseline could not be read. The check was not done: that is neither a
@@ -38,6 +43,10 @@
 
         .PARAMETER Fact
         The result of Get-SPSVersionBaselineFact: one fact per server.
+
+        .PARAMETER SqlFact
+        The SQL servers of the farm: one fact for each (Server, Version, ProductLevel, UpdateLevel, Edition, and Error when the instance could not be
+        read). The same instance reached by two names is judged once.
 
         .PARAMETER BaselineError
         What went wrong when the baseline could not be read: one NotChecked row, nothing else.
@@ -67,6 +76,10 @@
         [Parameter()]
         [AllowNull()]
         $Fact,
+
+        [Parameter()]
+        [AllowNull()]
+        $SqlFact,
 
         [Parameter()]
         [System.String]
@@ -113,10 +126,16 @@
         return New-Object -TypeName System.Version -ArgumentList $version.Major, ([System.Math]::Max($version.Minor, 0)), ([System.Math]::Max($version.Build, 0)), ([System.Math]::Max($version.Revision, 0))
     }
     function Test-Enabled { param([string]$Check) return ($disabled -notcontains $Check) }
+    # A SQL Server instance is named HOST\INSTANCE: the instance names must be the same (none is the default instance), and only the host follows the rule below.
     # A short name matches the host of a name that has a domain; two names that have a domain (an address has dots too) must be the same name
     function Test-SameServer {
         param([string]$Left, [string]$Right)
-        $Left = $Left.Trim(); $Right = $Right.Trim()
+        $leftParts = $Left.Trim() -split '\\', 2
+        $rightParts = $Right.Trim() -split '\\', 2
+        $leftInstance = if ($leftParts.Count -gt 1) { $leftParts[1].Trim() } else { '' }
+        $rightInstance = if ($rightParts.Count -gt 1) { $rightParts[1].Trim() } else { '' }
+        if ($leftInstance -ine $rightInstance) { return $false }
+        $Left = $leftParts[0].Trim(); $Right = $rightParts[0].Trim()
         if ($Left -ieq $Right) { return $true }
         if ($Left.Contains('.') -and $Right.Contains('.')) { return $false }
         return ((($Left -split '\.')[0]) -ieq (($Right -split '\.')[0]))
@@ -142,8 +161,8 @@
         [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = $Check; Target = $Target; Severity = $Severity; Detail = $Detail; Recommendation = $Recommendation })
     }
     function Add-NotChecked {
-        param([string]$Server, [string]$Product, [string]$Detail, [string]$Target = '')
-        [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = 'NotChecked'; Target = $Target; Severity = 'warn'; Detail = "$Detail`: the check was not done."; Recommendation = $unreadAdvice })
+        param([string]$Server, [string]$Product, [string]$Detail, [string]$Target = '', [string]$Advice = '')
+        [void]$findings.Add([PSCustomObject]@{ Server = $Server; Product = $Product; Check = 'NotChecked'; Target = $Target; Severity = 'warn'; Detail = "$Detail`: the check was not done."; Recommendation = $(if ($Advice) { $Advice } else { $unreadAdvice }) })
     }
     function Get-AdvisorySeverity { param($Advisory) if ("$($Advisory.Severity)" -ieq 'Critical') { return 'fail' } return 'warn' }
     function Get-AdvisoryText {
@@ -187,12 +206,21 @@
     if ($null -eq $Baseline) { return @() }
 
     $facts = @($Fact | Where-Object -FilterScript { $null -ne $_ })
-    if ($facts.Count -eq 0) { return @() }
+    $sqlFacts = @($SqlFact | Where-Object -FilterScript { $null -ne $_ })
+    if ($facts.Count -eq 0 -and $sqlFacts.Count -eq 0) { return @() }
 
     $lifecycle = @(Get-Value -Object $Baseline -Name 'Lifecycle')
     $advisories = @(Get-Value -Object $Baseline -Name 'Advisories' | Where-Object -FilterScript { $null -ne $_ })
     $builds = @(Get-Value -Object $Baseline -Name 'SharePointBuilds' | Where-Object -FilterScript { $null -ne $_ } | Sort-Object -Property { ConvertTo-Comparable -Raw "$($_.Version)" })
     $minimums = @(Get-Value -Object $Baseline -Name 'Minimums' | Where-Object -FilterScript { $null -ne $_ })
+
+    # What is fine, for the server being judged: the sentences of each product, which the server then claims
+    $parts = @{}
+    function Add-Part {
+        param([string]$Product, [string]$Sentence)
+        if (-not $parts.ContainsKey($Product)) { $parts[$Product] = New-Object -TypeName System.Collections.ArrayList }
+        [void]$parts[$Product].Add($Sentence)
+    }
 
     foreach ($serverFact in $facts) {
         $server = "$(Get-Value -Object $serverFact -Name 'Server')".Trim()
@@ -202,11 +230,6 @@
             continue
         }
         $parts = @{}
-        function Add-Part {
-            param([string]$Product, [string]$Sentence)
-            if (-not $parts.ContainsKey($Product)) { $parts[$Product] = New-Object -TypeName System.Collections.ArrayList }
-            [void]$parts[$Product].Add($Sentence)
-        }
 
         # Windows Server: the end of support, and the CVE that the build of Windows fixes or not
         $osBuild = 0
@@ -217,7 +240,7 @@
         $osName = "$(Get-Value -Object $serverFact -Name 'OsName')".Trim()
         if ($osBuild -le 0) { Add-NotChecked -Server $server -Product 'WindowsServer' -Detail 'The Windows version of this server could not be read' }
         elseif (-not $osName -or $osName -match '^Windows Server') {
-            $entry = @($lifecycle | Where-Object -FilterScript { $_.WindowsBuild -eq $osBuild })[0]
+            $entry = @($lifecycle | Where-Object -FilterScript { $_.Product -eq 'WindowsServer' -and $_.WindowsBuild -eq $osBuild })[0]
             if ($null -eq $entry) {
                 Add-Finding -Server $server -Product 'WindowsServer' -Check 'NotInBaseline' -Target "build $osBuild" -Severity 'warn' `
                     -Detail "The baseline has no lifecycle entry for Windows build $osBuild ($osName): its end of support is not judged." `
@@ -392,6 +415,130 @@
                 elseif (-not (Test-Excepted -Check 'BelowMinimum' -Target $minimum.Id -Product $names['WorkflowManagerClient'] -Server $server)) {
                     Add-Part -Product 'WorkflowManagerClient' -Sentence "version $wfmText is at least the minimum $($minimum.Minimum)$kb"
                 }
+            }
+        }
+
+        foreach ($product in $parts.Keys) {
+            [void]$claims.Add([PSCustomObject]@{ Server = $server; Product = $product; Sentence = (@($parts[$product]) -join '; ') })
+        }
+    }
+
+    # SQL Server: its end of support, the security updates and a minimum build. One instance is judged once, whatever the name it was reached by, from the first
+    # fact of that name that was read and has a version (a fact that failed, or whose version is not a version, only stands when there is no other)
+    $sqlChosen = [ordered]@{}
+    foreach ($candidate in $sqlFacts) {
+        $candidateName = "$(Get-Value -Object $candidate -Name 'Server')".Trim()
+        if (-not $candidateName) { continue }
+        $usable = (-not "$(Get-Value -Object $candidate -Name 'Error')".Trim()) -and ($null -ne (ConvertTo-Comparable -Raw "$(Get-Value -Object $candidate -Name 'Version')"))
+        $key = $candidateName.ToLowerInvariant()
+        if (-not $sqlChosen.Contains($key)) { $sqlChosen[$key] = [PSCustomObject]@{ Fact = $candidate; Usable = $usable } }
+        elseif ($usable -and -not $sqlChosen[$key].Usable) { $sqlChosen[$key] = [PSCustomObject]@{ Fact = $candidate; Usable = $true } }
+    }
+    foreach ($chosen in @($sqlChosen.Values)) {
+        $sqlItem = $chosen.Fact
+        $server = "$(Get-Value -Object $sqlItem -Name 'Server')".Trim()
+        $parts = @{}
+        $sqlAdvice = 'This is not a finding about the database server. Check that the account of the run can connect to the instance (Windows authentication, the same access as the SQL checks); the check is done again at the next run.'
+        $readError = "$(Get-Value -Object $sqlItem -Name 'Error')".Trim()
+        if ($readError) {
+            Add-NotChecked -Server $server -Product 'SqlServer' -Detail "The version of this SQL Server could not be read ($readError)" -Advice $sqlAdvice
+            continue
+        }
+        $versionText = "$(Get-Value -Object $sqlItem -Name 'Version')".Trim()
+        if (-not $versionText) {
+            Add-NotChecked -Server $server -Product 'SqlServer' -Detail 'The version of this SQL Server could not be read' -Advice $sqlAdvice
+            continue
+        }
+        $sqlBuild = ConvertTo-Comparable -Raw $versionText
+        if ($null -eq $sqlBuild) {
+            Add-NotChecked -Server $server -Product 'SqlServer' -Detail "The SQL Server version of this server ('$versionText') is not a version" -Advice $sqlAdvice
+            continue
+        }
+        $sqlLine = "$($sqlBuild.Major).$($sqlBuild.Minor)"
+        $levelText = (@("$(Get-Value -Object $sqlItem -Name 'ProductLevel')".Trim(), "$(Get-Value -Object $sqlItem -Name 'UpdateLevel')".Trim()) | Where-Object -FilterScript { $_ }) -join ', '
+        $sqlShown = if ($levelText) { "$versionText ($levelText)" } else { $versionText }
+
+        $sqlEntry = @($lifecycle | Where-Object -FilterScript { $_.Product -eq 'SqlServer' -and $_.SqlMajor -eq $sqlBuild.Major })[0]
+        if ($null -eq $sqlEntry) {
+            Add-Finding -Server $server -Product 'SqlServer' -Check 'NotInBaseline' -Target "SQL Server $sqlLine" -Severity 'warn' `
+                -Detail "The baseline has no lifecycle entry for SQL Server $sqlLine (build $versionText): its end of support and its security updates are not judged." `
+                -Recommendation 'Add an entry for it to VersionBaseline.custom.json, or update SPSWeather (a new version of SQL Server needs an entry in the baseline).'
+        }
+        else {
+            $end = ([System.DateTime]$sqlEntry.ExtendedEnd).Date
+            $source = if ($sqlEntry.Source) { " See $($sqlEntry.Source)." } else { '' }
+            if ($today -gt $end) {
+                Add-Finding -Server $server -Product 'SqlServer' -Check 'LifecycleEnded' -Target $sqlEntry.Id -Severity 'fail' `
+                    -Detail "$($sqlEntry.Name) reached the end of its extended support on $(Format-Day -Date $end): Microsoft no longer releases security updates for it." `
+                    -Recommendation "Move the databases of the farm to a supported version of SQL Server. If an Extended Security Update subscription covers it, add an exception for it in VersionBaseline.Exceptions.$source SPSWeather never changes a server."
+            }
+            elseif (($end - $today).TotalDays -le $warnDays) {
+                Add-Finding -Server $server -Product 'SqlServer' -Check 'LifecycleEnding' -Target $sqlEntry.Id -Severity 'warn' `
+                    -Detail "$($sqlEntry.Name) reaches the end of its extended support on $(Format-Day -Date $end) ($(Format-DaysLeft -End $end))." `
+                    -Recommendation "Plan the move of the databases of the farm to a supported version of SQL Server before that date.$source"
+            }
+            elseif ((Test-Enabled -Check 'LifecycleEnded') -and (Test-Enabled -Check 'LifecycleEnding') -and -not (Test-Excepted -Check 'LifecycleEnded' -Target $sqlEntry.Id -Product $names['SqlServer'] -Server $server) -and -not (Test-Excepted -Check 'LifecycleEnding' -Target $sqlEntry.Id -Product $names['SqlServer'] -Server $server)) {
+                $mainstream = if ($today -gt ([System.DateTime]$sqlEntry.MainstreamEnd).Date) { "; mainstream support ended on $(Format-Day -Date $sqlEntry.MainstreamEnd)" } else { '' }
+                Add-Part -Product 'SqlServer' -Sentence "$($sqlEntry.Name) is supported until $(Format-Day -Date $end)$mainstream"
+            }
+
+            # The security updates: the build is compared with the fixed build of its own track (GDR or CU), told by the first cumulative update of the version
+            $cuText = if ($null -ne $sqlEntry.PSObject.Properties['CuStart']) { "$($sqlEntry.CuStart)".Trim() } else { '' }
+            $cuStart = if ($cuText) { ConvertTo-Comparable -Raw $cuText } else { $null }
+            $sqlAdvisories = @($advisories | Where-Object -FilterScript { $_.Product -eq 'SqlServer' -and (Test-Included -Advisory $_) -and $null -ne $_.Fixed -and $_.Fixed.Contains($sqlLine) })
+            if ($sqlAdvisories.Count -gt 0 -and (Test-Enabled -Check 'AdvisoryNotFixed')) {
+                if ($null -eq $cuStart) {
+                    Add-Finding -Server $server -Product 'SqlServer' -Check 'NotInBaseline' -Target "SQL Server $sqlLine" -Severity 'warn' `
+                        -Detail "The baseline does not say where the cumulative updates of SQL Server $sqlLine start (CuStart), so the track of build $versionText is not known and its security updates are not judged." `
+                        -Recommendation 'Add the CuStart (the build of the first cumulative update, as 16.0.4003.1) to the lifecycle entry of SQL Server in VersionBaseline.custom.json, or update SPSWeather.'
+                }
+                else {
+                    $track = if ($sqlBuild -lt $cuStart) { 'GDR' } else { 'CU' }
+                    foreach ($advisory in $sqlAdvisories) {
+                        $byTrack = $advisory.Fixed[$sqlLine]
+                        if ($null -eq $byTrack -or -not $byTrack.Contains($track)) { continue }
+                        $fixed = ConvertTo-Comparable -Raw "$($byTrack[$track])"
+                        if ($null -eq $fixed) { continue }
+                        if (($track -eq 'GDR' -and $fixed -ge $cuStart) -or ($track -eq 'CU' -and $fixed -lt $cuStart)) {
+                            Add-Finding -Server $server -Product 'SqlServer' -Check 'NotInBaseline' -Target $advisory.Id -Severity 'warn' `
+                                -Detail "The baseline gives, for $($advisory.Id), the build $($byTrack[$track]) as the fix of the $track track of SQL Server $sqlLine, which is not a build of that track (the first cumulative update is $cuText): this update is not judged." `
+                                -Recommendation 'Correct the fixed builds of the entry in VersionBaseline.custom.json (GDR builds are under the first cumulative update, CU builds start at it), or update SPSWeather.'
+                            continue
+                        }
+                        $cveCount = if ($null -ne $advisory.PSObject.Properties['Cves']) { @($advisory.Cves).Count } else { 0 }
+                        $cveText = if ($cveCount -gt 0) { " The update fixes $cveCount CVE." } else { '' }
+                        if ($sqlBuild -lt $fixed) {
+                            $kbFound = if ($null -ne $advisory.Kb -and $advisory.Kb.Contains($sqlLine) -and $advisory.Kb[$sqlLine] -is [System.Collections.IDictionary] -and $advisory.Kb[$sqlLine].Contains($track)) { "$($advisory.Kb[$sqlLine][$track])".Trim() } else { '' }
+                            $what = if ($kbFound) { "the update KB$kbFound" } else { "the update that fixes $($advisory.Id) for the $track track of SQL Server $sqlLine" }
+                            $advisorySource = if ($advisory.Source) { " See $($advisory.Source)." } else { '' }
+                            $trackHint = if ($track -eq 'GDR') { 'the GDR track keeps the instance on the security fixes only' } else { 'the CU track follows the cumulative updates' }
+                            Add-Finding -Server $server -Product 'SqlServer' -Check 'AdvisoryNotFixed' -Target $advisory.Id -Severity (Get-AdvisorySeverity -Advisory $advisory) `
+                                -Detail "$(Get-AdvisoryText -Advisory $advisory). SQL Server build $sqlShown is on the $track track and is under the build that fixes it on that track, $($byTrack[$track]).$cveText" `
+                                -Recommendation "Install $what on this SQL Server instance ($trackHint). Plan a restart of the SQL Server service, test the update first and back up the databases, as for any update of the database server.$advisorySource SPSWeather never installs an update."
+                        }
+                        elseif (-not (Test-Excepted -Check 'AdvisoryNotFixed' -Target $advisory.Id -Product $names['SqlServer'] -Server $server)) {
+                            Add-Part -Product 'SqlServer' -Sentence "build $versionText is on the $track track and has the fix for $($advisory.Id)"
+                        }
+                    }
+                }
+            }
+        }
+
+        # A minimum build, for the SQL Server of its major version only: a build of another version is not comparable with it
+        foreach ($minimum in $minimums | Where-Object -FilterScript { $_.Product -eq 'SqlServer' }) {
+            if (-not (Test-Enabled -Check 'BelowMinimum')) { break }
+            $required = ConvertTo-Comparable -Raw "$($minimum.Minimum)"
+            if ($null -eq $required -or $required.Major -ne $sqlBuild.Major) { continue }
+            $kb = if ($minimum.Kb) { " (KB$($minimum.Kb))" } else { '' }
+            if ($sqlBuild -lt $required) {
+                $reason = if ($minimum.Reason) { " $($minimum.Reason)" } else { '' }
+                $source = if ($minimum.Source) { " See $($minimum.Source)." } else { '' }
+                Add-Finding -Server $server -Product 'SqlServer' -Check 'BelowMinimum' -Target $minimum.Id -Severity $(if ("$($minimum.Severity)" -ieq 'Critical') { 'fail' } else { 'warn' }) `
+                    -Detail "SQL Server build $sqlShown is under the minimum $($minimum.Minimum)$kb.$reason" `
+                    -Recommendation "Install the update$kb on this SQL Server instance. Plan a restart of the SQL Server service, test the update first and back up the databases.$source SPSWeather never installs an update."
+            }
+            elseif (-not (Test-Excepted -Check 'BelowMinimum' -Target $minimum.Id -Product $names['SqlServer'] -Server $server)) {
+                Add-Part -Product 'SqlServer' -Sentence "build $versionText is at least the minimum $($minimum.Minimum)$kb"
             }
         }
 

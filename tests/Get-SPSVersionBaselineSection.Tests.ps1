@@ -22,11 +22,11 @@ AfterAll {
 }
 
 Describe 'Get-SPSVersionBaselineProduct' {
-    It 'lists the four products and what is about no product, each with a section, in the order of the card' {
+    It 'lists the five products and what is about no product, each with a section, in the order of the card' {
         $products = Get-Products
-        @($products | ForEach-Object -Process { $_.Key }) | Should -Be @('WindowsServer', 'SharePointServer', 'DotNetFramework', 'WorkflowManagerClient', 'Versions')
-        @($products | ForEach-Object -Process { $_.Name }) | Should -Be @('Windows Server', 'SharePoint Server', '.NET Framework', 'Workflow Manager client', 'Versions')
-        @($products | ForEach-Object -Process { $_.Section }) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus')
+        @($products | ForEach-Object -Process { $_.Key }) | Should -Be @('WindowsServer', 'SharePointServer', 'DotNetFramework', 'WorkflowManagerClient', 'SqlServer', 'Versions')
+        @($products | ForEach-Object -Process { $_.Name }) | Should -Be @('Windows Server', 'SharePoint Server', '.NET Framework', 'Workflow Manager client', 'SQL Server', 'Versions')
+        @($products | ForEach-Object -Process { $_.Section }) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus')
     }
 
     It 'has a different key, name and section for each product, and the section ends with Status like every section of the report' {
@@ -61,7 +61,7 @@ Describe 'Get-SPSVersionBaselineSection' {
         @{ Name = 'an empty list'; Rows = @() }
     ) {
         $sections = Get-SPSVersionBaselineSection -Row $Rows
-        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus')
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus')
         foreach ($key in $sections.Keys) { @($sections[$key]).Count | Should -Be 0 }
     }
 
@@ -83,7 +83,7 @@ Describe 'Get-SPSVersionBaselineSection' {
     }
 
     It 'loses no row: a product that has no section, a row with no product and a row that is not a row all end in the section of the baseline, or are left out when they are null (<Name>)' -ForEach @(
-        @{ Name = 'a product that is not known'; Row = [PSCustomObject]@{ Product = 'SQL Server'; Check = 'X' }; Expected = 1 }
+        @{ Name = 'a product that is not known'; Row = [PSCustomObject]@{ Product = 'Notepad++'; Check = 'X' }; Expected = 1 }
         @{ Name = 'no Product property'; Row = [PSCustomObject]@{ Check = 'X' }; Expected = 1 }
         @{ Name = 'an empty product'; Row = [PSCustomObject]@{ Product = ''; Check = 'X' }; Expected = 1 }
     ) {
@@ -141,15 +141,15 @@ Describe 'Get-SPSVersionBaselineSection: the .NET table of before, kept for the 
         }
     }
 
-    It 'adds nothing to the sections when the old table is not given, so that the sections are the five of the card' {
+    It 'adds nothing to the sections when the old table is not given, so that the sections are the six of the card' {
         $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework')
         $sections.Contains('SYSDOTNETVersion') | Should -BeFalse
-        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus')
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus')
     }
 
-    It 'keeps the five sections, in the same order, and adds the old table after them' {
+    It 'keeps the six sections, in the same order, and adds the old table after them' {
         $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework') -DotNetVersion @(New-Legacy -Server 'APP1')
-        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion')
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion')
     }
 
     It 'gives every server of the old table when the version baseline gives no row of .NET Framework (<Name>)' -ForEach @(
@@ -240,7 +240,7 @@ Describe 'Every place that knows a section of the version baseline knows each se
 
     It 'has the section in the Versions area of the dashboard (<Section>)' -ForEach @(
         @{ Section = 'VersionWindowsServerStatus' }, @{ Section = 'VersionSharePointServerStatus' }, @{ Section = 'VersionDotNetFrameworkStatus' }
-        @{ Section = 'VersionWorkflowManagerStatus' }, @{ Section = 'VersionBaselineStatus' }
+        @{ Section = 'VersionWorkflowManagerStatus' }, @{ Section = 'VersionSqlServerStatus' }, @{ Section = 'VersionBaselineStatus' }
     ) {
         $sectionNames | Should -Contain $Section
         $area = [regex]::Match($reportSource, "Id = 'Versions'; Icon = '[^']+'; Sections = @\(([^)]*)\)").Groups[1].Value
@@ -255,7 +255,7 @@ Describe 'Every place that knows a section of the version baseline knows each se
 
     It 'maps each section to the Versions area of the short alert email, and gives it a label and a detail (<Section>)' -ForEach @(
         @{ Section = 'VersionWindowsServerStatus' }, @{ Section = 'VersionSharePointServerStatus' }, @{ Section = 'VersionDotNetFrameworkStatus' }
-        @{ Section = 'VersionWorkflowManagerStatus' }, @{ Section = 'VersionBaselineStatus' }
+        @{ Section = 'VersionWorkflowManagerStatus' }, @{ Section = 'VersionSqlServerStatus' }, @{ Section = 'VersionBaselineStatus' }
     ) {
         $areaSource | Should -Match "$Section = @\('&#128230;', 'Versions'\)"
         $emailSource | Should -Match "$Section\s+= @\{ Label = @\('Server', 'Product', 'Check'\); Detail = @\('Detail'\) \}"

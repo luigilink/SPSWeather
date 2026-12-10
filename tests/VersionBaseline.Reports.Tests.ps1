@@ -104,12 +104,12 @@ Describe 'The Versions & support card of the dashboard' {
     It 'puts a row that is about no product in the section of the baseline, and a product that has no section there too: no row is lost' {
         $rows = @(
             (New-VbRow -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -IsInfo $true -Detail 'The baseline is old' -Recommendation 'Update'),
-            (New-VbRow -Server 'SQL1' -Product 'SQL Server' -Check 'LifecycleEnded' -Target 'SqlServer2012' -IsInfo $false -Detail 'out of support' -Recommendation 'Move')
+            (New-VbRow -Server 'APP1' -Product 'Notepad++' -Check 'BelowMinimum' -Target 'Notepad-8.6' -IsInfo $false -Detail 'under the minimum' -Recommendation 'Update')
         )
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows $rows)
         $detail = [regex]::Match($html, '(?s)id="d-VersionBaselineStatus".*?</details>').Value
         $detail | Should -Match 'BaselineStale'
-        $detail | Should -Match 'SQL Server'
+        $detail | Should -Match 'Notepad\+\+'
         $html | Should -Match 'Versions - Baseline and checks not done'
     }
 
@@ -454,7 +454,7 @@ Describe 'Texts of the version baseline check' {
         InModuleScope SPSWeather.Common {
             $en = Get-SPSWeatherResource -Language 'en-US'
             $fr = Get-SPSWeatherResource -Language 'fr-FR'
-            foreach ($key in 'Area_Versions', 'Section_VersionWindowsServerStatus', 'Section_VersionSharePointServerStatus', 'Section_VersionDotNetFrameworkStatus', 'Section_VersionWorkflowManagerStatus', 'Section_VersionBaselineStatus') {
+            foreach ($key in 'Area_Versions', 'Section_VersionWindowsServerStatus', 'Section_VersionSharePointServerStatus', 'Section_VersionDotNetFrameworkStatus', 'Section_VersionWorkflowManagerStatus', 'Section_VersionSqlServerStatus', 'Section_VersionBaselineStatus') {
                 $en[$key] | Should -Not -BeNullOrEmpty
                 $fr[$key] | Should -Not -BeNullOrEmpty
             }
@@ -468,5 +468,78 @@ Describe 'Texts of the version baseline check' {
         $js = Get-Content -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'src/Modules/SPSWeather.Common/Assets/Cockpit.js') -Raw -Encoding UTF8
         $js | Should -Match "name === 'VersionBaseline\.Exceptions'\) return n0\(v\)"
         $js | Should -Not -Match "name\.indexOf\('VersionBaseline\.'\) === 0\) return n0\(v\)"
+    }
+}
+
+Describe 'SQL Server rows in what a run produces' {
+    BeforeAll {
+        function script:New-SqlRow {
+            param([string]$Server = 'SQL1', [string]$Check = 'AdvisoryNotFixed', [string]$Target = 'SQL2022-2026-12', [bool]$IsInfo = $true, [string]$Detail = 'SQL2022-2026-12 (Important): SQL Server build 16.0.1000.6 (RTM) is on the GDR track and is under the build that fixes it on that track, 16.0.1230.4.', [string]$Recommendation = 'Install the update KB5136059 on this SQL Server instance.')
+            New-VbRow -Server $Server -Product 'SQL Server' -Check $Check -Target $Target -IsInfo $IsInfo -Detail $Detail -Recommendation $Recommendation
+        }
+    }
+
+    It 'has a line of its own in the card of the Versions area and a table of its own in the detail, in both languages (<Language>)' -ForEach @(
+        @{ Language = 'en-US'; Card = 'Versions &amp; support' }
+        @{ Language = 'fr-FR'; Card = 'Versions et support' }
+    ) {
+        $rows = @((New-SqlRow), (New-SqlRow -Server 'SQL2' -Check 'Verified' -Target '' -Detail 'SQL Server 2022 is supported until 2033-01-11' -Recommendation ''), (New-VerifiedRow))
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows $rows) -Language $Language
+        $card = @($html -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] } | Where-Object { $_ -match "<h4>$([regex]::Escape($Card))</h4>" })
+        $card.Count | Should -Be 1
+        $lines = @([regex]::Matches($card[0], '<div class="rowline"><span>([^<]+)</span><span class="v (ok|warn|fail)">([^<]+)</span></div>') | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
+        @($lines | Where-Object { $_ -like 'Versions - SQL Server|warn|*' }).Count | Should -Be 1
+        $html | Should -Match 'id="d-VersionSqlServerStatus"'
+        $detail = [regex]::Match($html, '(?s)id="d-VersionSqlServerStatus".*?</details>').Value
+        $detail | Should -Match 'SQL2022-2026-12'
+        $detail | Should -Match '16\.0\.1000\.6'
+        $detail | Should -Not -Match 'Windows Server 2022 is supported'
+    }
+
+    It 'is listed in the short alert email under the Versions area, with the server, the product and the check' {
+        $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-SqlRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '<b>SQL1 / SQL Server / AdvisoryNotFixed</b>'
+        $html | Should -Match 'is on the GDR track'
+    }
+
+    It 'is told apart by its server, its check and its target, the section saying the product, so that the cockpit follows an update from one run to the next' {
+        $identity = InModuleScope SPSWeather.Common -Parameters @{ R = (New-SqlRow) } { param($R) Get-SPSWeatherItemIdentity -Section 'VersionSqlServerStatus' -Row $R }
+        $identity.Id | Should -Be 'VersionSqlServerStatus|sql1|advisorynotfixed|sql2022-2026-12'
+        $same = InModuleScope SPSWeather.Common -Parameters @{ R = (New-SqlRow -Detail 'another build') } { param($R) Get-SPSWeatherItemIdentity -Section 'VersionSqlServerStatus' -Row $R }
+        $same.Id | Should -Be $identity.Id
+    }
+
+    It 'counts a failing row as a failure and a warning as a warning, and a Verified row as healthy' {
+        $severity = { param($Row) InModuleScope SPSWeather.Common -Parameters @{ R = $Row } { param($R) Get-SPSWeatherRowSeverity -Row $R } }
+        & $severity (New-SqlRow -IsInfo $false -Check 'LifecycleEnded' -Target 'SqlServer2016') | Should -Be 'fail'
+        & $severity (New-SqlRow) | Should -Be 'warn'
+        & $severity (New-SqlRow -Check 'Verified' -Target '' -Recommendation '' -Detail 'SQL Server 2022 is supported until 2033-01-11') | Should -Be 'ok'
+    }
+
+    It 'goes to the SQL Server section of the report, and the section is in the Versions area before the baseline' {
+        $sections = Get-SPSVersionBaselineSection -Row @((New-SqlRow), (New-VbRow))
+        @($sections['VersionSqlServerStatus']).Count | Should -Be 1
+        @($sections['VersionDotNetFrameworkStatus']).Count | Should -Be 1
+        @($sections['VersionBaselineStatus']).Count | Should -Be 0
+        $names = @($sections.Keys)
+        $names.IndexOf('VersionSqlServerStatus') | Should -BeLessThan $names.IndexOf('VersionBaselineStatus')
+    }
+
+    It 'shows in the cockpit an item to watch for the update that a SQL Server lacks, with its section' {
+        $res = Join-Path -Path $TestDrive -ChildPath ('res-' + [guid]::NewGuid().ToString('N'))
+        New-Item -Path $res -ItemType Directory -Force | Out-Null
+        $when = [datetime]'2026-12-09T08:00:00'
+        $file = Join-Path -Path $res -ChildPath 'zebes-PROD-CONTENT.json'
+        [System.IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject (New-ReportWith -Rows @((New-SqlRow), (New-SqlRow -Server 'SQL2' -Check 'Verified' -Target '' -Recommendation '' -Detail 'SQL Server 2022 is supported until 2033-01-11'))) -Depth 6))
+        (Get-Item -LiteralPath $file).LastWriteTime = $when
+        $data = InModuleScope SPSWeather.Common -Parameters @{ R = $res } {
+            param($R)
+            Get-SPSWeatherCockpitData -ResultsFolder $R -Application 'zebes' -Environment 'PROD' -FarmName @('CONTENT') -RetentionDays 30 -Now ([datetime]'2026-12-09T09:00:00') -MaxItemsPerFarm 300 -MaxSnapshotsPerFarm 400 -WarningAction SilentlyContinue
+        }
+        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'VersionSqlServerStatus' })
+        $items.Count | Should -Be 1
+        $items[0].name | Should -Be 'SQL1 / AdvisoryNotFixed / SQL2022-2026-12'
+        $items[0].severity | Should -Be 'warn'
     }
 }

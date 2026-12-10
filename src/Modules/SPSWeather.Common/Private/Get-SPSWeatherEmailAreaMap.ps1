@@ -22,7 +22,7 @@
         OfficeOnlineStatus = @('&#128196;', 'OfficeOnline')
         KerberosSpnStatus = @('&#128273;', 'Kerberos')
         VersionWindowsServerStatus = @('&#128230;', 'Versions'); VersionSharePointServerStatus = @('&#128230;', 'Versions'); VersionDotNetFrameworkStatus = @('&#128230;', 'Versions')
-        VersionWorkflowManagerStatus = @('&#128230;', 'Versions'); VersionBaselineStatus = @('&#128230;', 'Versions')
+        VersionWorkflowManagerStatus = @('&#128230;', 'Versions'); VersionSqlServerStatus = @('&#128230;', 'Versions'); VersionBaselineStatus = @('&#128230;', 'Versions')
         SYSDiskUsageStatus = @('&#129513;', 'System'); SYSLastRebootStatus = @('&#129513;', 'System'); SYSEventViewerAppErrors = @('&#129513;', 'System')
         SPSContentDBStatus = @('&#128451;', 'SQL'); SQLInstanceStatus = @('&#128451;', 'SQL'); SQLDatabaseStatus = @('&#128451;', 'SQL'); SQLDiskStatus = @('&#128451;', 'SQL'); SQLAvailabilityStatus = @('&#128451;', 'SQL'); SQLAliasStatus = @('&#128451;', 'SQL')
         SPSLimitStatus = @('&#128207;', 'Limits')

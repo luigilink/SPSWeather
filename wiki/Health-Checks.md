@@ -64,7 +64,7 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | IIS drift | Manual changes in IIS: the sites, bindings and pools against what SharePoint expects (MinRole aware), and the certificate of a binding between the servers (see [IIS drift](IIS-Drift)) | `IISDriftStatus` |
 | Office Online Server | The link between SharePoint and Office Online Server: the discovery that each Office Online Server publishes, read from the web servers, the proof key that SharePoint holds against the one published, the WOPI zone, `AllowOAuthOverHttp` and the web applications in classic mode authentication; a farm that is fine shows what was verified (see [Office Online Server](Office-Online)) | `OfficeOnlineStatus` |
 | Kerberos SPNs | The SPNs of the web applications that use Kerberos: the name that each serves, registered on the account of its application pool, and on no other, read from the global catalog (see [Kerberos SPNs](Kerberos-Spn)) | `KerberosSpnStatus` |
-| Version baseline | The versions that each server runs against a data file: Windows Server past the end of its extended support, a build under the one that fixes a critical CVE (.NET Framework, Windows, SharePoint), a SharePoint Public Update that is no longer supported (one year), and the minimum version of the Workflow Manager client; a server that is fine shows what was verified, with the date of the baseline; each product has its own section in the *Versions & support* area (see [Version baseline](Version-Baseline)) | `VersionBaselineStatus` |
+| Version baseline | The versions that each server runs against a data file: Windows Server past the end of its extended support, a build under the one that fixes a critical CVE (.NET Framework, Windows, SharePoint), a SharePoint Public Update that is no longer supported (one year), the end of support and the security updates of SQL Server (judged from the instances that the SQL checks read), and the minimum version of the Workflow Manager client; a server that is fine shows what was verified, with the date of the baseline; each product has its own section in the *Versions & support* area (see [Version baseline](Version-Baseline)) | `VersionBaselineStatus` |
 | Last reboot | Last reboot time of each server | _(always)_ |
 | .NET version | Installed .NET Framework version, in its own table of the *Versions & support* area. The table is kept for the servers that the [Version baseline](Version-Baseline) says nothing about in the rows of its *.NET Framework* section: when `VersionBaselineStatus` is excluded, when its `AdvisoryNotFixed` check is turned off, or when an exception hides the row of a server | _(none: follows the version baseline)_ |
 | Application event errors | Recent errors in the Windows Application event log, or the event IDs that you choose, with what each event reports (see [Event log](Event-Log)) | `EvtViewerStatus` |
@@ -76,7 +76,8 @@ SQL data is collected from a SharePoint server with dependency-free ADO.NET
 (`System.Data.SqlClient` — no `SqlServer` module needed). The SQL servers are
 discovered from `Get-SPDatabase`, so checks follow the farm's own databases. The
 service account needs `VIEW SERVER STATE` and read access to `master`/`msdb`. An
-unreachable instance produces a single red row instead of failing the run.
+unreachable instance produces a single red row instead of failing the run. The versions that these checks read are also the ones that the
+[Version baseline](Version-Baseline#sql-server) judges (the end of support of the SQL Server version and its security updates): it opens no connection of its own.
 
 | Check | Reports | ExclusionRules key |
 |---|---|---|

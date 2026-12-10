@@ -57,8 +57,11 @@
 
     $supportedSchema = 1
     $knownSeverities = @('Critical', 'Important', 'Moderate', 'Low')
-    $advisoryProducts = @('WindowsServer', 'DotNetFramework', 'SharePointServer')
-    $minimumProducts = @('WorkflowManagerClient')
+    $advisoryProducts = @('WindowsServer', 'DotNetFramework', 'SharePointServer', 'SqlServer')
+    $minimumProducts = @('WorkflowManagerClient', 'SqlServer')
+    $lifecycleProducts = @('WindowsServer', 'SqlServer')
+    # The two servicing tracks of a SQL Server build: GDR (the security fixes on the RTM base) and CU (the cumulative updates, with their own security fixes)
+    $sqlTracks = @('GDR', 'CU')
     $messages = New-Object -TypeName System.Collections.ArrayList
 
     # A date as a text (yyyy-MM-dd, or yyyy-MM for a month) or as a date, which PowerShell 7 may already have made of it
@@ -151,9 +154,41 @@
                 catch { [void]$messages.Add("$at could not be read ($($_.Exception.Message)): it is ignored.") }
             }
         }
+        # A build of SQL Server, as ProductVersion says it: major.0.build.revision (16.0.4335.5); the major version is the one of the line
+        function Test-SqlBuild {
+            param([string]$Text, [int]$Major)
+            $version = [System.Version]$Text
+            return ($version.Major -eq $Major -and $version.Minor -eq 0 -and $version.Build -ge 0 -and $version.Revision -ge 0)
+        }
+        # The fixed builds of SQL Server: for each line (16.0), the build of each track (GDR, CU). A line or a track that the judge never asks for
+        # would switch the update off without a word, and so would a GDR build that is not under the CU build (the two swapped)
+        function Get-SqlFixedTable {
+            param($Raw)
+            $table = ConvertTo-LineMap -Raw $Raw
+            if ($null -eq $table -or $table.Count -eq 0) { return $null }
+            $fixed = [ordered]@{}
+            foreach ($line in $table.Keys) {
+                $lineMatch = [regex]::Match("$line", '^(?<major>[1-9][0-9]?)\.0$')
+                if (-not $lineMatch.Success) { return $null }
+                $major = [int]$lineMatch.Groups['major'].Value
+                $tracks = ConvertTo-LineMap -Raw $table[$line]
+                if ($null -eq $tracks -or $tracks.Count -eq 0) { return $null }
+                $byTrack = [ordered]@{}
+                foreach ($track in $tracks.Keys) {
+                    $name = @($sqlTracks | Where-Object -FilterScript { $_ -ieq "$track" })[0]
+                    $text = ConvertTo-BaselineVersion -Raw $tracks[$track]
+                    if ($null -eq $name -or $byTrack.Contains($name) -or $null -eq $text -or -not (Test-SqlBuild -Text $text -Major $major)) { return $null }
+                    $byTrack[$name] = $text
+                }
+                if ($byTrack.Contains('GDR') -and $byTrack.Contains('CU') -and ([System.Version]$byTrack['GDR']) -ge ([System.Version]$byTrack['CU'])) { return $null }
+                $fixed["$line"] = $byTrack
+            }
+            return $fixed
+        }
         # The fixed build of each line, checked for the product: a line that the judge never asks for would switch the CVE off without a word
         function Get-FixedTable {
             param($Raw, [string]$Product)
+            if ($Product -eq 'SqlServer') { return (Get-SqlFixedTable -Raw $Raw) }
             $table = ConvertTo-LineMap -Raw $Raw
             if ($null -eq $table -or $table.Count -eq 0) { return $null }
             $fixed = [ordered]@{}
@@ -175,14 +210,31 @@
             param($entry, $at)
             $id = Get-Text -Object $entry -Name 'Id'
             $name = Get-Text -Object $entry -Name 'Name'
+            $product = @($lifecycleProducts | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Product') })[0]
             $build = Get-Raw -Object $entry -Name 'WindowsBuild'
+            $major = Get-Raw -Object $entry -Name 'SqlMajor'
             $main = ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'MainstreamEnd')
             $ext = ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'ExtendedEnd')
-            if (-not $id -or -not $name -or (Get-Text -Object $entry -Name 'Product') -ne 'WindowsServer' -or -not (Test-WholeNumber -Raw $build -Minimum 1 -Maximum 999999999) -or $null -eq $main -or $null -eq $ext -or $ext -lt $main) {
-                [void]$messages.Add("$at needs an Id, a Name, Product WindowsServer, a numeric WindowsBuild, and MainstreamEnd and ExtendedEnd as yyyy-MM-dd dates (the extended end not before the mainstream end): it is ignored.")
+            # SQL Server: the first cumulative update, where the CU track starts, is optional and must be a build of the major version
+            $cuStart = Get-Text -Object $entry -Name 'CuStart'
+            $cuStartText = if ($cuStart) { ConvertTo-BaselineVersion -Raw $cuStart } else { '' }
+            $keyValid = switch ($product) {
+                'WindowsServer' { Test-WholeNumber -Raw $build -Minimum 1 -Maximum 999999999 }
+                'SqlServer' { (Test-WholeNumber -Raw $major -Minimum 1 -Maximum 99) -and ((-not $cuStart) -or ($null -ne $cuStartText -and (Test-SqlBuild -Text $cuStartText -Major ([int]$major)))) }
+                default { $false }
+            }
+            if (-not $id -or -not $name -or -not $keyValid -or $null -eq $main -or $null -eq $ext -or $ext -lt $main) {
+                [void]$messages.Add("$at needs an Id, a Name, a Product ($($lifecycleProducts -join ', ')), a numeric WindowsBuild for Windows Server or a numeric SqlMajor for SQL Server (and, for SQL Server, a CuStart that is a build of that major version, as 16.0.4003.1, if it is given), and MainstreamEnd and ExtendedEnd as yyyy-MM-dd dates (the extended end not before the mainstream end): it is ignored.")
                 return
             }
-            [void]$result.Lifecycle.Add([PSCustomObject][ordered]@{ Id = $id; Product = 'WindowsServer'; Name = $name; WindowsBuild = [int]$build; MainstreamEnd = $main; ExtendedEnd = $ext; Source = (Get-Text -Object $entry -Name 'Source') })
+            $item = [ordered]@{ Id = $id; Product = $product; Name = $name }
+            if ($product -eq 'SqlServer') {
+                $item['SqlMajor'] = [int]$major
+                if ($cuStartText) { $item['CuStart'] = $cuStartText }
+            }
+            else { $item['WindowsBuild'] = [int]$build }
+            $item['MainstreamEnd'] = $main; $item['ExtendedEnd'] = $ext; $item['Source'] = (Get-Text -Object $entry -Name 'Source')
+            [void]$result.Lifecycle.Add([PSCustomObject]$item)
         }
 
         Read-Entries -List 'Advisories' -Read {
@@ -194,8 +246,14 @@
             # The file is read on every server by its name: it must be a plain file name, never a path
             $file = Get-Text -Object $entry -Name 'File'
             $fileValid = ($file.Length -eq 0) -or ($file -match '^[A-Za-z0-9_.\-]+\.dll$' -and $file -notmatch '\.\.')
-            if (-not $id -or $null -eq $severity -or $null -eq $product -or $null -eq $fixed -or -not $fileValid) {
-                [void]$messages.Add("$at needs an Id, a Severity ($($knownSeverities -join ', ')), a Product ($($advisoryProducts -join ', ')), Fixed, the fixed build of each line for that product (.NET Framework: the lines 4.8 and 4.8.1 and a build such as 4.8.4813.0; Windows Server: the Windows build as the key and <build>.<revision> such as 20348.5900; SharePoint: the line SE and a build such as 16.0.20326.20440), and a File that is the name of a DLL (System.Web.dll), not a path: it is ignored.")
+            # Assign the property itself: a function, or an if used as a value, hands back the only item of a list of one, and an update that fixes one CVE would be refused
+            $cvesRaw = $null
+            $cvesProperty = $entry.PSObject.Properties['Cves']
+            if ($null -ne $cvesProperty) { $cvesRaw = $cvesProperty.Value }
+            $cves = @($cvesRaw | Where-Object -FilterScript { $null -ne $_ })
+            $cvesValid = ($null -eq $cvesRaw) -or (($cvesRaw -is [System.Array] -or $cvesRaw -is [System.Collections.IList]) -and @($cves | Where-Object -FilterScript { $_ -isnot [System.String] -or $_.Trim() -notmatch '^CVE-[0-9]{4}-[0-9]{4,}$' }).Count -eq 0 -and $cves.Count -eq @($cvesRaw).Count)
+            if (-not $id -or $null -eq $severity -or $null -eq $product -or $null -eq $fixed -or -not $fileValid -or -not $cvesValid) {
+                [void]$messages.Add("$at needs an Id, a Severity ($($knownSeverities -join ', ')), a Product ($($advisoryProducts -join ', ')), Fixed, the fixed build of each line for that product (.NET Framework: the lines 4.8 and 4.8.1 and a build such as 4.8.4813.0; Windows Server: the Windows build as the key and <build>.<revision> such as 20348.5900; SharePoint: the line SE and a build such as 16.0.20326.20440; SQL Server: the line as 16.0 and, for each track, GDR and CU, a build of that major version such as 16.0.4335.5, the GDR build under the CU build), the Cves, if they are given, as a list of CVE numbers, and a File that is the name of a DLL (System.Web.dll), not a path: it is ignored.")
                 return
             }
             $kb = [ordered]@{}
@@ -212,7 +270,10 @@
                     $kb["$build"] = $byLine
                 }
             }
-            [void]$result.Advisories.Add([PSCustomObject][ordered]@{ Id = $id; Title = (Get-Text -Object $entry -Name 'Title'); Severity = $severity; Published = (ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'Published')); Product = $product; File = $file; Fixed = $fixed; Kb = $kb; Source = (Get-Text -Object $entry -Name 'Source') })
+            $advisory = [ordered]@{ Id = $id; Title = (Get-Text -Object $entry -Name 'Title'); Severity = $severity; Published = (ConvertTo-BaselineDate -Raw (Get-Raw -Object $entry -Name 'Published')); Product = $product; File = $file; Fixed = $fixed; Kb = $kb; Source = (Get-Text -Object $entry -Name 'Source') }
+            # The CVE that one update fixes (a SQL Server security update fixes many): they say what the update is about, the judge never asks for them
+            if ($cves.Count -gt 0) { $advisory['Cves'] = @($cves | ForEach-Object -Process { $_.Trim().ToUpperInvariant() } | Select-Object -Unique) }
+            [void]$result.Advisories.Add([PSCustomObject]$advisory)
         }
 
         Read-Entries -List 'SharePointBuilds' -Read {
@@ -237,8 +298,10 @@
             $product = @($minimumProducts | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Product') })[0]
             $minimum = ConvertTo-BaselineVersion -Raw (Get-Raw -Object $entry -Name 'Minimum')
             $severity = @(@('Critical', 'Warning') | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Severity') })[0]
-            if (-not $id -or $null -eq $product -or $null -eq $minimum -or $null -eq $severity) {
-                [void]$messages.Add("$at needs an Id, a Product ($($minimumProducts -join ', ')), a Minimum version (as 16.0.19127.20336) and a Severity (Critical or Warning): it is ignored.")
+            # SQL Server: a minimum is a build of one major version (it is only compared with the servers of that version)
+            $minimumValid = ($null -ne $minimum) -and (($product -ne 'SqlServer') -or (([System.Version]$minimum).Major -ge 1 -and ([System.Version]$minimum).Major -le 99 -and ([System.Version]$minimum).Minor -eq 0 -and ([System.Version]$minimum).Build -ge 0 -and ([System.Version]$minimum).Revision -ge 0))
+            if (-not $id -or $null -eq $product -or -not $minimumValid -or $null -eq $severity) {
+                [void]$messages.Add("$at needs an Id, a Product ($($minimumProducts -join ', ')), a Minimum version (as 16.0.19127.20336; for SQL Server a build of four components such as 13.0.6300.2) and a Severity (Critical or Warning): it is ignored.")
                 return
             }
             [void]$result.Minimums.Add([PSCustomObject][ordered]@{ Id = $id; Product = $product; Minimum = $minimum; Kb = (Get-Text -Object $entry -Name 'Kb'); Severity = $severity; Reason = (Get-Text -Object $entry -Name 'Reason'); Source = (Get-Text -Object $entry -Name 'Source') })
@@ -261,14 +324,22 @@
 
     # An entry of the site replaces the shipped entry that has the same key
     function Merge-Entries {
-        param($Target, $Source, [string]$Key, [string]$AlsoKey = '')
+        param($Target, $Source, [string]$Key, [string[]]$AlsoKey = @())
         foreach ($entry in @($Source)) {
-            # The judge looks a Windows build up by its build: an entry that has the same build replaces the shipped one whatever its Id
-            foreach ($same in @($Target | Where-Object -FilterScript { $_.$Key -ieq $entry.$Key -or ($AlsoKey -and $_.$AlsoKey -eq $entry.$AlsoKey) })) { $Target.Remove($same) }
+            # The judge looks a Windows build, or a major version of SQL Server, up by that key: an entry that has the same one replaces the shipped one whatever
+            # its Id. An entry that has no such key (a SQL Server entry has no Windows build) never matches another one that has none
+            foreach ($same in @($Target | Where-Object -FilterScript {
+                        $candidate = $_
+                        if ($candidate.$Key -ieq $entry.$Key) { return $true }
+                        foreach ($other in $AlsoKey) {
+                            if ($null -ne $entry.PSObject.Properties[$other] -and $null -ne $candidate.PSObject.Properties[$other] -and $candidate.$other -eq $entry.$other) { return $true }
+                        }
+                        return $false
+                    })) { $Target.Remove($same) }
             [void]$Target.Add($entry)
         }
     }
-    Merge-Entries -Target $lifecycle -Source $shipped.Lifecycle -Key 'Id' -AlsoKey 'WindowsBuild'
+    Merge-Entries -Target $lifecycle -Source $shipped.Lifecycle -Key 'Id' -AlsoKey @('WindowsBuild', 'SqlMajor')
     Merge-Entries -Target $advisories -Source $shipped.Advisories -Key 'Id'
     Merge-Entries -Target $builds -Source $shipped.SharePointBuilds -Key 'Version'
     Merge-Entries -Target $minimums -Source $shipped.Minimums -Key 'Id'
@@ -278,7 +349,7 @@
         $custom = Read-BaselineFile -Path $customPath -Label $CustomFileName
         if ($custom.Error) { [void]$messages.Add("$($custom.Error): the file is ignored.") }
         else {
-            Merge-Entries -Target $lifecycle -Source $custom.Lifecycle -Key 'Id' -AlsoKey 'WindowsBuild'
+            Merge-Entries -Target $lifecycle -Source $custom.Lifecycle -Key 'Id' -AlsoKey @('WindowsBuild', 'SqlMajor')
             Merge-Entries -Target $advisories -Source $custom.Advisories -Key 'Id'
             Merge-Entries -Target $builds -Source $custom.SharePointBuilds -Key 'Version'
             Merge-Entries -Target $minimums -Source $custom.Minimums -Key 'Id'
