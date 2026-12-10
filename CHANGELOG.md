@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Applications in the version baseline: declare the ones that you want judged (Notepad++, SQL Server Management Studio, Visual Studio Code, a backup agent) in the data file, with no release of SPSWeather.**
+  A new product used to need code in five places, so a site could not add the application it cares about and had to wait for a release. A site now declares it in the new optional list `Products` of
+  `VersionBaseline.custom.json` (or of the shipped file): a `Key`, a `Name` (the text of the `Product` column, which an exception names) and a `Detect`, how the program is recognised among the programs
+  of a server (`Type` `UninstallEntry`, and a `DisplayName` that is a **regular expression that starts with `^`**, matched without regard to case). `Minimums` and `Advisories` then accept that `Key` as their
+  `Product`, with the same checks and severities as the other products and **no new check name**: `BelowMinimum`, `AdvisoryNotFixed`, `Verified`, `NotChecked` and `NotInBaseline`. The `Fixed` table of a
+  CVE of an application gives the fixed version for the **major version** of the installed version (`"20": "20.2.30.0"`), or `All`; the major version that is listed wins over `All`, and a major version
+  that is not listed, with no `All`, is a `NotInBaseline` row, never a clean result. An application that is **not installed says nothing**, and the highest version of the entries that match is the one
+  that is judged, by version and not by text. The collector reads the **list of the programs once** for each server, only when a file declares an application, and only the name and the version of each
+  program leave the server: **the data file is never sent to a server**, the script that runs there stays fixed, and the match is done by SPSWeather, where it is tested. The file is edited by a site, so
+  an entry that is not valid is ignored with a message and never discards the file (a key or a name that is the one of a product that SPSWeather judges by itself, a pattern that is not anchored, that has no
+  letter or digit, that is not valid or that is longer than 200 characters), a pattern that takes **more than one second** to match is stopped and gives a `NotChecked` row, and an entry that names an
+  application that no file declares is ignored. The two files merge by `Key`, and `SchemaVersion` stays `1`: an older SPSWeather ignores the list `Products`, and ignores with a message the entries that name an application. The
+  rows of every application are in **one new section**, *Versions - Applications* (fr-FR *Versions - Applications*), told apart by the `Product` column, so that the dashboard, the email, the cockpit
+  (identity: server, check, product and target) and the area map do not change for each application; a row whose product is none of the others goes to it, and a row with no product still goes to
+  *Versions - Baseline and checks not done*. An exception can name an application by its name or its key, `Get-SPSWeatherVersionBaselineSetting` has a `-ConfigFolder` (and a `-DeclaredProduct`) for it,
+  and `Test-SPSWeatherReadiness.ps1` says how many applications the files declare and gives a `[WARN]` for each entry that is ignored. A program installed for one user, or with no entry in the uninstall
+  registry, is not seen: the wiki says so. New wiki section *Adding an application to the baseline* of the page *Version baseline*, and *Adding a product* now says that an application is not code (#176).
+
 - **Web applications: check the settings of each web application against what Microsoft documents.** SPSWeather looked at the farm, the servers, IIS, SQL, search and the limits, but not at what an
   administrator changed on a web application: settings that are easy to change, hard to notice afterwards, and that explain problems that nothing else in the report explains (a list view that stops
   working at 5,000 items, *Access Denied* on a publishing site). SPSWeather now reads, **read-only** and once for the farm (Central Administration included), the list view threshold and its warning
