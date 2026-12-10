@@ -60,7 +60,7 @@ Describe 'Dashboard with Kerberos SPN rows' {
     It 'shows the area and the section with their names, and the rows' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @(New-SpnRow))
         $html | Should -Match 'Kerberos - SPNs of the web applications'
-        $html | Should -Match '<h4>Kerberos</h4>'
+        $html | Should -Match '<h4>Web applications</h4>'
         $html | Should -Match 'Intranet'
         $html | Should -Match 'SpnOnOtherAccount'
         $html | Should -Match 'HTTP/portal\.contoso\.com'
@@ -86,7 +86,7 @@ Describe 'Dashboard with Kerberos SPN rows' {
         $quiet = Get-DashboardHtml -Report (New-ReportWith -Rows @())
         $absent = Get-DashboardHtml -Report (New-ReportWith -Rows $null)
         $quiet | Should -Not -Match 'SPNs of the web applications'
-        $quiet | Should -Not -Match '<h4>Kerberos</h4>'
+        $quiet | Should -Not -Match '<h4>Web applications</h4>'
         $quiet.Length | Should -Be $absent.Length
     }
 
@@ -102,7 +102,7 @@ Describe 'Dashboard with Kerberos SPN rows' {
 Describe 'Short alert email with Kerberos SPN rows' {
     It 'lists the row among the alerts, under its own area, with the web application, the SPN, the check and what it reports' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @(New-SpnRow)) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match '&#128273; Kerberos &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '&#128273; Web applications &nbsp;&middot;&nbsp; 1 item'
         $html | Should -Match '<b>Intranet / HTTP/portal\.contoso\.com / SpnOnOtherAccount</b>'
         $html | Should -Match 'registered on svcother'
     }
@@ -215,7 +215,7 @@ Describe 'Texts of the Kerberos SPN check' {
         InModuleScope SPSWeather.Common {
             $en = Get-SPSWeatherResource -Language 'en-US'
             $fr = Get-SPSWeatherResource -Language 'fr-FR'
-            foreach ($key in 'Area_Kerberos', 'Section_KerberosSpnStatus') {
+            foreach ($key in 'Area_WebApplications', 'Section_KerberosSpnStatus') {
                 $en[$key] | Should -Not -BeNullOrEmpty
                 $fr[$key] | Should -Not -BeNullOrEmpty
             }
