@@ -276,3 +276,139 @@ Describe 'Get-SPSWeatherVersionBaselineSetting: what is not a setting' {
         @($setting.Exceptions).Count | Should -Be 1
     }
 }
+
+Describe 'Get-SPSWeatherVersionBaselineSetting: an application that the baseline file declares' {
+    BeforeAll {
+        $script:apps = @([PSCustomObject]@{ Key = 'NotepadPlusPlus'; Name = 'Notepad++'; Detect = [PSCustomObject]@{ Type = 'UninstallEntry'; DisplayName = '^Notepad\+\+' } })
+        function script:New-ConfigFolder {
+            param($Products = $null, [string]$Raw = '')
+            $path = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path $path
+            $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+            Copy-Item -LiteralPath (Join-Path -Path $repoRoot -ChildPath 'src/Config/VersionBaseline.json') -Destination $path
+            if ($null -ne $Products) {
+                $doc = [ordered]@{ SchemaVersion = 1; UpdatedOn = '2026-12-09'; Products = @($Products) }
+                [System.IO.File]::WriteAllText((Join-Path -Path $path -ChildPath 'VersionBaseline.custom.json'), ($doc | ConvertTo-Json -Depth 6), (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false))
+            }
+            if ($Raw) { [System.IO.File]::WriteAllText((Join-Path -Path $path -ChildPath 'VersionBaseline.custom.json'), $Raw, (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false)) }
+            $path
+        }
+        function script:Get-ExceptionConfig { param([string]$Product) @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'BelowMinimum'; Product = $Product; Reason = 'pinned' }) } } }
+    }
+
+    It 'lets an exception name an application by its name or by its key, and gives it the name (<Value>)' -ForEach @(
+        @{ Value = 'Notepad++' }, @{ Value = 'notepad++' }, @{ Value = 'NotepadPlusPlus' }, @{ Value = 'NOTEPADPLUSPLUS' }
+    ) {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product $Value) -DeclaredProduct $script:apps
+        @($setting.Messages).Count | Should -Be 0
+        @($setting.Exceptions).Count | Should -Be 1
+        $setting.Exceptions[0].Product | Should -Be 'Notepad++'
+    }
+
+    It 'ignores an exception whose Product is the key of one application and the name of another, instead of choosing the first, and says which' {
+        $declared = @([PSCustomObject]@{ Key = 'Npp'; Name = 'Editor' }, [PSCustomObject]@{ Key = 'Editor'; Name = 'Other app' })
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'editor') -DeclaredProduct $declared
+        @($setting.Exceptions).Count | Should -Be 0
+        @($setting.Messages).Count | Should -Be 1
+        $setting.Messages[0] | Should -Match "Product 'editor' is the key or the name of more than one product \(Editor \(Npp\), Other app \(Editor\)\)"
+        $setting.Messages[0] | Should -Match 'the exception is ignored'
+    }
+
+    It 'still resolves a product that its key and its name both name, and an exception that names the other application unambiguously' {
+        $declared = @([PSCustomObject]@{ Key = 'Npp'; Name = 'Editor' }, [PSCustomObject]@{ Key = 'Editor'; Name = 'Other app' })
+        foreach ($case in @(@{ Value = 'Npp'; Name = 'Editor' }, @{ Value = 'Other app'; Name = 'Other app' })) {
+            $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product $case.Value) -DeclaredProduct $declared
+            @($setting.Messages).Count | Should -Be 0
+            $setting.Exceptions[0].Product | Should -Be $case.Name
+        }
+        $same = @([PSCustomObject]@{ Key = 'Same'; Name = 'Same' })
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'same') -DeclaredProduct $same
+        @($setting.Messages).Count | Should -Be 0
+        @($setting.Exceptions).Count | Should -Be 1
+    }
+
+    It 'does not know the application without it, and says which products are known (<Name>)' -ForEach @(
+        @{ Name = 'no declared product'; Arguments = @{} }
+        @{ Name = 'an empty list'; Arguments = @{ DeclaredProduct = @() } }
+        @{ Name = 'null'; Arguments = @{ DeclaredProduct = $null } }
+    ) {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'Notepad++') @Arguments
+        @($setting.Exceptions).Count | Should -Be 0
+        $setting.Messages[0] | Should -Match 'Product must be one of Windows Server, \.NET Framework, SharePoint Server, Workflow Manager client, SQL Server \(got ''Notepad\+\+''\)'
+    }
+
+    It 'lists the applications among the products that an exception can name, when the product is not one of them' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'Excel') -DeclaredProduct $script:apps
+        $setting.Messages[0] | Should -Match 'SQL Server, Notepad\+\+ \(got ''Excel''\)'
+    }
+
+    It 'still gives the products that SPSWeather judges by itself their own name, with an application declared' {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'sqlserver') -DeclaredProduct $script:apps
+        @($setting.Messages).Count | Should -Be 0
+        $setting.Exceptions[0].Product | Should -Be 'SQL Server'
+    }
+
+    It 'ignores a declared product that is not usable, and does not fail (<Name>)' -ForEach @(
+        @{ Name = 'a null'; Declared = @($null) }
+        @{ Name = 'no name'; Declared = @([PSCustomObject]@{ Key = 'A' }) }
+        @{ Name = 'no key'; Declared = @([PSCustomObject]@{ Name = 'A' }) }
+        @{ Name = 'a name that is empty'; Declared = @([PSCustomObject]@{ Key = 'A'; Name = ' ' }) }
+        @{ Name = 'a key that is only spaces'; Declared = @([PSCustomObject]@{ Key = '   '; Name = 'A' }) }
+        @{ Name = 'text'; Declared = @('Notepad++') }
+    ) {
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'A') -DeclaredProduct $Declared
+        @($setting.Exceptions).Count | Should -Be 0
+        $setting.Messages[0] | Should -Match 'Product must be one of'
+    }
+
+    It 'gives a declared product the name and the key without the spaces around them, so that the exception of the file matches it' {
+        $declared = @([PSCustomObject]@{ Key = ' NotepadPlusPlus '; Name = '  Notepad++ ' })
+        foreach ($value in 'Notepad++', 'NotepadPlusPlus') {
+            $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product $value) -DeclaredProduct $declared
+            @($setting.Messages).Count | Should -Be 0
+            $setting.Exceptions[0].Product | Should -Be 'Notepad++'
+        }
+    }
+
+    It 'reads the applications that the files of a folder declare, and lets an exception name one' {
+        $folder = New-ConfigFolder -Products @([ordered]@{ Key = 'NotepadPlusPlus'; Name = 'Notepad++'; Detect = [ordered]@{ Type = 'UninstallEntry'; DisplayName = '^Notepad\+\+' } })
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'Notepad++') -ConfigFolder $folder
+        @($setting.Messages).Count | Should -Be 0
+        $setting.Exceptions[0].Product | Should -Be 'Notepad++'
+    }
+
+    It 'says nothing about what is wrong with the files: only the names are used, and what is wrong is said when the versions are checked (<Name>)' -ForEach @(
+        @{ Name = 'an entry that is not valid'; Raw = '{ "SchemaVersion": 1, "UpdatedOn": "2026-12-09", "Products": [ { "Key": "A b" } ] }' }
+        @{ Name = 'a file that is not JSON'; Raw = '{ not json' }
+    ) {
+        $folder = New-ConfigFolder -Raw $Raw
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Disabled = @('BaselineStale') } } -ConfigFolder $folder
+        @($setting.Messages).Count | Should -Be 0
+        @($setting.Disabled) | Should -Be @('BaselineStale')
+    }
+
+    It 'knows no application, and does not fail, for a folder that does not exist or has no baseline file' {
+        $missing = Join-Path -Path $TestDrive -ChildPath 'nothing-here'
+        $empty = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $empty
+        foreach ($folder in $missing, $empty, '', $null) {
+            $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'Notepad++') -ConfigFolder $folder
+            @($setting.Exceptions).Count | Should -Be 0
+            $setting.Messages[0] | Should -Match 'Product must be one of'
+        }
+    }
+
+    It 'takes the applications that it is given, and does not read the folder, when it is given some (even none)' {
+        $folder = New-ConfigFolder -Products @([ordered]@{ Key = 'NotepadPlusPlus'; Name = 'Notepad++'; Detect = [ordered]@{ Type = 'UninstallEntry'; DisplayName = '^Notepad\+\+' } })
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'Notepad++') -DeclaredProduct @() -ConfigFolder $folder
+        @($setting.Exceptions).Count | Should -Be 0
+    }
+
+    It 'gives the same settings, apart from the exceptions that name an application, with or without a folder' {
+        $config = @{ VersionBaseline = @{ Disabled = @('NotInBaseline'); WarnBeforeEndDays = 30; MinSeverity = 'Important' } }
+        $folder = New-ConfigFolder -Products @([ordered]@{ Key = 'NotepadPlusPlus'; Name = 'Notepad++'; Detect = [ordered]@{ Type = 'UninstallEntry'; DisplayName = '^Notepad\+\+' } })
+        $without = Get-SPSWeatherVersionBaselineSetting -Config $config
+        $with = Get-SPSWeatherVersionBaselineSetting -Config $config -ConfigFolder $folder
+        ($with | ConvertTo-Json -Depth 6) | Should -Be ($without | ConvertTo-Json -Depth 6)
+    }
+}

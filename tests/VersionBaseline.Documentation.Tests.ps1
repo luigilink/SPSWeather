@@ -243,7 +243,9 @@ Describe 'Documentation of the version baseline file' {
             $match = [regex]::Match($wiki, '(?s)### ' + $list + '\r?\n.*?```json\r?\n(?<json>.*?)\r?\n```')
             $script:examples[$list] = $match.Groups['json'].Value
         }
-        $script:customExamples = @([regex]::Matches($wiki, '(?s)```json\r?\n(?<json>\{\s*"SchemaVersion".*?)\r?\n```') | ForEach-Object { $_.Groups['json'].Value })
+        # The examples of the day-to-day section: the examples for an application are checked with their own section (VersionBaseline.Applications.Documentation.Tests.ps1)
+        $dayToDay = [regex]::Match($wiki, '(?s)## Adding a CVE, a Public Update or a SQL Server update day to day(?<body>.*?)\r?\n## ').Groups['body'].Value
+        $script:customExamples = @([regex]::Matches($dayToDay, '(?s)```json\r?\n(?<json>\{\s*"SchemaVersion".*?)\r?\n```') | ForEach-Object { $_.Groups['json'].Value })
     }
 
     It 'has a shipped file that the loader reads without an error and without a message' {
@@ -492,12 +494,12 @@ Describe 'Documentation of the rules of the version baseline' {
     }
 
     Context 'the causes of NotInBaseline' {
-        It 'lists in the wiki the seven causes, with the product and the target that the judge gives' {
+        It 'lists in the wiki the eight causes, with the product and the target that the judge gives' {
             $section = [regex]::Match($wiki, '(?s)### Why a row says NotInBaseline\r?\n(?<body>.*?)\r?\n## ').Groups['body'].Value
             $section | Should -Not -BeNullOrEmpty
             $rows = @([regex]::Matches($section, '(?m)^\| (?<cause>[^|]+) \| `(?<product>[^`]+)` \| `(?<target>[^`]+)` \|') | Where-Object { $_.Groups['cause'].Value -notmatch '^Cause' })
-            $rows.Count | Should -Be 7
-            $flat | Should -Match 'It has seven causes'
+            $rows.Count | Should -Be 8
+            $flat | Should -Match 'It has eight causes'
             $judged = @{}
             $judged['build 30000'] = Get-Rows -Baseline $baseline -Fact (New-Fact -OsBuild 30000)
             $judged['.NET Framework older than 4.8'] = Get-Rows -Baseline $baseline -Fact (New-Fact -DotNetRelease 461814 -DotNetFiles @())
@@ -512,6 +514,14 @@ Describe 'Documentation of the rules of the version baseline' {
             $swapped = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = $baseline.Lifecycle; SharePointBuilds = $baseline.SharePointBuilds; Minimums = $baseline.Minimums
                 Advisories = @($baseline.Advisories | ForEach-Object { if ($_.Id -eq 'SQL2022-2026-12') { $copy = $_ | Select-Object -Property *; $copy.Fixed = [ordered]@{ '16.0' = [ordered]@{ GDR = '16.0.4400.1'; CU = '16.0.4335.5' } }; $copy } else { $_ } }) }
             $judged['SQL2022-2026-12'] = Get-Rows -Baseline $swapped -Fact @() -Setting $important -SqlFact (New-SqlFact -Version '16.0.1000.6')
+            # The cause of an application (#176): the major version of the installed version is not in the Fixed table of a CVE, and there is no All
+            $application = [PSCustomObject]@{ Key = 'NotepadPlusPlus'; Name = 'Notepad++'; Detect = [PSCustomObject]@{ Type = 'UninstallEntry'; DisplayName = '^Notepad\+\+' } }
+            $applicationAdvisory = [PSCustomObject]@{ Id = 'CVE-2026-0001'; Title = ''; Severity = 'Critical'; Published = [datetime]'2026-12-08'; Product = 'NotepadPlusPlus'; File = ''; Fixed = [ordered]@{ '8' = '8.7.0' }; Kb = [ordered]@{}; Source = '' }
+            $withApplication = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = $baseline.Lifecycle; Advisories = @($applicationAdvisory); SharePointBuilds = $baseline.SharePointBuilds; Minimums = @(); Products = @($application) }
+            $installed = New-Fact
+            $installed | Add-Member -MemberType NoteProperty -Name ProgramsState -Value 'Read'
+            $installed | Add-Member -MemberType NoteProperty -Name Programs -Value @([PSCustomObject]@{ Name = 'Notepad++ (64-bit x64)'; Version = '7.9.5' })
+            $judged['CVE-2026-0001'] = Get-Rows -Baseline $withApplication -Fact $installed
             foreach ($row in $rows) {
                 $target = $row.Groups['target'].Value
                 $judged.ContainsKey($target) | Should -BeTrue
@@ -532,7 +542,7 @@ Describe 'Documentation of the rules of the version baseline' {
             $flat | Should -Match 'at least one \.NET Framework CVE is judged \(`MinSeverity`\)'
         }
 
-        It 'is turned off by Disabled for the seven causes, and hidden by an exception that names its target, as the wiki says' {
+        It 'is turned off by Disabled for the causes, and hidden by an exception that names its target, as the wiki says' {
             $facts = @((New-Fact -OsBuild 30000 -DotNetRelease 461814 -DotNetFiles @()))
             $empty = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = $baseline.Lifecycle; Advisories = $baseline.Advisories; SharePointBuilds = @(); Minimums = $baseline.Minimums }
             @(Get-Rows -Baseline $empty -Fact $facts[0] | Where-Object { $_.Check -eq 'NotInBaseline' }).Count | Should -Be 3
@@ -548,7 +558,7 @@ Describe 'Documentation of the rules of the version baseline' {
             @(Get-Rows -Baseline $baseline -Fact $lateFact -Now $late -Setting $off | Where-Object { $_.Check -eq 'NotInBaseline' }).Count | Should -Be 0
             $byBuild = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'NotInBaseline'; Target = '16.0.20500.20000' }) } }
             @(Get-Rows -Baseline $baseline -Fact $lateFact -Now $late -Setting $byBuild | Where-Object { $_.Check -eq 'NotInBaseline' }).Count | Should -Be 0
-            $flat | Should -Match '`NotInBaseline` in `Disabled` turns the seven causes off'
+            $flat | Should -Match '`NotInBaseline` in `Disabled` turns the eight causes off'
         }
     }
 
@@ -1087,20 +1097,23 @@ Describe 'Documentation of the sections of the version baseline' {
             $flat | Should -Match 'A section that has no row is not shown, and the area is absent when none of its sections has a row'
         }
 
-        It 'puts the last section, about no product, in the wiki as the place of the baseline, of the list of the servers, of a server that cannot be read and of a product that has no section' {
+        It 'puts the last section, about no product, in the wiki as the place of the baseline, of the list of the servers, of a server that cannot be read and of a row that has no product, and a product that SPSWeather does not judge by itself in the section of the applications' {
             $products[-1].Key | Should -Be 'Versions'
             $productRows[-1].Groups['product'].Value | Should -Be 'Versions'
             $flat | Should -Match 'The last one holds what is \*\*about no product\*\*: the baseline file \(`BaselineStale`, and a baseline that cannot be read\)'
             $flat | Should -Match 'the list of the servers of the farm that cannot be read \(product `Versions`, no server\), and a server whose versions cannot be read at all \(`NotChecked`, product `Versions`\)'
-            $flat | Should -Match 'the rows of a \*\*product that has no section yet\*\*, so that nothing is ever lost'
+            $flat | Should -Match 'A row with \*\*no product\*\* is there too, so that nothing is ever lost'
+            $flat | Should -Match 'The rows about the applications that a baseline file declares, \*\*one section for all of them\*\*'
             $rows = @(
                 (New-VersionRow -Product 'Versions' -Check 'BaselineStale' -Server '' -Target 'VersionBaseline.json' -IsInfo $false)
                 (New-VersionRow -Product 'Versions' -Check 'NotChecked' -Server 'APP2' -IsInfo $false)
+                (New-VersionRow -Product '' -Check 'BelowMinimum' -Server 'APP1' -IsInfo $false)
                 (New-VersionRow -Product 'Notepad++' -Check 'BelowMinimum' -Server 'APP1' -IsInfo $false)
             )
             $sections = Get-SPSVersionBaselineSection -Row $rows
             @($sections['VersionBaselineStatus']).Count | Should -Be 3
-            @($sections.Keys | Where-Object { $_ -ne 'VersionBaselineStatus' } | ForEach-Object { @($sections[$_]).Count } | Where-Object { $_ -gt 0 }).Count | Should -Be 0
+            @($sections['VersionApplicationStatus']).Count | Should -Be 1
+            @($sections.Keys | Where-Object { $_ -notin 'VersionBaselineStatus', 'VersionApplicationStatus' } | ForEach-Object { @($sections[$_]).Count } | Where-Object { $_ -gt 0 }).Count | Should -Be 0
         }
 
         It 'gives the titles of the old .NET table, in both languages, in the wiki and in the change log' {
@@ -1295,7 +1308,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $name = [regex]::Match($wiki, 'the item is named `(?<name>[^`]+)`').Groups['name'].Value
             $name | Should -Be 'APP1 / AdvisoryNotFixed / CVE-2026-142748'
             ($changeLog -replace '\s+', ' ') | Should -Match ([regex]::Escape('`' + $name + '`'))
-            foreach ($product in $products | Where-Object { $_.Key -ne 'Versions' }) {
+            foreach ($product in $products | Where-Object { $_.Key -notin 'Versions', 'Applications' }) {
                 $row = New-VersionRow -Product $product.Name -Check 'AdvisoryNotFixed' -Server 'APP1' -Target 'CVE-2026-142748' -IsInfo $false -Detail 'd' -Recommendation 'r'
                 $identity = InModuleScope SPSWeather.Common -Parameters @{ R = $row; S = $product.Section } { param($R, $S) Get-SPSWeatherItemIdentity -Section $S -Row $R }
                 $identity.Name | Should -Be $name -Because $product.Section
@@ -1304,6 +1317,12 @@ Describe 'Documentation of the sections of the version baseline' {
             $last = New-VersionRow -Product 'Versions' -Check 'BaselineStale' -Server '' -Target 'VersionBaseline.json' -IsInfo $false -Detail 'd' -Recommendation 'r'
             $identity = InModuleScope SPSWeather.Common -Parameters @{ R = $last; S = $products[-1].Section } { param($R, $S) Get-SPSWeatherItemIdentity -Section $S -Row $R }
             $identity.Name | Should -Be 'BaselineStale / Versions / VersionBaseline.json'
+            # The section of the applications holds every application: the product is part of the identity there, and two applications never share an item
+            $application = New-VersionRow -Product 'Notepad++' -Check 'BelowMinimum' -Server 'WFE1' -Target 'NPP-min' -IsInfo $true -Detail 'd' -Recommendation 'r'
+            $identity = InModuleScope SPSWeather.Common -Parameters @{ R = $application; S = 'VersionApplicationStatus' } { param($R, $S) Get-SPSWeatherItemIdentity -Section $S -Row $R }
+            $identity.Name | Should -Be 'WFE1 / BelowMinimum / Notepad++ / NPP-min'
+            ($identity.Id -split '\|').Count | Should -Be 5
+            $flat | Should -Match ([regex]::Escape('the item is named `' + $identity.Name + '`'))
             $flat | Should -Match 'In \*Versions - Baseline and checks not done\* it is the \*\*server, the check, the product and the target\*\*'
             $flat | Should -Match 'In the five sections of a product the product is the section, so the identity is the \*\*server, the check and the target\*\*'
         }
@@ -1351,7 +1370,7 @@ Describe 'Documentation of the sections of the version baseline' {
             @($products[0].PSObject.Properties.Name) | Should -Be @('Key', 'Name', 'Section')
             foreach ($name in 'Key', 'Name', 'Section') { $addingFlat | Should -Match ('`' + $name + '`') }
             $products[-1].Key | Should -Be 'Versions'
-            $addingFlat | Should -Match 'before `Versions`, which stays the last one'
+            $addingFlat | Should -Match 'before `Applications` and `Versions`, which stay the last ones'
             $addingFlat | Should -Match 'The last entry, `Versions`, is what is about no product, and the fallback'
         }
 
@@ -1387,9 +1406,9 @@ Describe 'Documentation of the sections of the version baseline' {
             $addingFlat | Should -Match 'a `Name` \(the text of the `Product` column, which an exception names\)'
         }
 
-        It 'says that SQL Server is a product of the registry since 3.10.0 and that applications come after it, and promises no other date' {
+        It 'says that SQL Server is a product of the registry since 3.10.0, that an application is not code any more, and promises no other date' {
             $addingFlat | Should -Match '\*\*SQL Server\*\* is a product of the registry since \*\*3\.10\.0\*\*'
-            $addingFlat | Should -Match '\*\*applications\*\* such as Notepad\+\+, SQL Server Management Studio or Visual Studio Code come after it'
+            $addingFlat | Should -Match '\*\*An application\*\* such as Notepad\+\+, SQL Server Management Studio or Visual Studio Code is \*\*not code any more\*\*'
             $addingFlat | Should -Match 'No date is promised beyond that'
             @([regex]::Matches($adding, '\b\d+\.\d+\.\d+\b') | ForEach-Object { $_.Value } | Select-Object -Unique) | Should -Be @('3.10.0')
             $adding | Should -Not -Match '\b(19|20)\d\d\b'
@@ -1408,7 +1427,9 @@ Describe 'Documentation of the sections of the version baseline' {
             $total = 0
             foreach ($key in $sections.Keys) { $total += @($sections[$key]).Count }
             $total | Should -Be $rows.Count
-            @($sections[$products[-1].Section]).Count | Should -Be 3
+            # The product Versions is the last section; Notepad++ and SQL Server Management Studio are applications of the baseline file, in the section of the applications
+            @($sections[$products[-1].Section]).Count | Should -Be 1
+            @($sections['VersionApplicationStatus']).Count | Should -Be 3
         }
     }
 
@@ -1440,7 +1461,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $entry | Should -Match '\(#172\)\.$'
             $entry | Should -Match 'with \*\*one section for each product\*\*'
             # The entry of 3.9.0 says the sections that 3.9.0 shipped; the SQL Server section is the entry of 3.10.0 (below)
-            foreach ($product in $products | Where-Object { $_.Key -ne 'SqlServer' }) { $entry | Should -Match ([regex]::Escape($texts['en-US']["Section_$($product.Section)"])) }
+            foreach ($product in $products | Where-Object { $_.Key -notin 'SqlServer', 'Applications' }) { $entry | Should -Match ([regex]::Escape($texts['en-US']["Section_$($product.Section)"])) }
             $entry | Should -Match ([regex]::Escape($texts['fr-FR']['Section_VersionBaselineStatus']))
             $entry | Should -Match 'and any product that has no section yet, so that no row is ever lost'
             $entry | Should -Match ([regex]::Escape('The rows of the *.NET Framework* section say the installed .NET version'))

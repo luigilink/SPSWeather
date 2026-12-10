@@ -24,7 +24,15 @@
         build is <build>.<revision> (not the 10.0.<build>.<revision> of the update guide), SharePoint has the line SE and a build of 16.0.
         A custom entry that would replace a shipped one with a line that never matches is thus refused, instead of switching a check off.
 
-        Returns Baseline (UpdatedOn, Lifecycle, Advisories, SharePointBuilds, Minimums; $null with an Error), Error and Messages.
+        An application that SPSWeather does not know is declared in the list Products, in either file: a Key (a plain identifier), a Name (the
+        text of the Product column, which an exception names) and Detect, how it is recognised among the programs installed on a server
+        (Type UninstallEntry, and DisplayName, a regular expression that starts with ^). Minimums and Advisories then accept its Key as their
+        Product. The Fixed table of an advisory of an application has, for each line, the major version of the installed version, or All for the
+        versions whose major version is not listed. A site thus adds an application with no release of SPSWeather. A declared application never
+        takes the key or the name of a product that SPSWeather already judges, and an entry that names an application that neither its own file
+        nor the shipped file declares is ignored with a message. The entries of a file that cannot be used are ignored whatever the others hold.
+
+        Returns Baseline (UpdatedOn, Lifecycle, Advisories, SharePointBuilds, Minimums, Products; $null with an Error), Error and Messages.
 
         .PARAMETER ConfigFolder
         The folder that holds the baseline files (the Config folder of SPSWeather).
@@ -60,6 +68,9 @@
     $advisoryProducts = @('WindowsServer', 'DotNetFramework', 'SharePointServer', 'SqlServer')
     $minimumProducts = @('WorkflowManagerClient', 'SqlServer')
     $lifecycleProducts = @('WindowsServer', 'SqlServer')
+    # What a declared application can not take: the key or the name of a product that SPSWeather judges by itself, and the section of the applications
+    $judgedProducts = @(Get-SPSVersionBaselineProduct)
+    $detectTypes = @('UninstallEntry')
     # The two servicing tracks of a SQL Server build: GDR (the security fixes on the RTM base) and CU (the cumulative updates, with their own security fixes)
     $sqlTracks = @('GDR', 'CU')
     $messages = New-Object -TypeName System.Collections.ArrayList
@@ -112,7 +123,7 @@
 
     # One file, parsed and checked: the entries that are valid, and what is wrong with the others
     function Read-BaselineFile {
-        param([string]$Path, [string]$Label)
+        param([string]$Path, [string]$Label, [object[]]$KnownProducts = @())
         $parsed = $null
         try {
             $text = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
@@ -128,7 +139,10 @@
             return [PSCustomObject]@{ Error = "$Label has a SchemaVersion that this version of SPSWeather does not know (it reads $supportedSchema)" }
         }
 
-        $result = [ordered]@{ Error = ''; UpdatedOn = $null; Lifecycle = (New-Object -TypeName System.Collections.ArrayList); Advisories = (New-Object -TypeName System.Collections.ArrayList); SharePointBuilds = (New-Object -TypeName System.Collections.ArrayList); Minimums = (New-Object -TypeName System.Collections.ArrayList) }
+        $result = [ordered]@{ Error = ''; UpdatedOn = $null; Lifecycle = (New-Object -TypeName System.Collections.ArrayList); Advisories = (New-Object -TypeName System.Collections.ArrayList); SharePointBuilds = (New-Object -TypeName System.Collections.ArrayList); Minimums = (New-Object -TypeName System.Collections.ArrayList); Products = (New-Object -TypeName System.Collections.ArrayList) }
+        # The applications that an entry can name: the ones that the files read before this one declare, then the ones that this file declares
+        $declaredProducts = New-Object -TypeName System.Collections.ArrayList
+        foreach ($knownProduct in $KnownProducts) { [void]$declaredProducts.Add([PSCustomObject]@{ Key = "$($knownProduct.Key)"; Name = "$($knownProduct.Name)" }) }
         $result.UpdatedOn = ConvertTo-BaselineDate -Raw (Get-Raw -Object $parsed -Name 'UpdatedOn')
         if ($null -eq $result.UpdatedOn) { [void]$messages.Add("$Label has no valid UpdatedOn (yyyy-MM-dd): it is read as not updated.") }
 
@@ -185,10 +199,37 @@
             }
             return $fixed
         }
+        # The fixed version of an application: for each line, the major version of the installed version (20), or All for the versions whose major
+        # version is not listed. A major version that is not the one of its own version would never be asked for, and so would switch the CVE off
+        function Get-ApplicationFixedTable {
+            param($Raw)
+            $table = ConvertTo-LineMap -Raw $Raw
+            if ($null -eq $table -or $table.Count -eq 0) { return $null }
+            $fixed = [ordered]@{}
+            foreach ($line in $table.Keys) {
+                $text = ConvertTo-BaselineVersion -Raw $table[$line]
+                if ($null -eq $text) { return $null }
+                $version = [System.Version]$text
+                if ("$line" -ieq 'All') { $name = 'All' }
+                elseif ("$line" -match '^[0-9]{1,9}$' -and $version.Major -eq [int]"$line") { $name = "$([int]"$line")" }
+                else { return $null }
+                if ($fixed.Contains($name)) { return $null }
+                $fixed[$name] = $text
+            }
+            return $fixed
+        }
+        # The product that an entry names: one that SPSWeather judges by itself, or an application that this file, or the shipped file, declares
+        function Resolve-EntryProduct {
+            param([string]$Text, [string[]]$Judged)
+            $found = @($Judged | Where-Object -FilterScript { $_ -ieq $Text })[0]
+            if ($null -ne $found) { return $found }
+            return @($declaredProducts | ForEach-Object -Process { $_.Key } | Where-Object -FilterScript { $_ -ieq $Text })[0]
+        }
         # The fixed build of each line, checked for the product: a line that the judge never asks for would switch the CVE off without a word
         function Get-FixedTable {
             param($Raw, [string]$Product)
             if ($Product -eq 'SqlServer') { return (Get-SqlFixedTable -Raw $Raw) }
+            if (@('WindowsServer', 'DotNetFramework', 'SharePointServer') -notcontains $Product) { return (Get-ApplicationFixedTable -Raw $Raw) }
             $table = ConvertTo-LineMap -Raw $Raw
             if ($null -eq $table -or $table.Count -eq 0) { return $null }
             $fixed = [ordered]@{}
@@ -204,6 +245,33 @@
                 $fixed[$line] = $text
             }
             return $fixed
+        }
+
+        # An application that SPSWeather does not know: the key and the name are the ones of the entries and of the rows, so neither is a product that
+        # SPSWeather already judges, and the pattern is compiled here, with a timeout, so that one that cannot be used is refused and never reaches a server
+        Read-Entries -List 'Products' -Read {
+            param($entry, $at)
+            $key = Get-Text -Object $entry -Name 'Key'
+            $name = Get-Text -Object $entry -Name 'Name'
+            $detect = Get-Raw -Object $entry -Name 'Detect'
+            $type = @($detectTypes | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $detect -Name 'Type') })[0]
+            $pattern = Get-Text -Object $detect -Name 'DisplayName'
+            $keyValid = ($key -match '^[A-Za-z][A-Za-z0-9]{0,63}$') -and (@($judgedProducts | Where-Object -FilterScript { $_.Key -ieq $key }).Count -eq 0)
+            $nameValid = ($name.Length -gt 0 -and $name.Length -le 100 -and $name -notmatch '[\x00-\x1F]') -and (@($judgedProducts | Where-Object -FilterScript { $_.Key -ieq $name -or $_.Name -ieq $name }).Count -eq 0)
+            $detectValid = ($null -ne $type) -and ($pattern.Length -le 200) -and ($pattern -match '^\^.*[A-Za-z0-9]') -and ($null -ne (ConvertTo-SPSVersionBaselineRegex -Pattern $pattern))
+            if (-not ($keyValid -and $nameValid -and $detectValid)) {
+                [void]$messages.Add("$at needs a Key (letters and digits, 64 at most, starting with a letter, and not the key of a product that SPSWeather already judges: $((@($judgedProducts | ForEach-Object -Process { $_.Key }) -join ', '))), a Name (the text of the Product column, 100 characters at most, and not the name of one of those products) and a Detect with a Type ($($detectTypes -join ', ')) and a DisplayName that is a regular expression starting with ^ (as ^Notepad\+\+), with a letter or a digit in it, 200 characters at most and valid: it is ignored.")
+                return
+            }
+            # The name of a product is the one of its rows: two applications never share it. A refused application is never declared, so that no entry can name it
+            $clash = @($declaredProducts | Where-Object -FilterScript { $_.Key -ine $key -and $_.Name -ieq $name })[0]
+            if ($null -ne $clash) {
+                [void]$messages.Add("$at the Name '$name' of '$key' is the one of '$($clash.Key)': it is ignored.")
+                return
+            }
+            [void]$result.Products.Add([PSCustomObject][ordered]@{ Key = $key; Name = $name; Detect = [PSCustomObject][ordered]@{ Type = $type; DisplayName = $pattern } })
+            foreach ($replaced in @($declaredProducts | Where-Object -FilterScript { $_.Key -ieq $key })) { $declaredProducts.Remove($replaced) }
+            [void]$declaredProducts.Add([PSCustomObject]@{ Key = $key; Name = $name })
         }
 
         Read-Entries -List 'Lifecycle' -Read {
@@ -241,7 +309,7 @@
             param($entry, $at)
             $id = Get-Text -Object $entry -Name 'Id'
             $severity = @($knownSeverities | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Severity') })[0]
-            $product = @($advisoryProducts | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Product') })[0]
+            $product = Resolve-EntryProduct -Text (Get-Text -Object $entry -Name 'Product') -Judged $advisoryProducts
             $fixed = if ($null -ne $product) { Get-FixedTable -Raw (Get-Raw -Object $entry -Name 'Fixed') -Product $product } else { $null }
             # The file is read on every server by its name: it must be a plain file name, never a path
             $file = Get-Text -Object $entry -Name 'File'
@@ -253,7 +321,7 @@
             $cves = @($cvesRaw | Where-Object -FilterScript { $null -ne $_ })
             $cvesValid = ($null -eq $cvesRaw) -or (($cvesRaw -is [System.Array] -or $cvesRaw -is [System.Collections.IList]) -and @($cves | Where-Object -FilterScript { $_ -isnot [System.String] -or $_.Trim() -notmatch '^CVE-[0-9]{4}-[0-9]{4,}$' }).Count -eq 0 -and $cves.Count -eq @($cvesRaw).Count)
             if (-not $id -or $null -eq $severity -or $null -eq $product -or $null -eq $fixed -or -not $fileValid -or -not $cvesValid) {
-                [void]$messages.Add("$at needs an Id, a Severity ($($knownSeverities -join ', ')), a Product ($($advisoryProducts -join ', ')), Fixed, the fixed build of each line for that product (.NET Framework: the lines 4.8 and 4.8.1 and a build such as 4.8.4813.0; Windows Server: the Windows build as the key and <build>.<revision> such as 20348.5900; SharePoint: the line SE and a build such as 16.0.20326.20440; SQL Server: the line as 16.0 and, for each track, GDR and CU, a build of that major version such as 16.0.4335.5, the GDR build under the CU build), the Cves, if they are given, as a list of CVE numbers, and a File that is the name of a DLL (System.Web.dll), not a path: it is ignored.")
+                [void]$messages.Add("$at needs an Id, a Severity ($($knownSeverities -join ', ')), a Product ($($advisoryProducts -join ', '), or the Key of an application that Products declares), Fixed, the fixed build of each line for that product (.NET Framework: the lines 4.8 and 4.8.1 and a build such as 4.8.4813.0; Windows Server: the Windows build as the key and <build>.<revision> such as 20348.5900; SharePoint: the line SE and a build such as 16.0.20326.20440; SQL Server: the line as 16.0 and, for each track, GDR and CU, a build of that major version such as 16.0.4335.5, the GDR build under the CU build; an application: the major version of the installed version, as 20, or All, and a version of that major version such as 20.2.30.0), the Cves, if they are given, as a list of CVE numbers, and a File that is the name of a DLL (System.Web.dll), not a path: it is ignored.")
                 return
             }
             $kb = [ordered]@{}
@@ -295,13 +363,13 @@
         Read-Entries -List 'Minimums' -Read {
             param($entry, $at)
             $id = Get-Text -Object $entry -Name 'Id'
-            $product = @($minimumProducts | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Product') })[0]
+            $product = Resolve-EntryProduct -Text (Get-Text -Object $entry -Name 'Product') -Judged $minimumProducts
             $minimum = ConvertTo-BaselineVersion -Raw (Get-Raw -Object $entry -Name 'Minimum')
             $severity = @(@('Critical', 'Warning') | Where-Object -FilterScript { $_ -ieq (Get-Text -Object $entry -Name 'Severity') })[0]
             # SQL Server: a minimum is a build of one major version (it is only compared with the servers of that version)
             $minimumValid = ($null -ne $minimum) -and (($product -ne 'SqlServer') -or (([System.Version]$minimum).Major -ge 1 -and ([System.Version]$minimum).Major -le 99 -and ([System.Version]$minimum).Minor -eq 0 -and ([System.Version]$minimum).Build -ge 0 -and ([System.Version]$minimum).Revision -ge 0))
             if (-not $id -or $null -eq $product -or -not $minimumValid -or $null -eq $severity) {
-                [void]$messages.Add("$at needs an Id, a Product ($($minimumProducts -join ', ')), a Minimum version (as 16.0.19127.20336; for SQL Server a build of four components such as 13.0.6300.2) and a Severity (Critical or Warning): it is ignored.")
+                [void]$messages.Add("$at needs an Id, a Product ($($minimumProducts -join ', '), or the Key of an application that Products declares), a Minimum version (as 16.0.19127.20336; for SQL Server a build of four components such as 13.0.6300.2) and a Severity (Critical or Warning): it is ignored.")
                 return
             }
             [void]$result.Minimums.Add([PSCustomObject][ordered]@{ Id = $id; Product = $product; Minimum = $minimum; Kb = (Get-Text -Object $entry -Name 'Kb'); Severity = $severity; Reason = (Get-Text -Object $entry -Name 'Reason'); Source = (Get-Text -Object $entry -Name 'Source') })
@@ -313,13 +381,14 @@
     if (-not (Test-Path -LiteralPath $shippedPath -PathType Leaf)) {
         return [PSCustomObject]@{ Baseline = $null; Error = "The version baseline file '$shippedPath' does not exist"; Messages = @() }
     }
-    $shipped = Read-BaselineFile -Path $shippedPath -Label $FileName
+    $shipped = Read-BaselineFile -Path $shippedPath -Label $FileName -KnownProducts @()
     if ($shipped.Error) { return [PSCustomObject]@{ Baseline = $null; Error = "$($shipped.Error)"; Messages = @($messages) } }
 
     $lifecycle = New-Object -TypeName System.Collections.ArrayList
     $advisories = New-Object -TypeName System.Collections.ArrayList
     $builds = New-Object -TypeName System.Collections.ArrayList
     $minimums = New-Object -TypeName System.Collections.ArrayList
+    $products = New-Object -TypeName System.Collections.ArrayList
     $updatedOn = $shipped.UpdatedOn
 
     # An entry of the site replaces the shipped entry that has the same key
@@ -343,16 +412,18 @@
     Merge-Entries -Target $advisories -Source $shipped.Advisories -Key 'Id'
     Merge-Entries -Target $builds -Source $shipped.SharePointBuilds -Key 'Version'
     Merge-Entries -Target $minimums -Source $shipped.Minimums -Key 'Id'
+    Merge-Entries -Target $products -Source $shipped.Products -Key 'Key'
 
     $customPath = Join-Path -Path $ConfigFolder -ChildPath $CustomFileName
     if (Test-Path -LiteralPath $customPath -PathType Leaf) {
-        $custom = Read-BaselineFile -Path $customPath -Label $CustomFileName
+        $custom = Read-BaselineFile -Path $customPath -Label $CustomFileName -KnownProducts @($shipped.Products)
         if ($custom.Error) { [void]$messages.Add("$($custom.Error): the file is ignored.") }
         else {
             Merge-Entries -Target $lifecycle -Source $custom.Lifecycle -Key 'Id' -AlsoKey @('WindowsBuild', 'SqlMajor')
             Merge-Entries -Target $advisories -Source $custom.Advisories -Key 'Id'
             Merge-Entries -Target $builds -Source $custom.SharePointBuilds -Key 'Version'
             Merge-Entries -Target $minimums -Source $custom.Minimums -Key 'Id'
+            Merge-Entries -Target $products -Source $custom.Products -Key 'Key'
             if ($null -ne $custom.UpdatedOn -and $custom.UpdatedOn -gt (Get-Date).Date) {
                 # A date in the future would hide a baseline that is old: it is not used
                 [void]$messages.Add("$CustomFileName has an UpdatedOn in the future ($($custom.UpdatedOn.ToString('yyyy-MM-dd'))): the date is not used.")
@@ -368,6 +439,7 @@
             Advisories       = @($advisories)
             SharePointBuilds = @($builds | Sort-Object -Property { [System.Version]$_.Version })
             Minimums         = @($minimums)
+            Products         = @($products)
         }
         Error    = ''
         Messages = @($messages)

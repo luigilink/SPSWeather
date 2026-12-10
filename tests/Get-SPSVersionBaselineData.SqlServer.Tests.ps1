@@ -388,7 +388,7 @@ Describe 'Get-SPSVersionBaselineData: the security updates of SQL Server' {
         Write-Baseline -Folder $folder -Content (New-Doc -Advisories @($entry))
         $data = Get-SPSVersionBaselineData -ConfigFolder $folder
         @($data.Baseline.Advisories).Count | Should -Be 0
-        $data.Messages[0] | Should -Match 'Product \(WindowsServer, DotNetFramework, SharePointServer, SqlServer\)'
+        $data.Messages[0] | Should -Match 'Product \(WindowsServer, DotNetFramework, SharePointServer, SqlServer, or the Key of an application that Products declares\)'
     }
 }
 
@@ -424,6 +424,6 @@ Describe 'Get-SPSVersionBaselineData: the minimum build of SQL Server' {
         Write-Baseline -Folder $folder -Content (New-Doc -Minimums @($wfm, $bad))
         $data = Get-SPSVersionBaselineData -ConfigFolder $folder
         @($data.Baseline.Minimums).Count | Should -Be 1
-        $data.Messages[0] | Should -Match 'Product \(WorkflowManagerClient, SqlServer\)'
+        $data.Messages[0] | Should -Match 'Product \(WorkflowManagerClient, SqlServer, or the Key of an application that Products declares\)'
     }
 }

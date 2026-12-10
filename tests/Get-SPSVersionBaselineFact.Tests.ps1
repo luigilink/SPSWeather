@@ -26,10 +26,10 @@ BeforeAll {
         $registry
     }
     function script:Invoke-Fact {
-        param($Servers = @('WFE1', 'WFE2'), $Registry = (New-Registry), [string]$Server = 'APP1.contoso.com', $ServerThrows = @(), $ServerAnswers = @{}, [switch]$NoServers, $Files = $null)
+        param($Servers = @('WFE1', 'WFE2'), $Registry = (New-Registry), [string]$Server = 'APP1.contoso.com', $ServerThrows = @(), $ServerAnswers = @{}, [switch]$NoServers, $Files = $null, [switch]$ReadPrograms)
         $global:FactTest = @{ Registry = $Registry; Calls = (New-Object -TypeName System.Collections.ArrayList); ServerThrows = @($ServerThrows); ServerAnswers = $ServerAnswers }
-        $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred; Servers = $Servers; Entry = $Server; NoServers = [bool]$NoServers; Files = $Files } {
-            param($Cred, $Servers, $Entry, $NoServers, $Files)
+        $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred; Servers = $Servers; Entry = $Server; NoServers = [bool]$NoServers; Files = $Files; Programs = [bool]$ReadPrograms } {
+            param($Cred, $Servers, $Entry, $NoServers, $Files, $Programs)
             Mock Get-SPSServerFqdn { "$Server.contoso.com" }
             Mock Invoke-SPSCommand {
                 [void]$global:FactTest.Calls.Add(@{ Server = $Server; Arguments = $Arguments })
@@ -63,6 +63,7 @@ BeforeAll {
             $arguments = @{ Server = $Entry; InstallAccount = $Cred; Farm = 'CONTENT' }
             if (-not $NoServers) { $arguments.Servers = $Servers }
             if ($null -ne $Files) { $arguments.DotNetFile = $Files }
+            if ($Programs) { $arguments.ReadPrograms = $true }
             @(Get-SPSVersionBaselineFact @arguments)
         }
         $list = @()
@@ -276,7 +277,62 @@ Describe 'Get-SPSVersionBaselineFact: what is read on a server' {
 
     It 'has the same properties on every fact that it reads, so that the judge never meets a missing one' {
         $fact = (Invoke-Fact -Servers @('WFE1'))[0]
-        @($fact.PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Error', 'OsName', 'OsBuild', 'OsUbr', 'DotNetRelease', 'DotNetVersion', 'DotNetFiles', 'SharePointBuild', 'WorkflowManagerClient', 'WorkflowManagerClientState')
+        @($fact.PSObject.Properties.Name) | Should -Be @('Farm', 'Server', 'Error', 'OsName', 'OsBuild', 'OsUbr', 'DotNetRelease', 'DotNetVersion', 'DotNetFiles', 'SharePointBuild', 'WorkflowManagerClient', 'WorkflowManagerClientState', 'ProgramsState', 'Programs')
+    }
+
+    It 'does not read the list of the programs unless it is asked for it, and says that it did not' {
+        $fact = (Invoke-Fact -Servers @('WFE1'))[0]
+        $fact.ProgramsState | Should -Be 'NotRead'
+        @($fact.Programs).Count | Should -Be 0
+        $global:FactTest.Calls[0].Arguments.ReadPrograms | Should -BeFalse
+    }
+
+    It 'gives, when it is asked for them, the name and the version of each program of the two uninstall keys, and nothing else of them' {
+        $apps = @(
+            [PSCustomObject]@{ DisplayName = 'Notepad++ (64-bit x64)'; DisplayVersion = ' 8.6.9 '; UninstallString = 'C:\secret\uninstall.exe'; InstallLocation = 'C:\Program Files\Notepad++' },
+            [PSCustomObject]@{ DisplayName = 'SQL Server Management Studio'; DisplayVersion = $null },
+            [PSCustomObject]@{ DisplayName = $null; DisplayVersion = '1.0' },
+            [PSCustomObject]@{ DisplayName = 'SharePoint Workflow Manager Client'; DisplayVersion = '16.0.15601.20418' })
+        $fact = (Invoke-Fact -Servers @('WFE1') -ReadPrograms -Registry (New-Registry -Override @{ Apps = $apps }))[0]
+        $global:FactTest.Calls[0].Arguments.ReadPrograms | Should -BeTrue
+        $fact.ProgramsState | Should -Be 'Read'
+        # The fake registry gives the same list for the two keys, as a program that is in both views is listed twice
+        @($fact.Programs).Count | Should -Be 6
+        @($fact.Programs | ForEach-Object -Process { $_.Name } | Select-Object -Unique).Count | Should -Be 3
+        @($fact.Programs | ForEach-Object -Process { $_.PSObject.Properties.Name } | Select-Object -Unique) | Should -Be @('Name', 'Version')
+        $fact.Programs[0].Name | Should -Be 'Notepad++ (64-bit x64)'
+        $fact.Programs[0].Version | Should -Be '8.6.9'
+        $fact.Programs[1].Name | Should -Be 'SQL Server Management Studio'
+        $fact.Programs[1].Version | Should -Be ''
+        ($fact.Programs | ConvertTo-Json -Compress) | Should -Not -Match 'secret|InstallLocation'
+    }
+
+    It 'reads the Workflow Manager client from the same list, as when the programs are not asked for' {
+        $without = (Invoke-Fact -Servers @('WFE1'))[0]
+        $with = (Invoke-Fact -Servers @('WFE1') -ReadPrograms)[0]
+        $with.WorkflowManagerClient | Should -Be $without.WorkflowManagerClient
+        $with.WorkflowManagerClientState | Should -Be 'Installed'
+    }
+
+    It 'says that the list of the programs is Unreadable, empty, when a key cannot be read, and never an empty list that was read (<Name>)' -ForEach @(
+        @{ Name = 'the list cannot be read'; Throws = @('Apps') }
+        @{ Name = 'the key is refused to the probe'; Throws = @('ProbeDenied') }
+    ) {
+        $fact = (Invoke-Fact -Servers @('WFE1') -ReadPrograms -Registry (New-Registry -Override @{ Throws = $Throws }))[0]
+        $fact.ProgramsState | Should -Be 'Unreadable'
+        @($fact.Programs).Count | Should -Be 0
+        $fact.WorkflowManagerClientState | Should -Be 'Unreadable'
+    }
+
+    It 'says that an empty list that was read is read, with no program' {
+        $fact = (Invoke-Fact -Servers @('WFE1') -ReadPrograms -Registry (New-Registry -Override @{ Apps = @() }))[0]
+        $fact.ProgramsState | Should -Be 'Read'
+        @($fact.Programs).Count | Should -Be 0
+    }
+
+    It 'sends the remote session nothing but the farm, the server, the files and whether to read the programs: the baseline file never leaves the collector' {
+        $null = Invoke-Fact -Servers @('WFE1') -ReadPrograms
+        @($global:FactTest.Calls[0].Arguments.Keys | Sort-Object) | Should -Be @('DotNetFile', 'Farm', 'ReadPrograms', 'Server')
     }
 
     It 'only reads: the reader holds no command that writes, installs, starts or downloads' {

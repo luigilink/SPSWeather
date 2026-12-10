@@ -278,8 +278,9 @@
     #                       NotChecked (a version could not be read) cannot be turned off.
     #   Exceptions        : deliberate differences. A table with Check and at least one of Target (the
     #                       Id of a CVE, of a lifecycle entry or of a minimum), Product (Windows Server,
-    #                       .NET Framework, SharePoint Server, Workflow Manager client, SQL Server) and Server;
-    #                       Reason is for the people who read this file. Example (Windows Server 2016
+    #                       .NET Framework, SharePoint Server, Workflow Manager client, SQL Server, or the
+    #                       Name of an application that Config\VersionBaseline.custom.json declares in its
+    #                       list Products) and Server; Reason is for the people who read this file. Example (Windows Server 2016
     #                       under an Extended Security Update subscription):
     #                       @{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Reason = 'ESU' }
     #   WarnBeforeEndDays : how many days before an end of support the warning starts (0 to 3650).

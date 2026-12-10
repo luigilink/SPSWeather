@@ -145,6 +145,7 @@
     Section_VersionDotNetFrameworkStatus  = 'Versions - .NET Framework'
     Section_VersionWorkflowManagerStatus  = 'Versions - Workflow Manager'
     Section_VersionSqlServerStatus        = 'Versions - SQL Server'
+    Section_VersionApplicationStatus      = 'Versions - Applications'
     Section_VersionBaselineStatus         = 'Versions - Référentiel et contrôles non faits'
     Section_SYSEventViewerAppErrors  = 'Système - Erreurs du journal d''événements'
     Section_SYSDiskUsageStatus       = 'Système - Utilisation des disques'

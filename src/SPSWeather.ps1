@@ -279,7 +279,7 @@ else {
         $searchCrawlSetting = Get-SPSWeatherSearchCrawlSetting -Config $envCfg
         $kerberosSpnSetting = Get-SPSWeatherKerberosSpnSetting -Config $envCfg
         $webApplicationSetting = Get-SPSWeatherWebApplicationSetting -Config $envCfg
-        $versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg
+        $versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg -ConfigFolder $pathConfigFolder
         $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting -VersionBaselineSetting $versionBaselineSetting -WebApplicationSetting $webApplicationSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
@@ -668,6 +668,7 @@ else {
             VersionDotNetFrameworkStatus  = $versionSections['VersionDotNetFrameworkStatus']
             VersionWorkflowManagerStatus  = $versionSections['VersionWorkflowManagerStatus']
             VersionSqlServerStatus        = $versionSections['VersionSqlServerStatus']
+            VersionApplicationStatus      = $versionSections['VersionApplicationStatus']
             VersionBaselineStatus         = $versionSections['VersionBaselineStatus']
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus

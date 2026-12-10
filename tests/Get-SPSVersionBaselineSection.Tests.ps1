@@ -22,11 +22,11 @@ AfterAll {
 }
 
 Describe 'Get-SPSVersionBaselineProduct' {
-    It 'lists the five products and what is about no product, each with a section, in the order of the card' {
+    It 'lists the five products, the applications of the baseline file and what is about no product, each with a section, in the order of the card' {
         $products = Get-Products
-        @($products | ForEach-Object -Process { $_.Key }) | Should -Be @('WindowsServer', 'SharePointServer', 'DotNetFramework', 'WorkflowManagerClient', 'SqlServer', 'Versions')
-        @($products | ForEach-Object -Process { $_.Name }) | Should -Be @('Windows Server', 'SharePoint Server', '.NET Framework', 'Workflow Manager client', 'SQL Server', 'Versions')
-        @($products | ForEach-Object -Process { $_.Section }) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus')
+        @($products | ForEach-Object -Process { $_.Key }) | Should -Be @('WindowsServer', 'SharePointServer', 'DotNetFramework', 'WorkflowManagerClient', 'SqlServer', 'Applications', 'Versions')
+        @($products | ForEach-Object -Process { $_.Name }) | Should -Be @('Windows Server', 'SharePoint Server', '.NET Framework', 'Workflow Manager client', 'SQL Server', 'Applications', 'Versions')
+        @($products | ForEach-Object -Process { $_.Section }) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionApplicationStatus', 'VersionBaselineStatus')
     }
 
     It 'has a different key, name and section for each product, and the section ends with Status like every section of the report' {
@@ -61,7 +61,7 @@ Describe 'Get-SPSVersionBaselineSection' {
         @{ Name = 'an empty list'; Rows = @() }
     ) {
         $sections = Get-SPSVersionBaselineSection -Row $Rows
-        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus')
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionApplicationStatus', 'VersionBaselineStatus')
         foreach ($key in $sections.Keys) { @($sections[$key]).Count | Should -Be 0 }
     }
 
@@ -82,16 +82,32 @@ Describe 'Get-SPSVersionBaselineSection' {
         @($sections['VersionDotNetFrameworkStatus'] | ForEach-Object { $_.Server }) | Should -Be @('WFE2', 'APP1, WFE1')
     }
 
-    It 'loses no row: a product that has no section, a row with no product and a row that is not a row all end in the section of the baseline, or are left out when they are null (<Name>)' -ForEach @(
-        @{ Name = 'a product that is not known'; Row = [PSCustomObject]@{ Product = 'Notepad++'; Check = 'X' }; Expected = 1 }
-        @{ Name = 'no Product property'; Row = [PSCustomObject]@{ Check = 'X' }; Expected = 1 }
-        @{ Name = 'an empty product'; Row = [PSCustomObject]@{ Product = ''; Check = 'X' }; Expected = 1 }
+    It 'loses no row: a row with no product ends in the section of the baseline (<Name>)' -ForEach @(
+        @{ Name = 'no Product property'; Row = [PSCustomObject]@{ Check = 'X' } }
+        @{ Name = 'an empty product'; Row = [PSCustomObject]@{ Product = ''; Check = 'X' } }
+        @{ Name = 'a product that is only spaces'; Row = [PSCustomObject]@{ Product = '   '; Check = 'X' } }
     ) {
         $sections = Get-SPSVersionBaselineSection -Row @($Row)
         $total = 0
         foreach ($key in $sections.Keys) { $total += @($sections[$key]).Count }
-        $total | Should -Be $Expected
-        @($sections['VersionBaselineStatus']).Count | Should -Be $Expected
+        $total | Should -Be 1
+        @($sections['VersionBaselineStatus']).Count | Should -Be 1
+        @($sections['VersionApplicationStatus']).Count | Should -Be 0
+    }
+
+    It 'puts a row whose product is none of the products that SPSWeather judges by itself in the one section of the applications, whatever the application' {
+        $rows = @((New-Row -Product 'Notepad++'), (New-Row -Product 'SQL Server Management Studio'), (New-Row -Product 'Notepad++' -Server 'WFE2'), (New-Row -Product 'Windows Server'))
+        $sections = Get-SPSVersionBaselineSection -Row $rows
+        @($sections['VersionApplicationStatus'] | ForEach-Object { $_.Product }) | Should -Be @('Notepad++', 'SQL Server Management Studio', 'Notepad++')
+        @($sections['VersionWindowsServerStatus']).Count | Should -Be 1
+        @($sections['VersionBaselineStatus']).Count | Should -Be 0
+    }
+
+    It 'never takes the name of a product that SPSWeather judges by itself for an application, and does not lose a row that is not a row' {
+        $sections = Get-SPSVersionBaselineSection -Row @($null, (New-Row -Product 'Versions' -Check 'BaselineStale'), (New-Row -Product 'sql server'))
+        @($sections['VersionApplicationStatus']).Count | Should -Be 0
+        @($sections['VersionBaselineStatus']).Count | Should -Be 1
+        @($sections['VersionSqlServerStatus']).Count | Should -Be 1
     }
 
     It 'takes the name of a product whatever its case' {
@@ -141,15 +157,15 @@ Describe 'Get-SPSVersionBaselineSection: the .NET table of before, kept for the 
         }
     }
 
-    It 'adds nothing to the sections when the old table is not given, so that the sections are the six of the card' {
+    It 'adds nothing to the sections when the old table is not given, so that the sections are the seven of the card' {
         $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework')
         $sections.Contains('SYSDOTNETVersion') | Should -BeFalse
-        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus')
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionApplicationStatus', 'VersionBaselineStatus')
     }
 
-    It 'keeps the six sections, in the same order, and adds the old table after them' {
+    It 'keeps the seven sections, in the same order, and adds the old table after them' {
         $sections = Get-SPSVersionBaselineSection -Row @(New-Row -Product '.NET Framework') -DotNetVersion @(New-Legacy -Server 'APP1')
-        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion')
+        @($sections.Keys) | Should -Be @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionApplicationStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion')
     }
 
     It 'gives every server of the old table when the version baseline gives no row of .NET Framework (<Name>)' -ForEach @(

@@ -1,0 +1,30 @@
+{
+  "SchemaVersion": 1,
+  "UpdatedOn": "2026-12-10",
+  "Lifecycle": [],
+  "SharePointBuilds": [],
+  "Products": [
+    {
+      "Key": "Ssms",
+      "Name": "SQL Server Management Studio",
+      "Detect": { "Type": "UninstallEntry", "DisplayName": "^(Microsoft )?SQL Server Management Studio" }
+    },
+    {
+      "Key": "SevenZip",
+      "Name": "7-Zip",
+      "Detect": { "Type": "UninstallEntry", "DisplayName": "^7-Zip" }
+    },
+    {
+      "Key": "NotepadPlusPlus",
+      "Name": "Notepad++",
+      "Detect": { "Type": "UninstallEntry", "DisplayName": "^Notepad\\+\\+" }
+    },
+    {
+      "Key": "VisualStudioCode",
+      "Name": "Visual Studio Code",
+      "Detect": { "Type": "UninstallEntry", "DisplayName": "^Microsoft Visual Studio Code$" }
+    }
+  ],
+  "Minimums": [],
+  "Advisories": []
+}
