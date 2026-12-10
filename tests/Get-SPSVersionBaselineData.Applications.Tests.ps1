@@ -151,6 +151,27 @@ Describe 'Get-SPSVersionBaselineData: the list Products' {
         $regex.IsMatch('NOTEPAD++ (64-bit)') | Should -BeTrue
         $regex.IsMatch('My Notepad++') | Should -BeFalse
     }
+
+    It 'anchors every alternative of the pattern at the start of the name, so that a word in the middle of another name never matches' {
+        $regex = InModuleScope SPSWeather.Common { ConvertTo-SPSVersionBaselineRegex -Pattern '^Notepad|Code' }
+        $regex.IsMatch('Notepad++ (64-bit x64)') | Should -BeTrue
+        $regex.IsMatch('Code Editor') | Should -BeTrue
+        $regex.IsMatch('My Code plugin') | Should -BeFalse
+        $regex.IsMatch('My Notepad') | Should -BeFalse
+    }
+
+    It 'never makes a pattern that is not valid on its own valid by anchoring it, and keeps refusing it in the loader' {
+        InModuleScope SPSWeather.Common { ConvertTo-SPSVersionBaselineRegex -Pattern '^Notepad)|(Code' } | Should -BeNullOrEmpty
+        $data = Read-WithCustom -Custom (New-Doc -Products @((New-Product -Key 'Split' -Name 'Split' -DisplayName '^Notepad)|(Code')))
+        @($data.Baseline.Products).Count | Should -Be 0
+        @($data.Messages).Count | Should -Be 1
+    }
+
+    It 'keeps a pattern with alternatives that all start with the anchor, which the loader accepts' {
+        $data = Read-WithCustom -Custom (New-Doc -Products @((New-Product -Key 'Editors' -Name 'Editors' -DisplayName '^Notepad|^Code')))
+        @($data.Messages).Count | Should -Be 0
+        @($data.Baseline.Products).Count | Should -Be 1
+    }
 }
 
 Describe 'Get-SPSVersionBaselineData: merging the applications of the two files' {
@@ -186,6 +207,41 @@ Describe 'Get-SPSVersionBaselineData: merging the applications of the two files'
         @($data.Baseline.Products | ForEach-Object -Process { $_.Key }) | Should -Be @('NotepadPlusPlus')
         @($data.Messages).Count | Should -Be 1
         $data.Messages[0] | Should -Match "the Name 'NOTEPAD\+\+' of 'Other' is the one of 'NotepadPlusPlus'"
+    }
+
+    It 'never gives two applications of the shipped file the same name, and keeps the first one' {
+        $data = Read-WithCustom -Shipped (New-Doc -Products @((New-Product -Key 'First' -Name 'Editor' -DisplayName '^First'), (New-Product -Key 'Second' -Name 'EDITOR' -DisplayName '^Second')))
+        @($data.Baseline.Products | ForEach-Object -Process { $_.Key }) | Should -Be @('First')
+        @($data.Messages).Count | Should -Be 1
+        $data.Messages[0] | Should -Match "VersionBaseline\.json\.Products\[2\].*the Name 'EDITOR' of 'Second' is the one of 'First'"
+    }
+
+    It 'never gives two applications of the file of the site the same name, and keeps the first one' {
+        $data = Read-WithCustom -Custom (New-Doc -Products @((New-Product -Key 'First' -Name 'Editor' -DisplayName '^First'), (New-Product -Key 'Second' -Name 'editor' -DisplayName '^Second')))
+        @($data.Baseline.Products | ForEach-Object -Process { $_.Key }) | Should -Be @('First')
+        @($data.Messages).Count | Should -Be 1
+    }
+
+    It 'frees the name of an application that a later entry of the same key replaces' {
+        $data = Read-WithCustom -Custom (New-Doc -Products @((New-Product -Key 'K' -Name 'Old name' -DisplayName '^K'), (New-Product -Key 'K' -Name 'New name' -DisplayName '^K'), (New-Product -Key 'J' -Name 'Old name' -DisplayName '^J')))
+        @($data.Messages).Count | Should -Be 0
+        @($data.Baseline.Products | ForEach-Object -Process { $_.Name }) | Should -Be @('New name', 'Old name')
+    }
+
+    It 'never lets an application that is refused for its name replace the rules of the shipped one that has the same Id' {
+        $shipped = New-Doc -Products @((New-Product -Key 'EditorA' -Name 'Editor' -DisplayName '^EditorA')) -Minimums @((New-AppMinimum -Id 'ED-min' -Product 'EditorA' -Minimum '8.6.0')) -Advisories @((New-AppAdvisory -Id 'ED-cve' -Product 'EditorA' -Fixed ([ordered]@{ All = '8.7.0' })))
+        $custom = New-Doc -Products @((New-Product -Key 'EditorB' -Name 'editor' -DisplayName '^EditorB')) -Minimums @((New-AppMinimum -Id 'ED-min' -Product 'EditorB' -Minimum '1.0.0')) -Advisories @((New-AppAdvisory -Id 'ED-cve' -Product 'EditorB' -Fixed ([ordered]@{ All = '1.1.0' })))
+        $data = Read-WithCustom -Shipped $shipped -Custom $custom
+        @($data.Baseline.Products | ForEach-Object -Process { $_.Key }) | Should -Be @('EditorA')
+        $minimum = @($data.Baseline.Minimums | Where-Object { $_.Id -eq 'ED-min' })
+        $minimum.Count | Should -Be 1
+        $minimum[0].Product | Should -Be 'EditorA'
+        $minimum[0].Minimum | Should -Be '8.6.0'
+        $advisory = @($data.Baseline.Advisories | Where-Object { $_.Id -eq 'ED-cve' })
+        $advisory.Count | Should -Be 1
+        $advisory[0].Product | Should -Be 'EditorA'
+        $advisory[0].Fixed['All'] | Should -Be '8.7.0'
+        @($data.Messages).Count | Should -Be 3
     }
 
     It 'keeps the shipped application when the entry of the site that would replace it is not valid' {
@@ -309,5 +365,41 @@ Describe 'Get-SPSVersionBaselineData: Minimums and Advisories of an application'
         $data = Read-WithCustom -Custom (New-Doc -Products @((New-Product)) -Advisories @((New-AppAdvisory), [ordered]@{ Id = 'W-1'; Severity = 'Critical'; Product = 'WindowsServer'; Fixed = [ordered]@{ '20348' = '20348.5900' } }))
         @($data.Messages).Count | Should -Be 0
         @($data.Baseline.Advisories | Where-Object { $_.Id -eq 'W-1' })[0].Fixed['20348'] | Should -Be '20348.5900'
+    }
+}
+
+Describe 'VersionBaseline.custom.example.json: the file to copy' {
+    BeforeAll {
+        $script:examplePath = Join-Path -Path $script:shippedFolder -ChildPath 'VersionBaseline.custom.example.json'
+    }
+
+    It 'is read as the file of the site with no message, and declares the four applications' {
+        $folder = New-Folder
+        Copy-Item -LiteralPath (Join-Path -Path $script:shippedFolder -ChildPath 'VersionBaseline.json') -Destination $folder
+        Copy-Item -LiteralPath $script:examplePath -Destination (Join-Path -Path $folder -ChildPath 'VersionBaseline.custom.json')
+        $data = Get-SPSVersionBaselineData -ConfigFolder $folder
+        $data.Error | Should -BeNullOrEmpty
+        @($data.Messages).Count | Should -Be 0
+        @($data.Baseline.Products | ForEach-Object -Process { $_.Name }) | Should -Be @('SQL Server Management Studio', '7-Zip', 'Notepad++', 'Visual Studio Code')
+    }
+
+    It 'is never read by itself, since the loader only reads VersionBaseline.custom.json' {
+        $folder = New-Folder
+        Copy-Item -LiteralPath (Join-Path -Path $script:shippedFolder -ChildPath 'VersionBaseline.json') -Destination $folder
+        Copy-Item -LiteralPath $script:examplePath -Destination $folder
+        @((Get-SPSVersionBaselineData -ConfigFolder $folder).Baseline.Products).Count | Should -Be 0
+    }
+
+    It 'recognises <Name> by the entry that its installer writes, and no other program (<Shown>)' -ForEach @(
+        @{ Name = 'SQL Server Management Studio'; Shown = 'SSMS'; Yes = @('SQL Server Management Studio', 'Microsoft SQL Server Management Studio - 18'); No = @('My SQL Server Management Studio tool', 'SQL Server 2022') }
+        @{ Name = '7-Zip'; Shown = '7-Zip'; Yes = @('7-Zip 24.08 (x64 edition)', '7-Zip 23.01 (x64)'); No = @('Add 7-Zip shell', 'WinZip') }
+        @{ Name = 'Notepad++'; Shown = 'Notepad++'; Yes = @('Notepad++ (64-bit x64)'); No = @('My Notepad++ plugin', 'Notepad') }
+        @{ Name = 'Visual Studio Code'; Shown = 'VS Code'; Yes = @('Microsoft Visual Studio Code'); No = @('Microsoft Visual Studio Code Insiders', 'Visual Studio Community 2022') }
+    ) {
+        $declared = @((Get-Content -LiteralPath $script:examplePath -Raw | ConvertFrom-Json).Products | Where-Object { $_.Name -eq $Name })
+        $declared.Count | Should -Be 1
+        $regex = InModuleScope SPSWeather.Common -Parameters @{ Pattern = $declared[0].Detect.DisplayName } { param($Pattern) ConvertTo-SPSVersionBaselineRegex -Pattern $Pattern }
+        foreach ($program in $Yes) { $regex.IsMatch($program) | Should -BeTrue -Because $program }
+        foreach ($program in $No) { $regex.IsMatch($program) | Should -BeFalse -Because $program }
     }
 }

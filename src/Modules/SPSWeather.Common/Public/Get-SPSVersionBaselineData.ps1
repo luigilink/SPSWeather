@@ -123,7 +123,7 @@
 
     # One file, parsed and checked: the entries that are valid, and what is wrong with the others
     function Read-BaselineFile {
-        param([string]$Path, [string]$Label, [string[]]$KnownKeys = @())
+        param([string]$Path, [string]$Label, [object[]]$KnownProducts = @())
         $parsed = $null
         try {
             $text = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
@@ -140,9 +140,9 @@
         }
 
         $result = [ordered]@{ Error = ''; UpdatedOn = $null; Lifecycle = (New-Object -TypeName System.Collections.ArrayList); Advisories = (New-Object -TypeName System.Collections.ArrayList); SharePointBuilds = (New-Object -TypeName System.Collections.ArrayList); Minimums = (New-Object -TypeName System.Collections.ArrayList); Products = (New-Object -TypeName System.Collections.ArrayList) }
-        # The keys that an entry can name: the ones that the files read before this one declare, then the ones that this file declares
-        $declaredKeys = New-Object -TypeName System.Collections.ArrayList
-        foreach ($knownKey in $KnownKeys) { [void]$declaredKeys.Add($knownKey) }
+        # The applications that an entry can name: the ones that the files read before this one declare, then the ones that this file declares
+        $declaredProducts = New-Object -TypeName System.Collections.ArrayList
+        foreach ($knownProduct in $KnownProducts) { [void]$declaredProducts.Add([PSCustomObject]@{ Key = "$($knownProduct.Key)"; Name = "$($knownProduct.Name)" }) }
         $result.UpdatedOn = ConvertTo-BaselineDate -Raw (Get-Raw -Object $parsed -Name 'UpdatedOn')
         if ($null -eq $result.UpdatedOn) { [void]$messages.Add("$Label has no valid UpdatedOn (yyyy-MM-dd): it is read as not updated.") }
 
@@ -223,7 +223,7 @@
             param([string]$Text, [string[]]$Judged)
             $found = @($Judged | Where-Object -FilterScript { $_ -ieq $Text })[0]
             if ($null -ne $found) { return $found }
-            return @($declaredKeys | Where-Object -FilterScript { $_ -ieq $Text })[0]
+            return @($declaredProducts | ForEach-Object -Process { $_.Key } | Where-Object -FilterScript { $_ -ieq $Text })[0]
         }
         # The fixed build of each line, checked for the product: a line that the judge never asks for would switch the CVE off without a word
         function Get-FixedTable {
@@ -263,8 +263,15 @@
                 [void]$messages.Add("$at needs a Key (letters and digits, 64 at most, starting with a letter, and not the key of a product that SPSWeather already judges: $((@($judgedProducts | ForEach-Object -Process { $_.Key }) -join ', '))), a Name (the text of the Product column, 100 characters at most, and not the name of one of those products) and a Detect with a Type ($($detectTypes -join ', ')) and a DisplayName that is a regular expression starting with ^ (as ^Notepad\+\+), with a letter or a digit in it, 200 characters at most and valid: it is ignored.")
                 return
             }
+            # The name of a product is the one of its rows: two applications never share it. A refused application is never declared, so that no entry can name it
+            $clash = @($declaredProducts | Where-Object -FilterScript { $_.Key -ine $key -and $_.Name -ieq $name })[0]
+            if ($null -ne $clash) {
+                [void]$messages.Add("$at the Name '$name' of '$key' is the one of '$($clash.Key)': it is ignored.")
+                return
+            }
             [void]$result.Products.Add([PSCustomObject][ordered]@{ Key = $key; Name = $name; Detect = [PSCustomObject][ordered]@{ Type = $type; DisplayName = $pattern } })
-            [void]$declaredKeys.Add($key)
+            foreach ($replaced in @($declaredProducts | Where-Object -FilterScript { $_.Key -ieq $key })) { $declaredProducts.Remove($replaced) }
+            [void]$declaredProducts.Add([PSCustomObject]@{ Key = $key; Name = $name })
         }
 
         Read-Entries -List 'Lifecycle' -Read {
@@ -374,7 +381,7 @@
     if (-not (Test-Path -LiteralPath $shippedPath -PathType Leaf)) {
         return [PSCustomObject]@{ Baseline = $null; Error = "The version baseline file '$shippedPath' does not exist"; Messages = @() }
     }
-    $shipped = Read-BaselineFile -Path $shippedPath -Label $FileName -KnownKeys @()
+    $shipped = Read-BaselineFile -Path $shippedPath -Label $FileName -KnownProducts @()
     if ($shipped.Error) { return [PSCustomObject]@{ Baseline = $null; Error = "$($shipped.Error)"; Messages = @($messages) } }
 
     $lifecycle = New-Object -TypeName System.Collections.ArrayList
@@ -409,19 +416,14 @@
 
     $customPath = Join-Path -Path $ConfigFolder -ChildPath $CustomFileName
     if (Test-Path -LiteralPath $customPath -PathType Leaf) {
-        $custom = Read-BaselineFile -Path $customPath -Label $CustomFileName -KnownKeys @($shipped.Products | ForEach-Object -Process { $_.Key })
+        $custom = Read-BaselineFile -Path $customPath -Label $CustomFileName -KnownProducts @($shipped.Products)
         if ($custom.Error) { [void]$messages.Add("$($custom.Error): the file is ignored.") }
         else {
             Merge-Entries -Target $lifecycle -Source $custom.Lifecycle -Key 'Id' -AlsoKey @('WindowsBuild', 'SqlMajor')
             Merge-Entries -Target $advisories -Source $custom.Advisories -Key 'Id'
             Merge-Entries -Target $builds -Source $custom.SharePointBuilds -Key 'Version'
             Merge-Entries -Target $minimums -Source $custom.Minimums -Key 'Id'
-            # The name of a product is the one of its rows: two applications never share it
-            foreach ($application in @($custom.Products)) {
-                $clash = @($products | Where-Object -FilterScript { $_.Key -ine $application.Key -and $_.Name -ieq $application.Name })[0]
-                if ($null -ne $clash) { [void]$messages.Add("$CustomFileName.Products: the Name '$($application.Name)' of '$($application.Key)' is the one of '$($clash.Key)': it is ignored."); continue }
-                Merge-Entries -Target $products -Source @($application) -Key 'Key'
-            }
+            Merge-Entries -Target $products -Source $custom.Products -Key 'Key'
             if ($null -ne $custom.UpdatedOn -and $custom.UpdatedOn -gt (Get-Date).Date) {
                 # A date in the future would hide a baseline that is old: it is not used
                 [void]$messages.Add("$CustomFileName has an UpdatedOn in the future ($($custom.UpdatedOn.ToString('yyyy-MM-dd'))): the date is not used.")

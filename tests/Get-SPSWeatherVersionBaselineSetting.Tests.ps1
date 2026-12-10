@@ -305,6 +305,28 @@ Describe 'Get-SPSWeatherVersionBaselineSetting: an application that the baseline
         $setting.Exceptions[0].Product | Should -Be 'Notepad++'
     }
 
+    It 'ignores an exception whose Product is the key of one application and the name of another, instead of choosing the first, and says which' {
+        $declared = @([PSCustomObject]@{ Key = 'Npp'; Name = 'Editor' }, [PSCustomObject]@{ Key = 'Editor'; Name = 'Other app' })
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'editor') -DeclaredProduct $declared
+        @($setting.Exceptions).Count | Should -Be 0
+        @($setting.Messages).Count | Should -Be 1
+        $setting.Messages[0] | Should -Match "Product 'editor' is the key or the name of more than one product \(Editor \(Npp\), Other app \(Editor\)\)"
+        $setting.Messages[0] | Should -Match 'the exception is ignored'
+    }
+
+    It 'still resolves a product that its key and its name both name, and an exception that names the other application unambiguously' {
+        $declared = @([PSCustomObject]@{ Key = 'Npp'; Name = 'Editor' }, [PSCustomObject]@{ Key = 'Editor'; Name = 'Other app' })
+        foreach ($case in @(@{ Value = 'Npp'; Name = 'Editor' }, @{ Value = 'Other app'; Name = 'Other app' })) {
+            $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product $case.Value) -DeclaredProduct $declared
+            @($setting.Messages).Count | Should -Be 0
+            $setting.Exceptions[0].Product | Should -Be $case.Name
+        }
+        $same = @([PSCustomObject]@{ Key = 'Same'; Name = 'Same' })
+        $setting = Get-SPSWeatherVersionBaselineSetting -Config (Get-ExceptionConfig -Product 'same') -DeclaredProduct $same
+        @($setting.Messages).Count | Should -Be 0
+        @($setting.Exceptions).Count | Should -Be 1
+    }
+
     It 'does not know the application without it, and says which products are known (<Name>)' -ForEach @(
         @{ Name = 'no declared product'; Arguments = @{} }
         @{ Name = 'an empty list'; Arguments = @{ DeclaredProduct = @() } }

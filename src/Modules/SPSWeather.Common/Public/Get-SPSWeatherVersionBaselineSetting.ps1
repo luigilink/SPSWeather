@@ -207,7 +207,14 @@
                 if (-not $valid) { continue }
 
                 if ($text['Product'].Length -gt 0) {
-                    $product = @($products | Where-Object -FilterScript { $_.Key -ieq $text['Product'] -or $_.Name -ieq $text['Product'] })[0]
+                    # The name of an application can be the key of another one: an exception that fits two products would hide the findings of the wrong one
+                    $matched = @($products | Where-Object -FilterScript { $_.Key -ieq $text['Product'] -or $_.Name -ieq $text['Product'] })
+                    $distinct = @($matched | Group-Object -Property { $_.Key.ToLowerInvariant() } | Sort-Object -Property { $matched.IndexOf($_.Group[0]) })
+                    if ($distinct.Count -gt 1) {
+                        [void]$messages.Add("$label.Product '$($text['Product'])' is the key or the name of more than one product ($(($distinct | ForEach-Object -Process { "$($_.Group[0].Name) ($($_.Group[0].Key))" }) -join ', ')); the exception is ignored.")
+                        continue
+                    }
+                    $product = $matched[0]
                     if ($null -eq $product) {
                         [void]$messages.Add("$label.Product must be one of $(($products | ForEach-Object -Process { $_.Name }) -join ', ') (got '$($text['Product'])'); the exception is ignored.")
                         continue
