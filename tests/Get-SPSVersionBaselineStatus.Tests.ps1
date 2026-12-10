@@ -29,7 +29,7 @@ BeforeAll {
             }
             Mock Get-SPSVersionBaselineFact {
                 $global:StatusTest.FactCalls++
-                $global:StatusTest.FactArguments = @{ Server = $Server; Farm = $Farm; Servers = @($Servers); DotNetFile = @($DotNetFile) }
+                $global:StatusTest.FactArguments = @{ Server = $Server; Farm = $Farm; Servers = @($Servers); DotNetFile = @($DotNetFile); ReadPrograms = [bool]$ReadPrograms }
                 if ($global:StatusTest.FactThrows) { throw 'no CredSSP' }
                 $global:StatusTest.Facts
             }
@@ -69,6 +69,35 @@ Describe 'Get-SPSVersionBaselineStatus: what it reads' {
         $baseline = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @($first, $second, $other); SharePointBuilds = @(); Minimums = @() }
         $null = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $baseline; Error = ''; Messages = @() })
         @($global:StatusTest.FactArguments.DotNetFile | Sort-Object) | Should -Be @('System.Data.dll', 'System.Web.dll')
+    }
+
+    It 'does not ask for the list of the programs when the baseline declares no application, and asks for it once when it declares one' {
+        $none = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @(); SharePointBuilds = @(); Minimums = @(); Products = @() }
+        $null = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $none; Error = ''; Messages = @() })
+        $global:StatusTest.FactArguments.ReadPrograms | Should -BeFalse
+        $app = [PSCustomObject]@{ Key = 'NotepadPlusPlus'; Name = 'Notepad++'; Detect = [PSCustomObject]@{ Type = 'UninstallEntry'; DisplayName = '^Notepad\+\+' } }
+        $some = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @(); SharePointBuilds = @(); Minimums = @(); Products = @($app) }
+        $null = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $some; Error = ''; Messages = @() })
+        $global:StatusTest.FactCalls | Should -Be 1
+        $global:StatusTest.FactArguments.ReadPrograms | Should -BeTrue
+    }
+
+    It 'does not ask for the list of the programs for a baseline that has no Products at all, as the one of before' {
+        $null = Invoke-Status
+        $global:StatusTest.FactArguments.ReadPrograms | Should -BeFalse
+    }
+
+    It 'judges an application of the baseline from the list that the servers gave, and gives its rows under its name' {
+        $app = [PSCustomObject]@{ Key = 'NotepadPlusPlus'; Name = 'Notepad++'; Detect = [PSCustomObject]@{ Type = 'UninstallEntry'; DisplayName = '^Notepad\+\+' } }
+        $minimum = [PSCustomObject]@{ Id = 'NPP-min'; Product = 'NotepadPlusPlus'; Minimum = '8.6.0'; Kb = ''; Severity = 'Warning'; Reason = ''; Source = '' }
+        $baseline = [PSCustomObject]@{ UpdatedOn = [datetime]'2026-12-09'; Lifecycle = @(); Advisories = @(); SharePointBuilds = @(); Minimums = @($minimum); Products = @($app) }
+        $fact = New-Fact -Server 'WFE1'
+        $fact | Add-Member -MemberType NoteProperty -Name ProgramsState -Value 'Read'
+        $fact | Add-Member -MemberType NoteProperty -Name Programs -Value @([PSCustomObject]@{ Name = 'Notepad++ (64-bit x64)'; Version = '8.5.1' })
+        $rows = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $baseline; Error = ''; Messages = @() }) -Facts @($fact) -Servers @('WFE1')
+        $found = @($rows | Where-Object { $_.Product -eq 'Notepad++' })
+        $found.Count | Should -Be 1
+        $found[0].Check | Should -Be 'BelowMinimum'
     }
 
     It 'asks for System.Web.dll alone when the baseline has no CVE of .NET Framework' {

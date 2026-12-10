@@ -11,8 +11,8 @@
         BuildOutOfSupport, BuildSupportEnding, BelowMinimum, NotInBaseline, BaselineStale). NotChecked, which says that a version could not
         be read, is not one of them: what could not be checked is never hidden. A check that is turned off also stops saying that its
         subject is fine. Exceptions lists deliberate differences: a table with Check, at least one of Target (the Id of a CVE, of a
-        lifecycle entry or of a minimum), Product (Windows Server, .NET Framework, SharePoint Server, Workflow Manager client, SQL Server) and Server,
-        and an optional Reason that is only for the people who read the configuration. An exception that holds a key that is not known (a
+        lifecycle entry or of a minimum), Product (Windows Server, .NET Framework, SharePoint Server, Workflow Manager client, SQL Server, or
+        the Name of an application that the baseline file declares) and Server, and an optional Reason that is only for the people who read the configuration. An exception that holds a key that is not known (a
         misspelled Server, for instance) is ignored as a whole: kept without that key it would apply to every server.
 
         WarnBeforeEndDays (90 by default) is how many days before the end of support a warning starts. StaleAfterDays (60 by default) is
@@ -29,6 +29,15 @@
         .PARAMETER Config
         The environment configuration (hashtable loaded from the .psd1).
 
+        .PARAMETER DeclaredProduct
+        The applications that the baseline file declares (Products of Get-SPSVersionBaselineData, each with a Key and a Name), so that an exception
+        can name one of them as its Product. Without it, and without ConfigFolder, only the products that SPSWeather judges by itself are known.
+
+        .PARAMETER ConfigFolder
+        The folder that holds the baseline files (the Config folder of SPSWeather): the applications that they declare are read from it, when
+        DeclaredProduct is not given. Only their names are used here: what is wrong with the files is said when the versions are checked, and a
+        file that cannot be read declares nothing.
+
         .EXAMPLE
         $versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg
     #>
@@ -38,8 +47,25 @@
     (
         [Parameter(Mandatory = $true)]
         [AllowNull()]
-        $Config
+        $Config,
+
+        [Parameter()]
+        [AllowNull()]
+        $DeclaredProduct,
+
+        [Parameter()]
+        [AllowNull()]
+        [System.String]
+        $ConfigFolder
     )
+
+    if (-not $PSBoundParameters.ContainsKey('DeclaredProduct') -and -not [string]::IsNullOrEmpty($ConfigFolder)) {
+        try {
+            $declared = Get-SPSVersionBaselineData -ConfigFolder $ConfigFolder
+            if (-not $declared.Error) { $DeclaredProduct = @($declared.Baseline.Products) }
+        }
+        catch { $DeclaredProduct = $null }
+    }
 
     $known = @('LifecycleEnded', 'LifecycleEnding', 'AdvisoryNotFixed', 'BuildOutOfSupport', 'BuildSupportEnding', 'BelowMinimum', 'NotInBaseline', 'BaselineStale')
     $settingNames = @('Disabled', 'Exceptions', 'WarnBeforeEndDays', 'StaleAfterDays', 'MinSeverity')
@@ -52,6 +78,8 @@
         [PSCustomObject]@{ Key = 'WorkflowManagerClient'; Name = 'Workflow Manager client' }
         [PSCustomObject]@{ Key = 'SqlServer'; Name = 'SQL Server' }
     )
+    # The loader never lets an application take the key or the name of those: a name is the one of a single product
+    $products += @($DeclaredProduct | Where-Object -FilterScript { $null -ne $_ -and $_.PSObject.Properties['Key'] -and $_.PSObject.Properties['Name'] -and "$($_.Key)".Trim() -and "$($_.Name)".Trim() } | ForEach-Object -Process { [PSCustomObject]@{ Key = "$($_.Key)".Trim(); Name = "$($_.Name)".Trim() } })
     $messages = New-Object -TypeName System.Collections.ArrayList
 
     function Get-ShownValue {

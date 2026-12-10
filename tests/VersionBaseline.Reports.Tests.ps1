@@ -101,16 +101,19 @@ Describe 'The Versions & support card of the dashboard' {
         $system[0] | Should -Not -Match '\.NET'
     }
 
-    It 'puts a row that is about no product in the section of the baseline, and a product that has no section there too: no row is lost' {
+    It 'puts a row that is about no product in the section of the baseline, and the row of an application of the baseline file in the section of the applications: no row is lost' {
         $rows = @(
             (New-VbRow -Server '' -Product 'Versions' -Check 'BaselineStale' -Target 'VersionBaseline.json' -IsInfo $true -Detail 'The baseline is old' -Recommendation 'Update'),
             (New-VbRow -Server 'APP1' -Product 'Notepad++' -Check 'BelowMinimum' -Target 'Notepad-8.6' -IsInfo $false -Detail 'under the minimum' -Recommendation 'Update')
         )
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows $rows)
-        $detail = [regex]::Match($html, '(?s)id="d-VersionBaselineStatus".*?</details>').Value
-        $detail | Should -Match 'BaselineStale'
-        $detail | Should -Match 'Notepad\+\+'
+        $baseline = [regex]::Match($html, '(?s)id="d-VersionBaselineStatus".*?</details>').Value
+        $baseline | Should -Match 'BaselineStale'
+        $baseline | Should -Not -Match 'Notepad\+\+'
+        $applications = [regex]::Match($html, '(?s)id="d-VersionApplicationStatus".*?</details>').Value
+        $applications | Should -Match 'Notepad\+\+'
         $html | Should -Match 'Versions - Baseline and checks not done'
+        $html | Should -Match 'Versions - Applications'
     }
 
     It 'keeps the .NET Framework table of before, in the same area, when the baseline does not give the version (the check is off or excluded)' {
@@ -541,5 +544,88 @@ Describe 'SQL Server rows in what a run produces' {
         $items.Count | Should -Be 1
         $items[0].name | Should -Be 'SQL1 / AdvisoryNotFixed / SQL2022-2026-12'
         $items[0].severity | Should -Be 'warn'
+    }
+}
+
+Describe 'Application rows in what a run produces' {
+    BeforeAll {
+        function script:New-AppRow {
+            param([string]$Server = 'WFE1', [string]$Product = 'Notepad++', [string]$Check = 'BelowMinimum', [string]$Target = 'NPP-min', [bool]$IsInfo = $true, [string]$Detail = 'Notepad++ is 8.5.1, under the minimum 8.6.0.', [string]$Recommendation = 'Update Notepad++ on this server to 8.6.0 or later.')
+            New-VbRow -Server $Server -Product $Product -Check $Check -Target $Target -IsInfo $IsInfo -Detail $Detail -Recommendation $Recommendation
+        }
+    }
+
+    It 'has a line of its own in the card of the Versions area and one table in the detail for every application, in both languages (<Language>)' -ForEach @(
+        @{ Language = 'en-US'; Card = 'Versions &amp; support'; Title = 'Versions - Applications' }
+        @{ Language = 'fr-FR'; Card = 'Versions et support'; Title = 'Versions - Applications' }
+    ) {
+        $rows = @((New-AppRow), (New-AppRow -Server 'WFE2' -Product 'SQL Server Management Studio' -Check 'Verified' -Target '' -Detail 'version 20.2.30.0 has the fix for CVE-2026-1' -Recommendation ''), (New-VerifiedRow))
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows $rows) -Language $Language
+        $card = @($html -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] } | Where-Object { $_ -match "<h4>$([regex]::Escape($Card))</h4>" })
+        $card.Count | Should -Be 1
+        $lines = @([regex]::Matches($card[0], '<div class="rowline"><span>([^<]+)</span><span class="v (ok|warn|fail)">([^<]+)</span></div>') | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
+        @($lines | Where-Object { $_ -like "$Title|warn|*" }).Count | Should -Be 1
+        @([regex]::Matches($html, 'id="d-VersionApplicationStatus"')).Count | Should -Be 1
+        $detail = [regex]::Match($html, '(?s)id="d-VersionApplicationStatus".*?</details>').Value
+        $detail | Should -Match 'Notepad\+\+'
+        $detail | Should -Match 'SQL Server Management Studio'
+        $detail | Should -Not -Match 'Windows Server 2022 is supported'
+    }
+
+    It 'adds no section and no line when no application has a row, which is the page of before' {
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VerifiedRow)))
+        $html | Should -Not -Match 'id="d-VersionApplicationStatus"'
+        $html | Should -Not -Match 'Versions - Applications'
+    }
+
+    It 'is listed in the short alert email under the Versions area, with the server, the product and the check' {
+        $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-AppRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '<b>WFE1 / Notepad\+\+ / BelowMinimum</b>'
+        $html | Should -Match 'under the minimum 8\.6\.0'
+    }
+
+    It 'is told apart by its server, its check, its product and its target, so that two applications never share an item of the cockpit' {
+        $identity = InModuleScope SPSWeather.Common -Parameters @{ R = (New-AppRow) } { param($R) Get-SPSWeatherItemIdentity -Section 'VersionApplicationStatus' -Row $R }
+        $identity.Id | Should -Be 'VersionApplicationStatus|wfe1|belowminimum|notepad++|npp-min'
+        $identity.Name | Should -Be 'WFE1 / BelowMinimum / Notepad++ / NPP-min'
+        $same = InModuleScope SPSWeather.Common -Parameters @{ R = (New-AppRow -Detail 'Notepad++ is 8.5.2, under the minimum 8.6.0.') } { param($R) Get-SPSWeatherItemIdentity -Section 'VersionApplicationStatus' -Row $R }
+        $same.Id | Should -Be $identity.Id
+        $other = InModuleScope SPSWeather.Common -Parameters @{ R = (New-AppRow -Product 'SQL Server Management Studio') } { param($R) Get-SPSWeatherItemIdentity -Section 'VersionApplicationStatus' -Row $R }
+        $other.Id | Should -Not -Be $identity.Id
+    }
+
+    It 'counts a failing row as a failure, a row that has a recommendation as a warning, and a Verified row as healthy' {
+        $severity = { param($Row) InModuleScope SPSWeather.Common -Parameters @{ R = $Row } { param($R) Get-SPSWeatherRowSeverity -Row $R } }
+        & $severity (New-AppRow -IsInfo $false -Check 'AdvisoryNotFixed' -Target 'CVE-2026-1') | Should -Be 'fail'
+        & $severity (New-AppRow) | Should -Be 'warn'
+        & $severity (New-AppRow -Check 'NotChecked' -Target '') | Should -Be 'warn'
+        & $severity (New-AppRow -Check 'Verified' -Target '' -Recommendation '' -Detail 'version 8.9.0 is at least the minimum 8.6.0') | Should -Be 'ok'
+    }
+
+    It 'shows in the cockpit an item to watch for an application that is under its minimum, one for each application, with the section' {
+        $res = Join-Path -Path $TestDrive -ChildPath ('res-' + [guid]::NewGuid().ToString('N'))
+        New-Item -Path $res -ItemType Directory -Force | Out-Null
+        $file = Join-Path -Path $res -ChildPath 'zebes-PROD-CONTENT.json'
+        $rows = @((New-AppRow), (New-AppRow -Product 'SQL Server Management Studio' -Detail 'SQL Server Management Studio is 19.1, under the minimum 20.0.'), (New-AppRow -Server 'WFE2' -Check 'Verified' -Target '' -Recommendation '' -Detail 'version 8.9.0 is at least the minimum 8.6.0'))
+        [System.IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject (New-ReportWith -Rows $rows) -Depth 6))
+        (Get-Item -LiteralPath $file).LastWriteTime = [datetime]'2026-12-09T08:00:00'
+        $data = InModuleScope SPSWeather.Common -Parameters @{ R = $res } {
+            param($R)
+            Get-SPSWeatherCockpitData -ResultsFolder $R -Application 'zebes' -Environment 'PROD' -FarmName @('CONTENT') -RetentionDays 30 -Now ([datetime]'2026-12-09T09:00:00') -MaxItemsPerFarm 300 -MaxSnapshotsPerFarm 400 -WarningAction SilentlyContinue
+        }
+        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'VersionApplicationStatus' })
+        $items.Count | Should -Be 2
+        @($items | ForEach-Object { $_.name }) | Should -Contain 'WFE1 / BelowMinimum / Notepad++ / NPP-min'
+        @($items | ForEach-Object { $_.name }) | Should -Contain 'WFE1 / BelowMinimum / SQL Server Management Studio / NPP-min'
+        foreach ($item in $items) { $item.severity | Should -Be 'warn' }
+    }
+
+    It 'has its title in both languages, which is not its key, and the area of the Versions' {
+        $titles = InModuleScope SPSWeather.Common { @{ en = (Get-SPSWeatherResource -Language 'en-US')['Section_VersionApplicationStatus']; fr = (Get-SPSWeatherResource -Language 'fr-FR')['Section_VersionApplicationStatus'] } }
+        $titles.en | Should -Be 'Versions - Applications'
+        $titles.fr | Should -Be 'Versions - Applications'
+        $map = InModuleScope SPSWeather.Common { (Get-SPSWeatherEmailAreaMap).Map['VersionApplicationStatus'] }
+        $map[1] | Should -Be 'Versions'
     }
 }

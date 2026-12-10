@@ -5,9 +5,11 @@
 
         .DESCRIPTION
         Get-SPSVersionBaselineStatus gives the rows of all the products, each with its product. The report has one section for each product
-        (Windows Server, SharePoint Server, .NET Framework, Workflow Manager client) and one for what is not about a product (the baseline
-        file, the list of the servers): a product with its own table in the Versions & support card, with its OK or its alert. A row of a
-        product that has no section goes to the last one, so that no row is ever lost.
+        (Windows Server, SharePoint Server, .NET Framework, Workflow Manager client, SQL Server), one for the applications that the baseline
+        file declares and one for what is not about a product (the baseline file, the list of the servers): a product with its own table in
+        the Versions & support card, with its OK or its alert. The section of the applications holds the rows of every application, whatever
+        their number, and the Product column tells them apart: a row whose product is none of the others is about an application. A row with
+        no product goes to the last section, so that no row is ever lost.
 
         Returns an ordered table that has every section, in the order of the card, each with its rows (an empty list when it has none).
 
@@ -42,11 +44,13 @@
     $sections = [ordered]@{}
     foreach ($product in $products) { $sections[$product.Section] = New-Object -TypeName System.Collections.ArrayList }
     $fallback = $products[$products.Count - 1].Section
+    $applicationSection = @($products | Where-Object -FilterScript { $_.Key -eq 'Applications' })[0].Section
 
     foreach ($item in @($Row | Where-Object -FilterScript { $null -ne $_ })) {
         $name = if ($null -ne $item.PSObject.Properties['Product']) { "$($item.Product)" } else { '' }
         $product = @($products | Where-Object -FilterScript { $_.Name -eq $name })[0]
-        $target = if ($null -ne $product) { $product.Section } else { $fallback }
+        # A row with a product that SPSWeather does not judge by itself is about an application of the baseline file; a row with no product is not about one
+        $target = if ($null -ne $product) { $product.Section } elseif ($name.Trim().Length -gt 0) { $applicationSection } else { $fallback }
         [void]$sections[$target].Add($item)
     }
 

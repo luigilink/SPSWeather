@@ -20,6 +20,11 @@
         the cumulative updates with their own security fixes), and the build of a server is compared with the fixed build of its own track, never
         as a raw number across the tracks. The track comes from the build: under the first cumulative update of the major version (CuStart of its
         lifecycle entry) the build is on the GDR track, from it on the CU track.
+        Applications (Products of the baseline file, read from the list of the programs that Fact gives): a minimum version (BelowMinimum) and the CVE
+        that a version fixes (AdvisoryNotFixed), as for the Workflow Manager client. The version of an application on a server is the highest version
+        of its entries in the list of the programs. An application that is not installed has nothing to say; one whose version cannot be read is a
+        NotChecked row. The Fixed table of a CVE gives the fixed version for the major version of the installed version, or All for the others: a
+        version whose major version is not listed, with no All, is a NotInBaseline row and is not judged for that CVE. No check is added.
         NotInBaseline (warning): the baseline has no entry for the Windows build of a server.
         BaselineStale (warning): the baseline file is older than StaleAfterDays days, has no date, or is dated in the future.
         NotChecked (warning): a version could not be read, or the baseline could not be read. The check was not done: that is neither a
@@ -213,6 +218,9 @@
     $advisories = @(Get-Value -Object $Baseline -Name 'Advisories' | Where-Object -FilterScript { $null -ne $_ })
     $builds = @(Get-Value -Object $Baseline -Name 'SharePointBuilds' | Where-Object -FilterScript { $null -ne $_ } | Sort-Object -Property { ConvertTo-Comparable -Raw "$($_.Version)" })
     $minimums = @(Get-Value -Object $Baseline -Name 'Minimums' | Where-Object -FilterScript { $null -ne $_ })
+    # The applications that the baseline file declares have their name in the Product column, as a product that SPSWeather judges by itself
+    $applications = @(Get-Value -Object $Baseline -Name 'Products' | Where-Object -FilterScript { $null -ne $_ })
+    foreach ($application in $applications) { $names["$($application.Key)"] = "$($application.Name)" }
 
     # What is fine, for the server being judged: the sentences of each product, which the server then claims
     $parts = @{}
@@ -414,6 +422,61 @@
                 }
                 elseif (-not (Test-Excepted -Check 'BelowMinimum' -Target $minimum.Id -Product $names['WorkflowManagerClient'] -Server $server)) {
                     Add-Part -Product 'WorkflowManagerClient' -Sentence "version $wfmText is at least the minimum $($minimum.Minimum)$kb"
+                }
+            }
+        }
+
+        # The applications that the baseline file declares: a minimum version and the CVE that a version fixes. Only what the baseline has a word for is
+        # looked for, an application that is not installed has nothing to say, and one that cannot be read is never taken for one that is fine
+        foreach ($application in $applications) {
+            $applicationKey = "$($application.Key)"
+            $applicationMinimums = @($minimums | Where-Object -FilterScript { $_.Product -eq $applicationKey })
+            $applicationAdvisories = @($advisories | Where-Object -FilterScript { $_.Product -eq $applicationKey -and (Test-Included -Advisory $_) })
+            $judgeMinimums = (Test-Enabled -Check 'BelowMinimum') -and $applicationMinimums.Count -gt 0
+            $judgeAdvisories = (Test-Enabled -Check 'AdvisoryNotFixed') -and $applicationAdvisories.Count -gt 0
+            if (-not $judgeMinimums -and -not $judgeAdvisories) { continue }
+            $found = Get-SPSVersionBaselineProgramMatch -Product $application -Fact $serverFact
+            if ($found.State -eq 'Absent') { continue }
+            if ($found.State -eq 'Unreadable') {
+                Add-NotChecked -Server $server -Product $applicationKey -Detail "$($application.Name) on this server could not be read ($($found.Reason))"
+                continue
+            }
+            $installed = ConvertTo-Comparable -Raw $found.Version
+            foreach ($minimum in $applicationMinimums) {
+                if (-not $judgeMinimums) { break }
+                $required = ConvertTo-Comparable -Raw "$($minimum.Minimum)"
+                $kb = if ($minimum.Kb) { " (KB$($minimum.Kb))" } else { '' }
+                if ($installed -lt $required) {
+                    $reason = if ($minimum.Reason) { " $($minimum.Reason)" } else { '' }
+                    $source = if ($minimum.Source) { " See $($minimum.Source)." } else { '' }
+                    Add-Finding -Server $server -Product $applicationKey -Check 'BelowMinimum' -Target $minimum.Id -Severity $(if ("$($minimum.Severity)" -ieq 'Critical') { 'fail' } else { 'warn' }) `
+                        -Detail "$($application.Name) is $($found.Version), under the minimum $($minimum.Minimum)$kb.$reason" `
+                        -Recommendation "Update $($application.Name) on this server to $($minimum.Minimum) or later$kb.$source SPSWeather never installs an update."
+                }
+                elseif (-not (Test-Excepted -Check 'BelowMinimum' -Target $minimum.Id -Product $names[$applicationKey] -Server $server)) {
+                    Add-Part -Product $applicationKey -Sentence "version $($found.Version) is at least the minimum $($minimum.Minimum)$kb"
+                }
+            }
+            foreach ($advisory in $applicationAdvisories) {
+                if (-not $judgeAdvisories) { break }
+                $line = "$($installed.Major)"
+                $fixedKey = if ($null -ne $advisory.Fixed -and $advisory.Fixed.Contains($line)) { $line } elseif ($null -ne $advisory.Fixed -and $advisory.Fixed.Contains('All')) { 'All' } else { $null }
+                if ($null -eq $fixedKey) {
+                    Add-Finding -Server $server -Product $applicationKey -Check 'NotInBaseline' -Target $advisory.Id -Severity 'warn' `
+                        -Detail "$(Get-AdvisoryText -Advisory $advisory). The baseline gives no fixed version for the line $line of $($application.Name) (version $($found.Version)), so this update is not judged for it." `
+                        -Recommendation "Add the line $line, or All, to Fixed of the entry $($advisory.Id) in VersionBaseline.custom.json, or remove the entry if $($application.Name) is not concerned."
+                    continue
+                }
+                $fixed = Get-FixedFor -Advisory $advisory -Line $fixedKey
+                if ($null -eq $fixed) { continue }
+                if ($installed -lt $fixed) {
+                    $source = if ($advisory.Source) { " See $($advisory.Source)." } else { '' }
+                    Add-Finding -Server $server -Product $applicationKey -Check 'AdvisoryNotFixed' -Target $advisory.Id -Severity (Get-AdvisorySeverity -Advisory $advisory) `
+                        -Detail "$(Get-AdvisoryText -Advisory $advisory). $($application.Name) $($found.Version) is under the version that fixes it, $($advisory.Fixed[$fixedKey])." `
+                        -Recommendation "Update $($application.Name) on this server to $($advisory.Fixed[$fixedKey]) or later.$source SPSWeather never installs an update."
+                }
+                elseif (-not (Test-Excepted -Check 'AdvisoryNotFixed' -Target $advisory.Id -Product $names[$applicationKey] -Server $server)) {
+                    Add-Part -Product $applicationKey -Sentence "version $($found.Version) has the fix for $($advisory.Id)"
                 }
             }
         }

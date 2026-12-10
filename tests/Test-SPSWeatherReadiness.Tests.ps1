@@ -782,6 +782,11 @@ $Extra
         $script:badEntry = Invoke-Site -Baseline ((Get-BaselineJson -AgeDays 3) -replace '"MainstreamEnd": "2026-10-13"', '"MainstreamEnd": "soon"')
         $script:badCustom = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom 'not json either'
         $script:goodCustom = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom '{ "SchemaVersion": 1, "UpdatedOn": "2026-01-01", "Advisories": [ { "Id": "CVE-2027-0001", "Severity": "Low", "Product": "DotNetFramework", "Fixed": { "4.8": "4.8.4820.0" } } ] }'
+        $nppProduct = '{ "Key": "NotepadPlusPlus", "Name": "Notepad++", "Detect": { "Type": "UninstallEntry", "DisplayName": "^Notepad\\+\\+" } }'
+        $script:validApp = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom ('{ "SchemaVersion": 1, "UpdatedOn": "2026-01-01", "Products": [ ' + $nppProduct + ' ] }')
+        $script:badApp = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom ('{ "SchemaVersion": 1, "UpdatedOn": "2026-01-01", "Products": [ ' + $nppProduct + ', { "Key": "WindowsServer", "Name": "x", "Detect": { "Type": "UninstallEntry", "DisplayName": "^x" } } ] }')
+        $script:appException = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Custom ('{ "SchemaVersion": 1, "UpdatedOn": "2026-01-01", "Products": [ ' + $nppProduct + ' ] }') -Extra "    VersionBaseline = @{ Exceptions = @(@{ Check = 'BelowMinimum'; Product = 'Notepad++'; Reason = 'pinned' }) }"
+        $script:appExceptionUndeclared = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 3) -Extra "    VersionBaseline = @{ Exceptions = @(@{ Check = 'BelowMinimum'; Product = 'Notepad++'; Reason = 'pinned' }) }"
         $script:atLimit = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 60)
         $script:pastLimit = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 61)
         $script:longLimit = Invoke-Site -Baseline (Get-BaselineJson -AgeDays 100) -Extra "    VersionBaseline = @{ StaleAfterDays = 120 }"
@@ -845,6 +850,25 @@ $Extra
         $lines = Get-BaselineLines -Lines $goodCustom
         $lines.Count | Should -Be 1
         $lines[0] | Should -Match '^\[ OK \].*2 CVE'
+    }
+
+    It 'counts the applications that the files declare, none for a file that declares none' {
+        (Get-BaselineLines -Lines $fresh)[0] | Should -Match '^\[ OK \].*, 0 declared application\(s\)'
+        $lines = Get-BaselineLines -Lines $validApp
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[ OK \].*, 1 declared application\(s\)'
+    }
+
+    It 'warns for each application that is ignored, naming the entry, and keeps the others in the count' {
+        $lines = Get-BaselineLines -Lines $badApp
+        $lines.Count | Should -Be 1
+        $lines[0] | Should -Match '^\[WARN\].*VersionBaseline\.custom\.json\.Products\[2\] needs a Key'
+        $lines[0] | Should -Not -Match 'Products\[1\]'
+    }
+
+    It 'knows the applications that the files declare in an exception of the VersionBaseline block, and says when one is not declared' {
+        @($appException | Where-Object { $_ -match "Key 'VersionBaseline'" })[0] | Should -Match '^\[ OK \]'
+        @($appExceptionUndeclared | Where-Object { $_ -match "Key 'VersionBaseline'" })[0] | Should -Match '^\[WARN\].*Product must be one of'
     }
 
     It 'warns when the file is older than 60 days, the default of StaleAfterDays, and not before' {

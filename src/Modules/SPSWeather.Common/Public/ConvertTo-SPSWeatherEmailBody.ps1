@@ -158,6 +158,7 @@
         VersionDotNetFrameworkStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
         VersionWorkflowManagerStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
         VersionSqlServerStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
+        VersionApplicationStatus = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
         VersionBaselineStatus   = @{ Label = @('Server', 'Product', 'Check'); Detail = @('Detail') }
         SYSDiskUsageStatus      = @{ Label = @('Server', 'DriveLetter'); Detail = @('FreePercent', 'Status') }
         SYSEventViewerAppErrors = @{ Label = @('Server', 'Name'); Detail = @('Count') }

@@ -289,7 +289,8 @@ if ($null -ne $cfg) {
     # A value that cannot be used is a WARN, never a FAIL: the run ignores it and says so (Event ID 2001).
     if ($cfg.Contains('VersionBaseline')) {
         if (Get-Command -Name Get-SPSWeatherVersionBaselineSetting -ErrorAction SilentlyContinue) {
-            $versionBaselineCheck = Get-SPSWeatherVersionBaselineSetting -Config $cfg
+            # An exception can name an application that the baseline file declares
+            $versionBaselineCheck = Get-SPSWeatherVersionBaselineSetting -Config $cfg -ConfigFolder (Join-Path -Path $PSScriptRoot -ChildPath 'Config')
             if (@($versionBaselineCheck.Messages).Count -gt 0) {
                 foreach ($versionBaselineMessage in @($versionBaselineCheck.Messages)) { Add-CheckResult -Section 'Config' -Name "Key 'VersionBaseline'" -Status 'WARN' -Detail $versionBaselineMessage }
             }
@@ -322,7 +323,7 @@ if ($null -ne $cfg) {
             foreach ($baselineMessage in @($baselineCheck.Messages)) { Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail $baselineMessage }
             $baseline = $baselineCheck.Baseline
             $baselineAge = if ($null -ne $baseline.UpdatedOn) { [int]((Get-Date).Date - $baseline.UpdatedOn).TotalDays } else { $null }
-            $baselineDetail = "updated $(if ($null -eq $baselineAge) { 'on an unknown date' } elseif ($baselineAge -lt 0) { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), which is in the future" } else { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), $baselineAge day(s) ago" }); $(@($baseline.Lifecycle).Count) lifecycle, $(@($baseline.Advisories).Count) CVE, $(@($baseline.SharePointBuilds).Count) SharePoint build(s), $(@($baseline.Minimums).Count) minimum(s)"
+            $baselineDetail = "updated $(if ($null -eq $baselineAge) { 'on an unknown date' } elseif ($baselineAge -lt 0) { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), which is in the future" } else { "$($baseline.UpdatedOn.ToString('yyyy-MM-dd')), $baselineAge day(s) ago" }); $(@($baseline.Lifecycle).Count) lifecycle, $(@($baseline.Advisories).Count) CVE, $(@($baseline.SharePointBuilds).Count) SharePoint build(s), $(@($baseline.Minimums).Count) minimum(s), $(@($baseline.Products).Count) declared application(s)"
             $baselineLimit = if (Get-Command -Name Get-SPSWeatherVersionBaselineSetting -ErrorAction SilentlyContinue) { (Get-SPSWeatherVersionBaselineSetting -Config $cfg).StaleAfterDays } else { 60 }
             if ($null -eq $baselineAge -or $baselineAge -lt 0) {
                 Add-CheckResult -Section 'Config' -Name 'Version baseline file' -Status 'WARN' -Detail "$baselineDetail (check the UpdatedOn date of the file)"

@@ -92,8 +92,8 @@ Describe 'The wiki page: SQL Server in the rest of the page' {
     It 'names the SQL Server product in the checks, the targets and the causes of NotInBaseline, with the three causes that SQL Server adds' {
         $flat | Should -Match 'Windows Server or SQL Server is \*\*past the end of its extended support\*\*'
         $flat | Should -Match 'within `WarnBeforeEndDays` days\*\* \(90 by default\)'
-        $flat | Should -Match 'It has seven causes'
-        $flat | Should -Match 'turns the seven causes off'
+        $flat | Should -Match 'It has eight causes'
+        $flat | Should -Match 'turns the eight causes off'
         foreach ($target in 'SQL Server 18.0', 'SQL Server 16.0', 'SQL2022-2026-12', 'SqlServer2016') { $wiki | Should -Match ([regex]::Escape($target)) }
         $wiki | Should -Match '\| The SQL Server version is not known \| `SQL Server` \|'
         $wiki | Should -Match '\| The track of a SQL Server build is not known \| `SQL Server` \|'
@@ -105,8 +105,8 @@ Describe 'The wiki page: SQL Server in the rest of the page' {
         $wiki | Should -Match '`Product` `SqlServer`, a \*\*`SqlMajor`\*\*'
         $wiki | Should -Match '\| `SqlServer` \| A table by line \(`16\.0`\), then by track, with the KB as a text \|'
         $wiki | Should -Match '\| `SqlServer` \| The major version and the minor, as `16\.0`'
-        $wiki | Should -Match '`Product` \(`WorkflowManagerClient` or `SqlServer`\)'
-        $wiki | Should -Match '`DotNetFramework`, `WindowsServer`, `SharePointServer` or `SqlServer`'
+        $wiki | Should -Match '`Product` \(`WorkflowManagerClient`, `SqlServer` or the `Key` of an application that `Products` declares\)'
+        $wiki | Should -Match '`DotNetFramework`, `WindowsServer`, `SharePointServer`, `SqlServer` or the `Key` of an application that `Products` declares'
     }
 
     It 'has a section of the report and a line of the table of the products for SQL Server, before the baseline, and says the identity of its rows' {
@@ -121,7 +121,7 @@ Describe 'The wiki page: SQL Server in the rest of the page' {
     }
 
     It 'names SQL Server among the products that an exception can name, with an example for each of its two targets' {
-        $flat | Should -Match '`SharePoint Server`, `Workflow Manager client` or `SQL Server`'
+        $flat | Should -Match '`SharePoint Server`, `Workflow Manager client`, `SQL Server`, or the `Name` or the `Key` of an application'
         $flat | Should -Match 'a `Product` that is not one of the five'
         $wiki | Should -Match "Check = 'LifecycleEnded'; Target = 'SqlServer2016'"
         $wiki | Should -Match "Check = 'AdvisoryNotFixed'; Target = 'SQL2022-2026-12'; Server = 'SQL1'"
@@ -227,7 +227,7 @@ Describe 'The change log, the example configuration and the strings: SQL Server'
     It 'says SQL Server in the example configuration, with the product among those that an exception can name, and the rating of the updates' {
         $example | Should -Match 'It also judges SQL Server from the instances that the\s+# SQL checks read'
         $example | Should -Match "set MinSeverity = 'Important'"
-        $example | Should -Match 'Workflow Manager client, SQL Server\) and Server'
+        $example | Should -Match 'Workflow Manager client, SQL Server, or the\s+#\s+Name of an application that Config\\VersionBaseline\.custom\.json declares in its\s+#\s+list Products\) and Server'
     }
 
     It 'has the title of the SQL Server section in both languages, starting with Versions - like the others' {
