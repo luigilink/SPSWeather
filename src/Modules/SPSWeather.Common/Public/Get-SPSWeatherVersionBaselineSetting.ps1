@@ -11,7 +11,7 @@
         BuildOutOfSupport, BuildSupportEnding, BelowMinimum, NotInBaseline, BaselineStale). NotChecked, which says that a version could not
         be read, is not one of them: what could not be checked is never hidden. A check that is turned off also stops saying that its
         subject is fine. Exceptions lists deliberate differences: a table with Check, at least one of Target (the Id of a CVE, of a
-        lifecycle entry or of a minimum), Product (Windows Server, .NET Framework, SharePoint Server, Workflow Manager client) and Server,
+        lifecycle entry or of a minimum), Product (Windows Server, .NET Framework, SharePoint Server, Workflow Manager client, SQL Server) and Server,
         and an optional Reason that is only for the people who read the configuration. An exception that holds a key that is not known (a
         misspelled Server, for instance) is ignored as a whole: kept without that key it would apply to every server.
 
@@ -50,6 +50,7 @@
         [PSCustomObject]@{ Key = 'DotNetFramework'; Name = '.NET Framework' }
         [PSCustomObject]@{ Key = 'SharePointServer'; Name = 'SharePoint Server' }
         [PSCustomObject]@{ Key = 'WorkflowManagerClient'; Name = 'Workflow Manager client' }
+        [PSCustomObject]@{ Key = 'SqlServer'; Name = 'SQL Server' }
     )
     $messages = New-Object -TypeName System.Collections.ArrayList
 

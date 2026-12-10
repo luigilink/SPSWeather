@@ -958,7 +958,7 @@ Describe 'Entry script version baseline' {
     It 'adds the section to the report, with its table started empty' {
         $entrySource | Should -Match '\$tbVersionBaselineStatus = @\(\)'
         $entrySource | Should -Match '\$versionSections = Get-SPSVersionBaselineSection -Row \$tbVersionBaselineStatus'
-        foreach ($section in 'VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionBaselineStatus') {
+        foreach ($section in 'VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus') {
             $entrySource | Should -Match "$section\s+= \`$versionSections\['$section'\]"
         }
     }
@@ -975,34 +975,47 @@ Describe 'Entry script version baseline' {
 
     Context 'the block that checks the versions against the baseline' {
         BeforeAll {
-            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''VersionBaselineStatus''\)\)\) \{.*?-ConfigFolder \$pathConfigFolder\s*\r?\n\s*\})')
+            $match = [regex]::Match($entrySource, '(?s)((?<![a-z])if \(-not\(\$ExclusionRules\.Contains\(''VersionBaselineStatus''\)\)\) \{.*?-ConfigFolder \$pathConfigFolder\s*\r?\n\s*\})')
             $script:baselineBlock = $match.Groups[1].Value
             function script:Invoke-BaselineBlock {
-                param($Exclusions = @('None'))
+                param($Exclusions = @('None'), $SqlStatus = $null)
                 $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList); Output = (New-Object -TypeName System.Collections.ArrayList) }
                 $rows = & {
-                    param($ExclusionRules, $block, $captured)
+                    param($ExclusionRules, $block, $captured, $sqlStatus)
                     $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $spServers = @('APP1', 'WFE1'); $versionBaselineSetting = 'setting'; $pathConfigFolder = 'C:\SPSWeather\Config'
                     $tbVersionBaselineStatus = @('already')
                     function Write-Output { param($InputObject) [void]$captured.Output.Add($InputObject) }
                     function Get-SPSVersionBaselineStatus {
-                        param($Server, $InstallAccount, $Farm, $Servers, $Setting, $ConfigFolder)
-                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Servers = $Servers; Setting = $Setting; ConfigFolder = $ConfigFolder })
+                        param($Server, $InstallAccount, $Farm, $Servers, $Setting, $SqlInstance, $ConfigFolder)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Servers = $Servers; Setting = $Setting; SqlInstance = @($SqlInstance); ConfigFolder = $ConfigFolder })
                         [PSCustomObject]@{ Check = 'AdvisoryNotFixed' }
                     }
                     . ([scriptblock]::Create($block)) | Out-Null
                     $tbVersionBaselineStatus
-                } $Exclusions $baselineBlock $captured
+                } $Exclusions $baselineBlock $captured $SqlStatus
                 [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls); Output = @($captured.Output) }
             }
         }
 
-        It 'finds the block, in the part of the run that has the servers of the farm' {
+        It 'finds the block after the SQL Server part of the run, whose instances it judges, and only for a farm whose servers were listed' {
             $baselineBlock | Should -Match 'Get-SPSVersionBaselineStatus -Server \$spTargetServer'
-            $inside = $entrySource.IndexOf('if ($null -ne $spServers) {')
-            $inside | Should -BeGreaterThan 0
-            $entrySource.IndexOf($baselineBlock) | Should -BeGreaterThan $inside
-            $entrySource.IndexOf($baselineBlock) | Should -BeLessThan $entrySource.IndexOf('$sqlStatus = $null')
+            $at = $entrySource.IndexOf($baselineBlock)
+            $at | Should -BeGreaterThan $entrySource.IndexOf('$sqlStatus = Get-SPSSqlStatus')
+            $at | Should -BeLessThan $entrySource.IndexOf('$tbSPSLimitStatus += Get-SPSLimitStatus')
+            $entrySource.Substring($at - 80, 80) | Should -Match 'if \(\$null -ne \$spServers\) \{\s*$'
+        }
+
+        It 'gives the baseline the instances that the SQL checks read, and says so in the transcript when they were not read' {
+            $notRead = 'SQL Server is not judged against the version baseline: every SQL check is in ExclusionRules, so the SQL servers were not read'
+            $status = [PSCustomObject]@{ Instances = @([PSCustomObject]@{ SqlServer = 'SQL1'; Version = '16.0.1000.6' }, [PSCustomObject]@{ SqlServer = 'SQL2'; Version = '15.0.4430.1' }) }
+            $read = Invoke-BaselineBlock -SqlStatus $status
+            @($read.Calls[0].SqlInstance).Count | Should -Be 2
+            @($read.Calls[0].SqlInstance | ForEach-Object { $_.SqlServer }) | Should -Be @('SQL1', 'SQL2')
+            $read.Output | Should -Not -Contain $notRead
+            $none = Invoke-BaselineBlock
+            @($none.Calls[0].SqlInstance).Count | Should -Be 0
+            $none.Output | Should -Contain $notRead
+            (Invoke-BaselineBlock -Exclusions @('VersionBaselineStatus')).Output | Should -Not -Contain $notRead
         }
 
         It 'calls the collector once for the farm, with the servers, the resolved setting and the Config folder, and adds the rows to the table' {

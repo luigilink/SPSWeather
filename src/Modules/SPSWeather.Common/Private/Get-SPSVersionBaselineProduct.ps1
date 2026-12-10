@@ -26,6 +26,7 @@
         [PSCustomObject]@{ Key = 'SharePointServer'; Name = 'SharePoint Server'; Section = 'VersionSharePointServerStatus' }
         [PSCustomObject]@{ Key = 'DotNetFramework'; Name = '.NET Framework'; Section = 'VersionDotNetFrameworkStatus' }
         [PSCustomObject]@{ Key = 'WorkflowManagerClient'; Name = 'Workflow Manager client'; Section = 'VersionWorkflowManagerStatus' }
+        [PSCustomObject]@{ Key = 'SqlServer'; Name = 'SQL Server'; Section = 'VersionSqlServerStatus' }
         [PSCustomObject]@{ Key = 'Versions'; Name = 'Versions'; Section = 'VersionBaselineStatus' }
     )
 }

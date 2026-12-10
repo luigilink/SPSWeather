@@ -23,6 +23,7 @@ $script:SPSWeatherIdentityColumns = @{
     VersionSharePointServerStatus = @('Server', 'Check', 'Target')
     VersionDotNetFrameworkStatus = @('Server', 'Check', 'Target')
     VersionWorkflowManagerStatus = @('Server', 'Check', 'Target')
+    VersionSqlServerStatus = @('Server', 'Check', 'Target')
     VersionBaselineStatus    = @('Server', 'Check', 'Product', 'Target')
     SYSEventViewerAppErrors  = @('Server', 'ID', 'Name', 'FindingKey')
     SYSDiskUsageStatus       = @('Server', 'DriveLetter')

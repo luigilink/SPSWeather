@@ -13,11 +13,12 @@ BeforeAll {
         [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = 20348; OsUbr = 5870; DotNetRelease = 528449; DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = $SystemWeb }); SharePointBuild = '16.0.20326.20278'; WorkflowManagerClient = '' }
     }
     function script:Invoke-Status {
-        param($Data = $null, $Facts = $null, $Setting = $null, [switch]$DataThrows, [switch]$FactThrows, [switch]$JudgeThrows, $Servers = @('WFE1', 'WFE2'))
+        param($Data = $null, $Facts = $null, $Setting = $null, [switch]$DataThrows, [switch]$FactThrows, [switch]$JudgeThrows, $Servers = @('WFE1', 'WFE2'), $SqlInstance = $null)
         if ($null -eq $Data) { $Data = [PSCustomObject]@{ Baseline = $script:shipped; Error = ''; Messages = @() } }
         if ($null -eq $Facts) { $Facts = @((New-Fact -Server 'WFE1'), (New-Fact -Server 'WFE2')) }
         $global:StatusTest = @{ Data = $Data; Facts = $Facts; DataThrows = [bool]$DataThrows; FactThrows = [bool]$FactThrows; DataCalls = 0; FactCalls = 0; FactArguments = $null; DataArguments = $null; Warnings = @() }
         $global:StatusSetting = $Setting
+        $global:StatusSqlInstance = $SqlInstance
         $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred; Servers = $Servers; Judge = [bool]$JudgeThrows } {
             param($Cred, $Servers, $Judge)
             Mock Get-SPSVersionBaselineData {
@@ -36,6 +37,7 @@ BeforeAll {
             Mock Write-Warning { $global:StatusTest.Warnings += @($Message) }
             $arguments = @{ Server = 'APP1.contoso.com'; InstallAccount = $Cred; Farm = 'CONTENT'; Servers = $Servers; ConfigFolder = 'C:\SPSWeather\Config' }
             if ($null -ne $global:StatusSetting) { $arguments.Setting = $global:StatusSetting }
+            if ($null -ne $global:StatusSqlInstance) { $arguments.SqlInstance = $global:StatusSqlInstance }
             @(Get-SPSVersionBaselineStatus @arguments)
         }
         $list = @()
@@ -45,7 +47,7 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Variable -Name StatusTest, StatusSetting -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable -Name StatusTest, StatusSetting, StatusSqlInstance -Scope Global -ErrorAction SilentlyContinue
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
 }
 
@@ -158,5 +160,88 @@ Describe 'Get-SPSVersionBaselineStatus: it never stops a run, and never takes a 
 
     It 'works without a setting, with the defaults' {
         (Invoke-Status).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Get-SPSVersionBaselineStatus: the SQL servers, which are the instances that the SQL checks read' {
+    BeforeAll {
+        # What Get-SPSSqlStatus gives for an instance: the alias that SharePoint uses, the name that SQL Server says, and its version
+        function script:New-Instance {
+            param([string]$SqlServer = 'sqlalias', [string]$ServerName = 'SQL1', [string]$Version = '16.0.1000.6', [string]$Edition = 'Developer Edition (64-bit)', [string]$Level = 'RTM', [string]$Update = '', [string]$Recommendation = '')
+            [PSCustomObject]@{ Farm = 'CONTENT'; SqlServer = $SqlServer; ServerName = $ServerName; Edition = $Edition; Version = $Version; ProductLevel = $Level; UpdateLevel = $Update; MaxDop = 1; Recommendation = $Recommendation; IsInfo = ($Edition -ne 'unreachable') }
+        }
+        $script:important = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ MinSeverity = 'Important' } }
+    }
+
+    It 'judges no SQL Server when it is given no instance' {
+        $rows = Invoke-Status
+        @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' }).Count | Should -Be 0
+    }
+
+    It 'judges the instances that it is given, by the name that SQL Server says and not by the alias that SharePoint uses' {
+        $rows = Invoke-Status -Setting $script:important -SqlInstance @((New-Instance))
+        $sql = @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' })
+        @($sql | Where-Object -FilterScript { $_.Check -eq 'AdvisoryNotFixed' }).Count | Should -Be 1
+        $sql | ForEach-Object -Process { $_.Server | Should -Be 'SQL1' }
+        @($sql | Where-Object -FilterScript { $_.Check -eq 'Verified' })[0].Detail | Should -Match 'SQL Server 2022 is supported until 2033-01-11'
+        @($sql | Where-Object -FilterScript { $_.Check -eq 'AdvisoryNotFixed' })[0].Target | Should -Be 'SQL2022-2026-12'
+    }
+
+    It 'does not read the SQL servers again: the versions come from the instances and the remote reader is not asked for them' {
+        $null = Invoke-Status -SqlInstance @((New-Instance))
+        $global:StatusTest.FactCalls | Should -Be 1
+        @($global:StatusTest.FactArguments.Servers) | Should -Be @('WFE1', 'WFE2')
+    }
+
+    It 'takes the alias for the name of the server when the instance has no name' {
+        $rows = Invoke-Status -SqlInstance @((New-Instance -SqlServer 'sqlalias' -ServerName ''))
+        @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' })[0].Server | Should -Be 'sqlalias'
+    }
+
+    It 'judges an instance that two aliases reach once' {
+        $rows = Invoke-Status -Setting $script:important -SqlInstance @((New-Instance -SqlServer 'alias1'), (New-Instance -SqlServer 'alias2'))
+        @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' -and $_.Check -eq 'AdvisoryNotFixed' }).Count | Should -Be 1
+    }
+
+    It 'gives a NotChecked row, with the reason, for an instance that could not be reached, and still judges the others' {
+        $down = New-Instance -SqlServer 'SQL9' -ServerName 'SQL9' -Version '' -Edition 'unreachable' -Level '' -Recommendation 'Query failed: A network-related or instance-specific error occurred'
+        $rows = Invoke-Status -SqlInstance @($down, (New-Instance))
+        $notChecked = @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' -and $_.Check -eq 'NotChecked' })
+        $notChecked.Count | Should -Be 1
+        $notChecked[0].Server | Should -Be 'SQL9'
+        $notChecked[0].Detail | Should -Be 'The version of this SQL Server could not be read (A network-related or instance-specific error occurred): the check was not done.'
+        @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' -and $_.Check -eq 'Verified' -and $_.Server -eq 'SQL1' }).Count | Should -Be 1
+    }
+
+    It 'says that the instance did not answer when the unreachable row gives no reason' {
+        $down = New-Instance -SqlServer 'SQL9' -ServerName 'SQL9' -Version '' -Edition 'unreachable' -Recommendation ''
+        $rows = Invoke-Status -SqlInstance @($down)
+        @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' -and $_.Check -eq 'NotChecked' })[0].Detail | Should -Match 'could not be read \(the instance did not answer\)'
+    }
+
+    It 'gives a NotChecked row for an instance that answered with no version' {
+        $rows = Invoke-Status -SqlInstance @((New-Instance -Version ''))
+        $notChecked = @($rows | Where-Object -FilterScript { $_.Product -eq 'SQL Server' -and $_.Check -eq 'NotChecked' })
+        $notChecked.Count | Should -Be 1
+        $notChecked[0].Detail | Should -Match 'The version of this SQL Server could not be read: the check was not done'
+    }
+
+    It 'shows the level of the build that the instance gave (RTM, CU28) in the detail' {
+        $rows = Invoke-Status -Setting $script:important -SqlInstance @((New-Instance -Version '16.0.4325.4' -Level 'RTM' -Update 'CU28'))
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'AdvisoryNotFixed' -and $_.Product -eq 'SQL Server' })[0].Detail | Should -Match 'SQL Server build 16.0.4325.4 \(RTM, CU28\) is on the CU track'
+    }
+
+    It 'gives the NotChecked row of the baseline, and nothing of SQL Server, when the baseline cannot be read' {
+        $rows = Invoke-Status -Data ([PSCustomObject]@{ Baseline = $null; Error = 'the file is gone'; Messages = @() }) -SqlInstance @((New-Instance))
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Product | Should -Be 'Versions'
+    }
+
+    It 'does not stop the run when the judge breaks, with SQL servers too' {
+        $rows = Invoke-Status -JudgeThrows -SqlInstance @((New-Instance))
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -Match 'could not be judged \(broken\)'
     }
 }

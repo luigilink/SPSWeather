@@ -239,15 +239,17 @@
     # Server past the end of its extended support, a SharePoint Server Subscription Edition build whose
     # Public Update is no longer supported (a Public Update is supported one year), a build under the
     # one that fixes a critical CVE (.NET Framework, Windows, SharePoint), and a component under its
-    # minimum version (Workflow Manager client). What is fine is said too, with the date of the
-    # baseline. It only reads: it never installs an update. The values below are the defaults.
+    # minimum version (Workflow Manager client). It also judges SQL Server from the instances that the
+    # SQL checks read: the end of support of its version and its security updates (Microsoft rates them
+    # Important: set MinSeverity = 'Important' to have them judged). What is fine is said too, with the
+    # date of the baseline. It only reads: it never installs an update. The values below are the defaults.
     #   Disabled          : checks to turn off, among LifecycleEnded, LifecycleEnding, AdvisoryNotFixed,
     #                       BuildOutOfSupport, BuildSupportEnding, BelowMinimum, NotInBaseline,
     #                       BaselineStale; VersionBaselineStatus in ExclusionRules turns them all off.
     #                       NotChecked (a version could not be read) cannot be turned off.
     #   Exceptions        : deliberate differences. A table with Check and at least one of Target (the
     #                       Id of a CVE, of a lifecycle entry or of a minimum), Product (Windows Server,
-    #                       .NET Framework, SharePoint Server, Workflow Manager client) and Server;
+    #                       .NET Framework, SharePoint Server, Workflow Manager client, SQL Server) and Server;
     #                       Reason is for the people who read this file. Example (Windows Server 2016
     #                       under an Extended Security Update subscription):
     #                       @{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Reason = 'ESU' }

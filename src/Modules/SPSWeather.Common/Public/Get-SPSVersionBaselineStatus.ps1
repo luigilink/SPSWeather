@@ -2,8 +2,8 @@
     <#
         .SYNOPSIS
         Checks the versions that the servers of a farm run against the version baseline: the end of support of Windows Server and of the
-        SharePoint build, the build that fixes a critical CVE (.NET Framework, Windows, SharePoint), and the minimum version of the
-        Workflow Manager client.
+        SharePoint build, the build that fixes a critical CVE (.NET Framework, Windows, SharePoint), the end of support and the security
+        updates of SQL Server, and the minimum version of the Workflow Manager client.
 
         .DESCRIPTION
         The version baseline check of the report (section VersionBaselineStatus). The baseline is a file (VersionBaseline.json, and the
@@ -11,7 +11,8 @@
         of SPSWeather. See the wiki page Version-Baseline.
 
         It reads the baseline (Get-SPSVersionBaselineData), then the versions on each server (Get-SPSVersionBaselineFact, read-only, one
-        remote session per server), and judges the facts with Get-SPSVersionBaselineRow. Nothing is ever changed: an update is never
+        remote session per server), and judges the facts with Get-SPSVersionBaselineRow. The versions of the SQL servers are not read again:
+        they are the instances that Get-SPSSqlStatus already read in the run (SqlInstance). Nothing is ever changed: an update is never
         installed.
 
         A baseline or a version that could not be read gives a NotChecked row that says so: it is never taken for a farm with no problem.
@@ -31,6 +32,10 @@
 
         .PARAMETER Setting
         The result of Get-SPSWeatherVersionBaselineSetting. Without it the check works with its defaults.
+
+        .PARAMETER SqlInstance
+        The instances of the SQL servers of the farm, as Get-SPSSqlStatus gives them (its Instances): the version of each is judged. Without
+        them SQL Server is not judged.
 
         .PARAMETER ConfigFolder
         The folder that holds VersionBaseline.json (the Config folder of SPSWeather).
@@ -61,6 +66,10 @@
         [Parameter()]
         [AllowNull()]
         $Setting,
+
+        [Parameter()]
+        [AllowNull()]
+        $SqlInstance,
 
         [Parameter(Mandatory = $true)]
         [System.String]
@@ -98,8 +107,18 @@
             })
     }
 
+    # A SQL server that could not be reached has no version and says why; the same instance reached by two aliases is judged once by the judge
+    $sqlFacts = @(@($SqlInstance | Where-Object -FilterScript { $null -ne $_ }) | ForEach-Object -Process {
+            $name = "$($_.ServerName)".Trim()
+            if (-not $name) { $name = "$($_.SqlServer)".Trim() }
+            $version = "$($_.Version)".Trim()
+            $problem = if ("$($_.Edition)" -eq 'unreachable') { (("$($_.Recommendation)" -replace '^Query failed:\s*', '').Trim()) } else { '' }
+            if ("$($_.Edition)" -eq 'unreachable' -and -not $problem) { $problem = 'the instance did not answer' }
+            [PSCustomObject]@{ Farm = $Farm; Server = $name; Version = $version; ProductLevel = "$($_.ProductLevel)"; UpdateLevel = "$($_.UpdateLevel)"; Edition = "$($_.Edition)"; Error = $problem }
+        })
+
     try {
-        return @(Get-SPSVersionBaselineRow -Farm $Farm -Setting $Setting -Baseline $data.Baseline -Fact $facts)
+        return @(Get-SPSVersionBaselineRow -Farm $Farm -Setting $Setting -Baseline $data.Baseline -Fact $facts -SqlFact $sqlFacts)
     }
     catch {
         Write-Warning -Message "Version baseline of farm '$Farm': the versions could not be judged ($($_.Exception.Message))."

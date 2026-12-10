@@ -514,17 +514,6 @@ else {
                         -Setting $kerberosSpnSetting
                 }
 
-                # The versions the servers run against the version baseline file: the end of support, the CVE that a build does not fix, a minimum version (read-only)
-                if (-not($ExclusionRules.Contains('VersionBaselineStatus'))) {
-                    Write-Output 'Checking the versions of the servers against the version baseline'
-                    $tbVersionBaselineStatus += Get-SPSVersionBaselineStatus -Server $spTargetServer `
-                        -InstallAccount $ADM `
-                        -Farm "$($spFarm.Name)" `
-                        -Servers $spServers `
-                        -Setting $versionBaselineSetting `
-                        -ConfigFolder $pathConfigFolder
-                }
-
                 # Get Last Reboot Status
                 Write-Output 'Getting Last Reboot Status for Each SharePoint Server'
                 $tbSYSLastRebootStatus += Get-SYSLastRebootStatus -Server $spTargetServer `
@@ -592,6 +581,22 @@ else {
                 if (-not $ExclusionRules.Contains('SQLAliasStatus')) { $tbSQLAliasStatus += $sqlStatus.Aliases }
             }
 
+            # The versions the servers run against the version baseline file: the end of support, the CVE and the security updates that a build does not
+            # fix, a minimum version (read-only). It comes after the SQL checks: the versions of the SQL servers are the instances that they read.
+            if ($null -ne $spServers) {
+                if (-not($ExclusionRules.Contains('VersionBaselineStatus'))) {
+                    Write-Output 'Checking the versions of the servers against the version baseline'
+                    if ($null -eq $sqlStatus) { Write-Output 'SQL Server is not judged against the version baseline: every SQL check is in ExclusionRules, so the SQL servers were not read' }
+                    $tbVersionBaselineStatus += Get-SPSVersionBaselineStatus -Server $spTargetServer `
+                        -InstallAccount $ADM `
+                        -Farm "$($spFarm.Name)" `
+                        -Servers $spServers `
+                        -Setting $versionBaselineSetting `
+                        -SqlInstance @($(if ($null -ne $sqlStatus) { $sqlStatus.Instances })) `
+                        -ConfigFolder $pathConfigFolder
+                }
+            }
+
             # Supported limits of SharePoint (content database size, sites per database, web applications, ...). A farm below every
             # threshold gives no row. It judges the sections collected above, so it comes after them; it never stops the run.
             if (-not $ExclusionRules.Contains('LimitStatus')) {
@@ -645,6 +650,7 @@ else {
             VersionSharePointServerStatus = $versionSections['VersionSharePointServerStatus']
             VersionDotNetFrameworkStatus  = $versionSections['VersionDotNetFrameworkStatus']
             VersionWorkflowManagerStatus  = $versionSections['VersionWorkflowManagerStatus']
+            VersionSqlServerStatus        = $versionSections['VersionSqlServerStatus']
             VersionBaselineStatus         = $versionSections['VersionBaselineStatus']
             SYSEventViewerAppErrors  = $tbSYSEventViewerAppErrors
             SYSDiskUsageStatus       = $tbSYSDiskUsageStatus
