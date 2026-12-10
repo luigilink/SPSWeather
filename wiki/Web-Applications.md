@@ -60,7 +60,7 @@ The row of a check has the web application, the check and the **setting** that i
 | Check | The setting holds |
 |---|---|
 | `ListViewThresholdRaised` | `MaxItemsPerThrottledOperation`, or `MaxItemsPerThrottledOperationWarningLevel` |
-| `ObjectCacheAccounts` | `portalsuperuseraccount`, or `portalsuperreaderaccount` (the not set Super Reader, the same account and the missing policy of the reader) |
+| `ObjectCacheAccounts` | `portalsuperuseraccount` (the missing policy of the Super User), `portalsuperreaderaccount` (the not set Super Reader, and the missing policy of the reader), or `portalsuperuseraccount and portalsuperreaderaccount` (the same account for both) |
 | `DesignerPolicy` | The Designer setting (`AllowDesigner`, ...) |
 | `NotChecked` | `Throttling`, `ObjectCache`, `Designer`, or a Designer setting; nothing for the farm |
 

@@ -53,13 +53,13 @@ Describe 'The wiki page: what it says that the code does' {
 
     It 'gives the settings that a row names, as the code writes them' {
         $section = Get-Section 'The checks'
-        foreach ($name in 'MaxItemsPerThrottledOperation', 'MaxItemsPerThrottledOperationWarningLevel', 'portalsuperuseraccount', 'portalsuperreaderaccount', 'Throttling', 'ObjectCache', 'Designer') { $section | Should -Match ('`' + $name + '`') }
+        foreach ($name in 'MaxItemsPerThrottledOperation', 'MaxItemsPerThrottledOperationWarningLevel', 'portalsuperuseraccount', 'portalsuperreaderaccount', 'portalsuperuseraccount and portalsuperreaderaccount', 'Throttling', 'ObjectCache', 'Designer') { $section | Should -Match ('`' + $name + '`') }
         # Each of them is the Setting of a row that the judge gives
         $web = [PSCustomObject]@{ Name = 'W'; IsCentralAdministration = $false; Claims = $true; Throttle = [PSCustomObject]@{ Threshold = 9000; WarningLevel = 9500 }; ThrottleError = ''
             ObjectCache = [PSCustomObject]@{ SuperUser = 'x'; SuperReader = 'x'; SuperUserPolicy = @(); SuperReaderPolicy = @() }; ObjectCacheError = ''; Designer = $null; DesignerError = 'x' }
         $rows = InModuleScope SPSWeather.Common -Parameters @{ F = [PSCustomObject]@{ WebApplications = @($web); Error = '' }; S = (Get-SPSWeatherWebApplicationSetting -Config @{ WebApplications = @{ Designer = @{ AllowDesigner = $false } } }) } { param($F, $S) @(Get-SPSWebApplicationRow -Farm 'C' -Setting $S -Fact $F) }
         $given = @($rows | ForEach-Object -Process { $_.Setting } | Sort-Object -Unique)
-        foreach ($name in 'MaxItemsPerThrottledOperation', 'MaxItemsPerThrottledOperationWarningLevel', 'portalsuperuseraccount', 'portalsuperreaderaccount', 'Designer') { $given | Should -Contain $name }
+        foreach ($name in 'MaxItemsPerThrottledOperation', 'MaxItemsPerThrottledOperationWarningLevel', 'portalsuperuseraccount', 'portalsuperreaderaccount', 'portalsuperuseraccount and portalsuperreaderaccount', 'Designer') { $given | Should -Contain $name }
     }
 
     It 'gives the 5,000 of the threshold and the 3000 of the warning level, as the code does' {

@@ -207,6 +207,18 @@ Describe 'Cockpit dataset with web applications rows' {
         ($items | Where-Object { $_.name -eq 'ObjectCacheAccounts / Archive / portalsuperreaderaccount' }).cause | Should -Match 'Super Reader'
     }
 
+    It 'keeps each cause of the object cache accounts as an item of its own, with its own detail, when one account has no policy and is both accounts' {
+        $rows = InModuleScope SPSWeather.Common {
+            $app = [PSCustomObject]@{ Name = 'Archive'; IsCentralAdministration = $false; Claims = $true; Throttle = [PSCustomObject]@{ Threshold = 5000; WarningLevel = 3000 }; ThrottleError = ''
+                ObjectCache = [PSCustomObject]@{ SuperUser = 'i:0#.w|contoso\svcsuper'; SuperReader = 'i:0#.w|contoso\svcsuper'; SuperUserPolicy = @(); SuperReaderPolicy = @() }; ObjectCacheError = ''; Designer = $null; DesignerError = '' }
+            , @(Get-SPSWebApplicationRow -Farm 'CONTENT' -Setting (Get-SPSWeatherWebApplicationSetting -Config $null) -Fact ([PSCustomObject]@{ Farm = 'CONTENT'; WebApplications = @($app); Error = '' }))
+        }
+        $data = Get-WebData -Snapshot (New-ReportWith -WebRows $rows)
+        $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'WebApplicationsStatus' })
+        $items.Count | Should -Be 3
+        foreach ($text in 'same account', 'no Full Control user policy', 'no Full Read user policy') { @($items | Where-Object { $_.detail -match $text }).Count | Should -Be 1 }
+    }
+
     It 'keeps the Kerberos items with their section and their identity, whatever the area that they are shown in' {
         $data = Get-WebData -Snapshot (New-ReportWith -WebRows @(New-WebRow) -SpnRows @(New-SpnRow))
         $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'KerberosSpnStatus' })

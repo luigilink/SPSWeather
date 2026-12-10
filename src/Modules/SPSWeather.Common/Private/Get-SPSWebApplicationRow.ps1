@@ -14,7 +14,9 @@
         not set on a claims web application (the default account is not resolved there), the Super User and the Super Reader are the same
         account, or one of them has no user policy on the web application (Full Control for the Super User, Full Read, or Full Control, for the
         Super Reader). SPSWeather cannot tell whether a site uses a feature that needs the object cache, nor whether an account is used to log
-        in: an exception covers a web application that does not use publishing.
+        in: an exception covers a web application that does not use publishing. Each cause is a row of its own: the same account is the setting
+        'portalsuperuseraccount and portalsuperreaderaccount', so that no two rows of a web application have the same check and setting, which
+        is what the cockpit tells an item by.
         DesignerPolicy (information): a SharePoint Designer setting of a web application differs from the expected value that the configuration
         declares. No expected value is assumed. Central Administration is not judged: nobody customizes it with Designer.
         NotChecked (warning): the web applications, or a part of one, could not be read. It says what was not checked and cannot be turned off:
@@ -139,7 +141,7 @@
                             -Recommendation "Set the property portalsuperreaderaccount of the web application to a Portal Super Reader account that has a Full Read user policy; without it, a site that uses the publishing infrastructure, metadata navigation, the Content Query Web Part or navigation gets Access Denied, even for the site administrator. $notSure $source"
                     }
                     if ($reader.Length -gt 0 -and (Test-SameText -Left $user -Right $reader)) {
-                        Add-Finding -Check 'ObjectCacheAccounts' -Severity 'warn' -WebApplication $name -SettingName 'portalsuperreaderaccount' `
+                        Add-Finding -Check 'ObjectCacheAccounts' -Severity 'warn' -WebApplication $name -SettingName 'portalsuperuseraccount and portalsuperreaderaccount' `
                             -Detail "The Portal Super User and the Portal Super Reader of '$name' are the same account ($user)." `
                             -Recommendation "Microsoft asks for two separate accounts, which are never used to log in to the site. Give the web application a Portal Super Reader of its own. $source"
                     }

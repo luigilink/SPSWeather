@@ -176,7 +176,7 @@ Describe 'Get-SPSWebApplicationRow: the object cache accounts' {
     It 'reports the same account for the Super User and the Super Reader, whatever the case' {
         $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -User 'i:0#.w|contoso\svc' -Reader 'I:0#.W|CONTOSO\SVC' -UserPolicy @('FullControl') -ReaderPolicy @('FullRead'))))
         $rows.Count | Should -Be 1
-        $rows[0].Setting | Should -Be 'portalsuperreaderaccount'
+        $rows[0].Setting | Should -Be 'portalsuperuseraccount and portalsuperreaderaccount'
         $rows[0].Detail | Should -Be "The Portal Super User and the Portal Super Reader of 'SharePoint' are the same account (i:0#.w|contoso\svc)."
         $rows[0].Recommendation | Should -Match 'two separate accounts, which are never used to log in to the site'
     }
@@ -211,7 +211,7 @@ Describe 'Get-SPSWebApplicationRow: the object cache accounts' {
     It 'reports every cause in its own row, with the setting that it is about' {
         $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -User 'x' -Reader 'x' -UserPolicy @() -ReaderPolicy @())))
         $rows.Count | Should -Be 3
-        @($rows | ForEach-Object -Process { $_.Setting } | Sort-Object) | Should -Be @('portalsuperreaderaccount', 'portalsuperreaderaccount', 'portalsuperuseraccount')
+        @($rows | ForEach-Object -Process { $_.Setting } | Sort-Object) | Should -Be @('portalsuperreaderaccount', 'portalsuperuseraccount', 'portalsuperuseraccount and portalsuperreaderaccount')
     }
 
     It 'gives a NotChecked row when the accounts could not be read, or when there is nothing to judge from (<Name>)' -ForEach @(
@@ -418,6 +418,17 @@ Describe 'Get-SPSWebApplicationRow: the rows' {
     It 'of one check are sorted by web application, whatever the order of the web applications' {
         $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -Name 'B' -Threshold 9000), (New-WebApp -Name 'A' -Threshold 9000)))
         @($rows | ForEach-Object -Process { $_.WebApplication }) | Should -Be @('A', 'B')
+    }
+
+    It 'never give two rows of a web application the same check and setting: the cockpit tells an item by them and keeps only the first detail' {
+        $config = Get-Config @{ Designer = @{ AllowDesigner = $true; AllowRevertFromTemplate = $true; AllowMasterPageEditing = $true; ShowURLStructure = $true; AllowCreateDeclarativeWorkflow = $true; AllowSavePublishDeclarativeWorkflow = $true; RequiredDesignerVersion = '16.0.0.0' } }
+        $rows = Invoke-Judge -Config $config -Fact (New-Fact -WebApplications @(
+                (New-WebApp -Name 'A' -Threshold 9000 -WarningLevel 9500 -User 'x' -Reader 'x' -UserPolicy @() -ReaderPolicy @()),
+                (New-WebApp -Name 'B' -User 'x' -Reader '' -UserPolicy @() -ReaderPolicy @()),
+                (New-WebApp -Name 'C' -NoThrottle -ThrottleError 'x' -NoObjectCache -ObjectCacheError 'x' -NoDesigner -DesignerError 'x')))
+        $keys = @($rows | ForEach-Object -Process { "$($_.Check)|$($_.WebApplication)|$($_.Setting)" })
+        $keys.Count | Should -BeGreaterThan 10
+        @($keys | Select-Object -Unique).Count | Should -Be $keys.Count
     }
 
     It 'count in the severity model as a warning with a recommendation and as healthy for information, and NotChecked is a warning' {
