@@ -6,7 +6,8 @@ it never counts as a check or as a problem, so a server that does not have the f
 longer updates, or that runs a SharePoint build that is no longer supported, passed without a word.
 
 Since **3.9.0** SPSWeather compares the versions that each server runs with a **version baseline**: a data file that holds the end of support of
-Windows Server, the build that fixes each CVE, every Public Update of SharePoint Server Subscription Edition and the minimum version of a component. The
+Windows Server, the build that fixes each CVE, every Public Update of SharePoint Server Subscription Edition and the minimum version of a component.
+Since **3.10.0** it also holds the end of support and the security updates of **SQL Server** (see [SQL Server](#sql-server)). The
 facts that decide "too old" change every month and must not wait for a release of SPSWeather, so they are in a file, and the code only reads versions and
 compares them. A new CVE or a new Public Update is a line in a file.
 
@@ -40,6 +41,7 @@ One read-only remote session for each server of the farm, directly to it, with t
 | The Windows Server product name, build and revision (for instance 20348 and 5870) | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` (`ProductName`, `CurrentBuild`, `UBR`) |
 | The .NET Framework `Release` key and its version text (`Version`, for instance `4.8.04161`), and the **file version of each file that a .NET Framework CVE of the baseline names** (`System.Web.dll` unless the advisory gives another file) | `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full` (`Release` and `Version`), and the folder `Microsoft.NET\Framework64\v4.0.30319` of the Windows folder. The registry key only says 4.8 or 4.8.1; the file is the one that the fix changes. The version text is what the rows of the *.NET Framework* section say (see [In the report, the cockpit and the journal](#in-the-report-the-cockpit-and-the-journal)) |
 | The SharePoint build | The file version of `Microsoft.SharePoint.dll` in the `ISAPI` folder of the SharePoint root of **each server** |
+| The SQL Server version of each SQL server of the farm | **Not read again**: the instances that the SQL checks already read in the same run (`SERVERPROPERTY('ProductVersion')`, `ProductLevel` and `ProductUpdateLevel`, see [SQL Server checks](Health-Checks#sql-server-checks)), with the account of the run. The SQL servers are the ones that the databases of the farm use |
 | The SharePoint Workflow Manager client, when it is installed | The uninstall registry (`Workflow Manager Client`, the highest version). The reader tells three cases apart: **Absent** (the list of the programs was read and holds no client: the server has nothing to say), **Installed** (with its version) and **Unreadable** (the list of the programs could not be read, or an entry of the client has no version) |
 
 A value that cannot be read is left out and the others are still given: the row says which one was not read. A server that cannot be reached gives one
@@ -81,17 +83,54 @@ for a CVE below Critical. `MinSeverity` sets the lowest severity that is judged.
 **What is fine is said.** A row `Verified` says what was judged and found fine (see below), so that the number of checks done shows in the email and in the
 run history, and so that a silent report is not mistaken for a check that did not run.
 
+## SQL Server
+
+The SQL Server version of each SQL server of the farm is judged like the other products, with the same checks, but its updates have particularities of their own.
+
+**The version comes from the instance.** The SQL checks read the version of each SQL server of the farm (`SQLInstanceStatus`) and the version baseline judges **those
+instances**: there is no second connection and no remote session for it. The SQL servers are the ones that the **databases of the farm use**, reached as SharePoint reaches
+them (an alias, a name). An instance that two aliases reach is judged **once**, by the name that SQL Server says, and a row of SQL Server is named by that name. The check needs
+that read: when **every** SQL check is in `ExclusionRules` (`SQLInstanceStatus`, `SQLDatabaseStatus`, `SQLDiskStatus`, `SQLAvailabilityStatus` and `SQLAliasStatus`), the SQL servers are
+not read, SQL Server is **not judged**, and the transcript of the run says so. An instance that cannot be reached is a `NotChecked` row that says why, and the others are still judged.
+
+**A security update has two fixed builds, one for each servicing track.** The builds of SQL Server 2022 have three shapes:
+
+| Shape | Example (SQL Server 2022) | Track |
+|---|---|---|
+| RTM, then **GDR** (General Distribution Release: the security fixes on the RTM base) | RTM `16.0.1000.6`, GDR `16.0.1230.4` | GDR, `16.0.1xxx` |
+| **CU** (cumulative update, which carries its own security fixes) | CU1 `16.0.4003.1`, CU28 `16.0.4325.4` | CU, `16.0.4xxx` |
+| **CU + GDR** (a security update on top of a cumulative update) | CU28 + GDR `16.0.4335.5` | CU, `16.0.4xxx`, above its CU |
+
+A build is judged against the fixed build **of its own track**, and never as a raw number across the tracks: `16.0.1230.4` is under `16.0.4335.5` as a number, and is the fixed
+build of the GDR track. Inside a track the builds only go up, and a later cumulative update contains the fixes of the earlier ones, so a build is fixed when it is **at or above
+the fixed build of its track**. The track comes from the build: **a build under the first cumulative update of its major version (`CuStart` of its lifecycle entry,
+`16.0.4003.1` for SQL Server 2022) is on the GDR track, any other build is on the CU track.** `ProductBuildType` is not used: a `CU28 + GDR` build is a GDR *release* on the CU *track*.
+An update that gives no fixed build for the track of a build is not judged for it, and says nothing about it.
+
+**One update fixes many CVE.** The baseline has one entry for each security update **and each major version** (`SQL2022-2026-12`), with the CVE that it fixes (`Cves`), its fixed
+build on each track and its KB. The row says which update the build lacks, on which track, with which KB, and how many CVE the update fixes.
+
+**Microsoft rates these updates Important.** The monthly security updates of SQL Server are rated Important by the update guide (for the update of December 8, 2026, 99 CVE over the
+four versions, the highest CVSS score 8.8), so with the default `MinSeverity` (`Critical`) they are **neither reported nor said to be fixed**. Set `MinSeverity = 'Important'` to judge
+them: a build under the fix is then a **warning**. The **end of support** of SQL Server is judged whatever `MinSeverity` says.
+
+**A minimum build** (`Minimums`, product `SqlServer`) is a build of four components of one major version, and is compared with the servers of **that major version only**: a
+minimum of `13.0.6300.2` (SQL Server 2016 Service Pack 3) says nothing about a SQL Server 2022.
+
+**SQL Server 2016.** Its extended support ended on **2026-07-14**: every SQL Server 2016 is a `LifecycleEnded` failure, unless an Extended Security Update subscription covers it and
+an exception says so (as for Windows Server 2016). It has no security update of December 2026, and the baseline holds none for it.
+
 ## The checks
 
 | Check | Severity | What it says |
 |---|---|---|
-| `LifecycleEnded` | Failure | Windows Server is **past the end of its extended support**: Microsoft no longer releases security updates for it. |
-| `LifecycleEnding` | Warning | The end of the extended support of Windows Server is **within `WarnBeforeEndDays` days** (90 by default). |
-| `AdvisoryNotFixed` | Failure for a Critical CVE, Warning below Critical | The build of Windows, of .NET Framework (file version of the file that the CVE names, `System.Web.dll` by default, within its line) or of SharePoint is **under the build that fixes a CVE** of the baseline. The row gives the CVE, the installed build and the fixed one. |
+| `LifecycleEnded` | Failure | Windows Server or SQL Server is **past the end of its extended support**: Microsoft no longer releases security updates for it. |
+| `LifecycleEnding` | Warning | The end of the extended support of Windows Server or of SQL Server is **within `WarnBeforeEndDays` days** (90 by default). |
+| `AdvisoryNotFixed` | Failure for a Critical CVE, Warning below Critical | The build of Windows, of .NET Framework (file version of the file that the CVE names, `System.Web.dll` by default, within its line), of SharePoint or of SQL Server (within its track, see [SQL Server](#sql-server)) is **under the build that fixes a CVE or a security update** of the baseline. The row gives the CVE or the update, the installed build and the fixed one. |
 | `BuildOutOfSupport` | Failure | The SharePoint build is **no longer supported**: its Public Update is past its end of support, or it is older than the oldest Public Update of the file. |
 | `BuildSupportEnding` | Warning | The support of the SharePoint build ends **within `WarnBeforeEndDays` days**. |
-| `BelowMinimum` | Warning, or Failure when the entry says `Critical` | A component is **under the minimum version** of an entry of the `Minimums` list (the Workflow Manager client under 16.0.19127.20336, KB5002799). The severity is the `Severity` of the entry. |
-| `NotInBaseline` | Warning | The baseline **cannot judge** something that a server runs: it has no lifecycle entry for the Windows build, no fixed build for a .NET Framework older than 4.8, no SharePoint Public Update at all, or no Public Update that is recent enough for a SharePoint build that is newer than the last one of the file. What is not judged is said, never skipped in silence (see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline)). |
+| `BelowMinimum` | Warning, or Failure when the entry says `Critical` | A component is **under the minimum version** of an entry of the `Minimums` list (the Workflow Manager client under 16.0.19127.20336, KB5002799, or a SQL Server under the minimum build of its version). The severity is the `Severity` of the entry. |
+| `NotInBaseline` | Warning | The baseline **cannot judge** something that a server runs: it has no lifecycle entry for the Windows build, no fixed build for a .NET Framework older than 4.8, no SharePoint Public Update at all, or no Public Update that is recent enough for a SharePoint build that is newer than the last one of the file, no lifecycle entry for the major version of a SQL Server, or no way to tell the track of a SQL Server build. What is not judged is said, never skipped in silence (see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline)). |
 | `BaselineStale` | Warning | The baseline is **older than `StaleAfterDays` days** (60 by default), it has **no valid `UpdatedOn` date** (*no valid UpdatedOn*), or its date is **in the future** (*which is in the future*): a CVE or a Public Update published since is not in it, and what is said to be fine is only in line with that date, which a date that cannot be right does not give. |
 | `NotChecked` | Warning | A version **could not be read** (a server that does not answer, a build, a revision or a file that cannot be read, including a file that a CVE names and that is not on the server, a Workflow Manager client that cannot be read, a text that is not a version), the **list of the servers of the farm** could not be read, or the baseline could not be read. The check was not done: it is neither a problem found nor a clean result. |
 | `Verified` | Information | What was judged and found fine (see below). It has no recommendation, so it counts as healthy and never raises an alert. |
@@ -105,17 +144,17 @@ row (see [In the report, the cockpit and the journal](#in-the-report-the-cockpit
 
 | Check | The target holds |
 |---|---|
-| `LifecycleEnded`, `LifecycleEnding` | The `Id` of the lifecycle entry (`WindowsServer2016`) |
-| `AdvisoryNotFixed` | The `Id` of the CVE (`CVE-2026-142748`) |
+| `LifecycleEnded`, `LifecycleEnding` | The `Id` of the lifecycle entry (`WindowsServer2016`, `SqlServer2016`) |
+| `AdvisoryNotFixed` | The `Id` of the CVE (`CVE-2026-142748`), or of the SQL Server security update (`SQL2022-2026-12`) |
 | `BuildOutOfSupport`, `BuildSupportEnding` | The SharePoint build (`16.0.19127.20100`) |
 | `BelowMinimum` | The `Id` of the minimum (`WorkflowManagerClient-KB5002799`) |
-| `NotInBaseline` | The Windows build (`build 30000`), `.NET Framework older than 4.8`, `SharePointBuilds`, or the SharePoint build (`16.0.20500.20000`) (see below) |
+| `NotInBaseline` | The Windows build (`build 30000`), `.NET Framework older than 4.8`, `SharePointBuilds`, the SharePoint build (`16.0.20500.20000`), the version of SQL Server (`SQL Server 18.0`), or the `Id` of a SQL Server update (see below) |
 | `BaselineStale` | `VersionBaseline.json` |
 | `NotChecked`, `Verified` | Nothing |
 
 ### Why a row says NotInBaseline
 
-`NotInBaseline` is the warning that says "the baseline cannot judge this", so that a gap in the baseline is seen and not mistaken for a clean server. It has four
+`NotInBaseline` is the warning that says "the baseline cannot judge this", so that a gap in the baseline is seen and not mistaken for a clean server. It has seven
 causes, and each one is one warning row for each server that it concerns:
 
 | Cause | Product | Target | When | What to do |
@@ -124,8 +163,11 @@ causes, and each one is one warning row for each server that it concerns:
 | .NET Framework older than 4.8 | `.NET Framework` | `.NET Framework older than 4.8` | The `Release` key is under 528040 (4.7.2 and older, which SharePoint Server Subscription Edition does not support) and at least one .NET Framework CVE is judged (`MinSeverity`) | Update .NET Framework to 4.8 or later: its CVE are judged from then on |
 | No SharePoint build in the baseline | `SharePoint Server` | `SharePointBuilds` | The `SharePointBuilds` list holds no Public Update, in the shipped file and the custom file together | Update SPSWeather, or add the Public Updates to `VersionBaseline.custom.json` |
 | The baseline is too old to tell | `SharePoint Server` | `16.0.20500.20000` | The build of the server is newer than the last Public Update of the baseline, and the support of that update **has ended** (today is after its end date): the file cannot say until when the build is supported | Update SPSWeather, or add the Public Updates that were published since to `VersionBaseline.custom.json` |
+| The SQL Server version is not known | `SQL Server` | `SQL Server 18.0` | The `Lifecycle` list has no entry for the major version of a SQL server (a new version of SQL Server): its end of support and its security updates are not judged | Add a `Lifecycle` entry for it (with its `CuStart`) to `VersionBaseline.custom.json`, or update SPSWeather |
+| The track of a SQL Server build is not known | `SQL Server` | `SQL Server 16.0` | The lifecycle entry of the major version has **no `CuStart`**, and a security update that is judged (`MinSeverity`) gives fixed builds for that version | Add the `CuStart` (the build of the first cumulative update, as `16.0.4003.1`) to the lifecycle entry, or update SPSWeather |
+| A fixed build is not on its track | `SQL Server` | `SQL2022-2026-12` | The fixed build that the update gives for a track (the target is the `Id` of the update) is not a build of that track: a GDR build from the first cumulative update on, or a CU build under it. The update is **not judged** for that server, so that a typo does not switch it off in silence | Correct the fixed builds of the entry in `VersionBaseline.custom.json`, or update SPSWeather |
 
-An exception names the target, the product or the server of the row like any other, and `NotInBaseline` in `Disabled` turns the four causes off.
+An exception names the target, the product or the server of the row like any other, and `NotInBaseline` in `Disabled` turns the seven causes off.
 
 ## What a Verified row means
 
@@ -134,6 +176,7 @@ A `Verified` row says that the servers it lists are **in line with the baseline 
 - `Windows Server 2022 is supported until 2031-10-14; mainstream support ended on 2026-10-13 (baseline of 2026-12-09)`
 - `.NET Framework 4.8 (4.8.04161): System.Web.dll 4.8.4813.0 has the fix for CVE-2026-142748 (baseline of 2026-12-09)`
 - `build 16.0.20326.20278 (the November 2026 Public Update, KB5002945) is supported until 2027-11-09 (baseline of 2026-12-09)`
+- `SQL Server 2022 is supported until 2033-01-11; build 16.0.4335.5 is on the CU track and has the fix for SQL2022-2026-12 (baseline of 2026-12-09)`
 - `build 16.0.20500.20000 is newer than the last Public Update of the baseline (16.0.20326.20440, December 2026), supported at least until 2027-12-14 (baseline of 2026-12-09)`
 
 The servers that have the same statement **share one row**, which lists their names. A row `Verified` is an **OK**, never an "all clear": it means "in line
@@ -149,7 +192,7 @@ summarised in [What is checked when the file is read](#what-is-checked-when-the-
 
 ### Lifecycle
 
-The end of support of Windows Server, by Windows build.
+The end of support of Windows Server, by Windows build, and of SQL Server, by major version.
 
 ```json
 {
@@ -165,6 +208,23 @@ The end of support of Windows Server, by Windows build.
 
 `Id` (unique), `Product` (`WindowsServer`), `Name`, `WindowsBuild` (a whole number from 1 to 999999999), `MainstreamEnd` and `ExtendedEnd` (the extended end is not before the mainstream end),
 and an optional `Source`, which the recommendation of a row repeats. Windows Server 2016, 2019, 2022 and 2025 are in the shipped file.
+
+A **SQL Server** entry has the `Product` `SqlServer`, a **`SqlMajor`** (a whole number from 1 to 99: 16 is SQL Server 2022) instead of the `WindowsBuild`, and an optional
+**`CuStart`**, the build of the **first cumulative update** of that version, which is where the CU track starts (see [SQL Server](#sql-server)). The `CuStart` is a build of four
+components of the major version (`16.0.4003.1`); without it the track of a build is not known and the security updates of that version are not judged (`NotInBaseline`). SQL Server 2016, 2017, 2019, 2022 and 2025 are in the shipped file.
+
+```json
+{
+  "Id": "SqlServer2022",
+  "Product": "SqlServer",
+  "Name": "SQL Server 2022",
+  "SqlMajor": 16,
+  "CuStart": "16.0.4003.1",
+  "MainstreamEnd": "2028-01-11",
+  "ExtendedEnd": "2033-01-11",
+  "Source": "https://learn.microsoft.com/en-us/lifecycle/products/sql-server-2022"
+}
+```
 
 ### Advisories
 
@@ -188,9 +248,10 @@ A CVE, with the **fixed build of each line**.
 |---|---|
 | `Id` | The CVE. It is the target of an exception. |
 | `Severity` | `Critical` (a failure), `Important`, `Moderate` or `Low` (a warning). |
-| `Product` | `DotNetFramework`, `WindowsServer` or `SharePointServer`. |
-| `Fixed` | The fixed build of **each line**, which is what the installed version is compared with. For `DotNetFramework` the lines are `4.8` and `4.8.1`. For `WindowsServer` the line is the Windows build (`"20348": "20348.5870"`, the build and the revision, **not** the `10.0.20348.5870` of the update guide). For `SharePointServer` it is `SE` (`"SE": "16.0.20326.20440"`). The builds are checked for their product when the file is read (see below). A line that is not in the table is not judged. |
+| `Product` | `DotNetFramework`, `WindowsServer`, `SharePointServer` or `SqlServer`. |
+| `Fixed` | The fixed build of **each line**, which is what the installed version is compared with. For `DotNetFramework` the lines are `4.8` and `4.8.1`. For `WindowsServer` the line is the Windows build (`"20348": "20348.5870"`, the build and the revision, **not** the `10.0.20348.5870` of the update guide). For `SharePointServer` it is `SE` (`"SE": "16.0.20326.20440"`). For `SqlServer` it is the major version and the minor, as `16.0`, and for each line the build of **each track** (`GDR`, `CU`): `"16.0": { "GDR": "16.0.1230.4", "CU": "16.0.4335.5" }`. The builds are checked for their product when the file is read (see below). A line that is not in the table is not judged. |
 | `Kb` | Optional. The KB number to install, as a text. Its shape depends on the product (see below). The recommendation of the row names it. |
+| `Cves` | Optional. The CVE that the entry fixes, as a list of CVE numbers (`"CVE-2026-116937"`), upper case, once each. For a SQL Server security update, which fixes many CVE: one entry for each update and each major version, with the list. The row says how many CVE the update fixes. The judge never asks for the list. |
 | `File` | Optional, for a `DotNetFramework` CVE: the **name of the file** that the fix changes, read on every server. `System.Web.dll` when it is absent. It must be a plain DLL name (see below). |
 | `Title`, `Published`, `Source` | Optional. For the people who read the row. |
 
@@ -202,6 +263,7 @@ product:
 | `DotNetFramework` | A table by Windows build, then by line | `"Kb": { "20348": { "4.8": "5137287", "4.8.1": "5137284" } }` |
 | `WindowsServer` | A table by Windows build, with the KB as a text | `"Kb": { "20348": "5041234" }` |
 | `SharePointServer` | A table with the key `SE`, with the KB as a text | `"Kb": { "SE": "5002953" }` |
+| `SqlServer` | A table by line (`16.0`), then by track, with the KB as a text | `"Kb": { "16.0": { "GDR": "5136059", "CU": "5133578" } }` |
 
 A KB that the table does not give for the server is not an error: the recommendation then says "the update that fixes the CVE for this version" and names no KB.
 
@@ -213,6 +275,7 @@ server can ever have, would switch the CVE off without a word:
 | `DotNetFramework` | Exactly `4.8` or `4.8.1` | A build that starts with 4 (`4.8.4813.0`) | the line `4.8.0` or `4.7.2`; the build `10.0.4813.0` |
 | `WindowsServer` | The Windows build, a whole number **without a leading zero** (`20348`) | `<build>.<revision>` (`20348.5900`): two numbers, the first one is the key | `10.0.20348.5900`; `20348.5900.1`; `17763.5000` under the key `20348`; the key `020348`, which no server has |
 | `SharePointServer` | `SE` | A build of 16.0 (`16.0.20326.20440`) | the line `2019`; the build `15.0.5000.1000` |
+| `SqlServer` | The major version and the minor, as `16.0` (a number from 1 to 99, then `.0`), then the track `GDR` or `CU` (without regard to case) | A build of four components of that major version (`16.0.4335.5`); when both tracks are given, the GDR build is **under** the CU build | the line `16` or `16.1`; the track `SP`; the build `15.0.2220.5` under the line `16.0`; the build `16.0.4335`; the two tracks swapped |
 
 **From the update guide to `Fixed` for Windows Server.** The Microsoft Security Response Center update guide gives the build of Windows as `10.0.20348.5900`: write
 `20348.5900`, that is **remove the leading `10.0.`** (the key `20348` is the build, and the value starts with it). Left as `10.0.20348.5900` the build would never match a
@@ -255,9 +318,12 @@ A minimum version that is neither a CVE nor an end of support, with its reason.
 }
 ```
 
-`Id`, `Product` (`WorkflowManagerClient`), `Minimum` (a version), `Severity` (`Warning` or `Critical`; a `Critical` minimum that is not reached is a failure),
+`Id`, `Product` (`WorkflowManagerClient` or `SqlServer`), `Minimum` (a version), `Severity` (`Warning` or `Critical`; a `Critical` minimum that is not reached is a failure),
 and the optional `Kb`, `Reason` and `Source`. The first entry of the shipped file is the **SharePoint Workflow Manager client 16.0.19127.20336** (KB5002799): the
 client must be updated on every server of the Workflow Manager farm and of the SharePoint farm.
+
+For `SqlServer` the `Minimum` is a **build of four components of one major version** (`13.0.6300.2`: a minor version other than 0, or a build of fewer components, is refused), and it is compared
+with the SQL servers **of that major version only** (see [SQL Server](#sql-server)). The shipped file holds none: a site adds one for a Service Pack or a build that it requires.
 
 ### What is checked when the file is read
 
@@ -270,11 +336,13 @@ the other entries are used. A number that is out of range, a year that does not 
 | `SchemaVersion` | Exactly the whole number `1`. A text (`"1"`), a decimal (`1.0`) or another number is refused, and the file is not used. |
 | A date | `yyyy-MM-dd`, or `yyyy-MM` (the first day of that month: write the whole day for an end of support). The year is from **1990 to 2200**. A date that **has a time** (`2026-12-09T10:00:00`) is refused. |
 | `WindowsBuild` | A whole number from **1 to 999999999**. |
+| `SqlMajor` | A whole number from **1 to 99**. `CuStart`, when given, is a build of four components of that major version, with a minor version of 0 (`16.0.4003.1`). |
 | `Version` of a SharePoint build | A build of 16.0 (`16.0.x.y`), compared on four components: `16.0.20326` and `16.0.20326.0` are the same build, and the same entry. |
 | `Fixed` | The shape that its product needs (see above). |
 | `File` | A plain DLL name (see above). |
+| `Cves` | A list of CVE numbers (`CVE-2026-116937`): a text, a number that is not a CVE or a null in the list refuses the entry. |
 
-## Adding a CVE or a Public Update day to day
+## Adding a CVE, a Public Update or a SQL Server update day to day
 
 Put it in `Config\VersionBaseline.custom.json`, the day it is published. Nothing else is needed: no release of SPSWeather, no restart of anything. The file is
 read at each run.
@@ -313,6 +381,31 @@ of the update gives the version of the file for each line, and the name of the f
 }
 ```
 
+**A SQL Server security update.** The page of the update on Microsoft Support (*SQL Server 2022 build versions*, then the page of the update) gives the **fixed build of each track** and the
+KB, and lists the CVE. One entry for each update and each major version, with the CVE in `Cves`, the GDR build **under** the first cumulative update and the CU build from it (see [SQL Server](#sql-server)):
+
+```json
+{
+  "SchemaVersion": 1,
+  "UpdatedOn": "2026-12-09",
+  "Advisories": [
+    {
+      "Id": "SQL2022-2027-01",
+      "Title": "SQL Server 2022 security update, January 2027",
+      "Severity": "Important",
+      "Published": "2027-01-12",
+      "Product": "SqlServer",
+      "Cves": [ "CVE-2027-0100", "CVE-2027-0101" ],
+      "Fixed": { "16.0": { "GDR": "16.0.1240.6", "CU": "16.0.4345.2" } },
+      "Kb": { "16.0": { "GDR": "5140001", "CU": "5140002" } },
+      "Source": "https://support.microsoft.com/en-us/servicing/sql/sql-server-2022/"
+    }
+  ]
+}
+```
+
+A new **major version** of SQL Server needs a `Lifecycle` entry (with its `CuStart`, the build of its first cumulative update), or its servers get a `NotInBaseline` warning.
+
 The same custom file can hold the four lists. The end of support of that update is computed: 2027-12-14. Keep the `UpdatedOn` of the custom file honest: it is a
 date that you checked the sources on, and the baseline is as recent as the later of the two dates (see [How the two files merge](#how-the-two-files-merge)). Check the file afterwards with
 `Test-SPSWeatherReadiness.ps1`: it says how many entries each list holds, or which entry is not valid and is ignored.
@@ -323,7 +416,7 @@ The entries of the custom file are **added** to the shipped ones. An entry of th
 
 | List | The entry that is replaced |
 |---|---|
-| `Lifecycle` | The one that has the same `Id` **or the same `WindowsBuild`**: the judge looks a Windows build up by its build, so an entry for build 20348 replaces the shipped one for that build whatever its `Id` |
+| `Lifecycle` | The one that has the same `Id` **or the same `WindowsBuild`, or the same `SqlMajor`**: the judge looks a Windows build, or a SQL Server major version, up by that key, so an entry for build 20348 (or for major version 16) replaces the shipped one whatever its `Id`. An entry has one of the two keys, and never replaces an entry of the other product |
 | `Advisories`, `Minimums` | The one that has the same `Id` |
 | `SharePointBuilds` | The one that has the same `Version`, on four components (`16.0.20326` is `16.0.20326.0`) |
 
@@ -339,7 +432,7 @@ when the shipped file is old: write a date in it only after you checked the sour
 
 An exception is for a difference that is **deliberate**: a Windows Server 2016 server that goes on after the end of its extended support because an **Extended
 Security Update** subscription covers it, a Workflow Manager client that is updated next week. It is a table with **`Check`** and at least one of **`Target`**,
-**`Product`** (`Windows Server`, `.NET Framework`, `SharePoint Server` or `Workflow Manager client`) and **`Server`** (a short name or a name with its domain, see below), and an
+**`Product`** (`Windows Server`, `.NET Framework`, `SharePoint Server`, `Workflow Manager client` or `SQL Server`) and **`Server`** (a short name or a name with its domain, see below), and an
 optional **`Reason`** that is only for the people who read the file (it is never shown in the report or kept in the journal). Every part is matched **without
 regard to case**; the target is the one of the table above.
 
@@ -348,6 +441,8 @@ Exceptions = @(
     @{ Check = 'LifecycleEnded'; Target = 'WindowsServer2016'; Reason = 'Extended Security Update subscription' }
     @{ Check = 'LifecycleEnding'; Target = 'WindowsServer2016'; Server = 'APP1'; Reason = 'Extended Security Update subscription' }
     @{ Check = 'BelowMinimum'; Product = 'Workflow Manager client'; Server = 'WFM1'; Reason = 'updated next week' }
+    @{ Check = 'LifecycleEnded'; Target = 'SqlServer2016'; Reason = 'Extended Security Update subscription' }
+    @{ Check = 'AdvisoryNotFixed'; Target = 'SQL2022-2026-12'; Server = 'SQL1'; Reason = 'patched on the next maintenance window' }
 )
 ```
 
@@ -356,7 +451,7 @@ Exceptions = @(
   short name. Two names that **both have a domain**, or two **IPv4 addresses**, must be **identical**: `app1.contoso.com` does not cover `app1.fabrikam.com`, and `10.0.0.5` does not cover
   `10.0.0.9`.
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
-- A value that cannot be used (a name that is not a check, a `Product` that is not one of the four, a text that is not text, `NotChecked`) is reported (transcript,
+- A value that cannot be used (a name that is not a check, a `Product` that is not one of the five, a text that is not text, `NotChecked`) is reported (transcript,
   Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and **ignored**; a run is never stopped by it.
 - An exception that holds a **key that is not known** (`Sevrer` for `Server`, for instance) is **ignored as a whole**, and the message says so: kept without that key, an
   exception that was meant for one server would apply to **every** server, and hide the CVE everywhere.
@@ -379,9 +474,9 @@ VersionBaseline = @{
 |---|---|
 | `Disabled` | The names of the checks to turn off: `LifecycleEnded`, `LifecycleEnding`, `AdvisoryNotFixed`, `BuildOutOfSupport`, `BuildSupportEnding`, `BelowMinimum`, `NotInBaseline`, `BaselineStale` (without regard to case). A check that is turned off **also stops saying that its subject is fine**. Nothing is read when all eight are off. `NotChecked` cannot be turned off. |
 | `Exceptions` | A list of tables, for the differences that are deliberate (see above). |
-| `WarnBeforeEndDays` | A whole number of days, from 0 to 3650. An end of support (Windows Server, a SharePoint Public Update) that is within that many days is a warning. |
+| `WarnBeforeEndDays` | A whole number of days, from 0 to 3650. An end of support (Windows Server, SQL Server, a SharePoint Public Update) that is within that many days is a warning. |
 | `StaleAfterDays` | A whole number of days, from 1 to 3650. A baseline that is older is a warning (`BaselineStale`). |
-| `MinSeverity` | `Critical`, `Important`, `Moderate` or `Low`. A CVE below this severity is **neither reported nor said to be fixed**. |
+| `MinSeverity` | `Critical`, `Important`, `Moderate` or `Low`. A CVE below this severity is **neither reported nor said to be fixed**. Microsoft rates the security updates of SQL Server **Important**: set `Important` to have them judged (see [SQL Server](#sql-server)). |
 
 `VersionBaselineStatus` in `ExclusionRules` turns **the whole check** off: nothing is read on the servers, and `Test-SPSWeatherReadiness.ps1` does not read the
 baseline file either (a `[SKIP]` line), so a file that is stale or not valid raises nothing for a check that is off.
@@ -391,22 +486,25 @@ Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and the default is 
 
 ## What to do
 
-- **`LifecycleEnded`, `LifecycleEnding`.** Plan the move of the server to a supported version of Windows Server. If an Extended Security Update subscription covers it,
+- **`LifecycleEnded`, `LifecycleEnding`.** Plan the move of the server to a supported version of Windows Server, or of the databases to a supported version of SQL Server. If an Extended Security Update subscription covers it,
   add an exception (above). SPSWeather never changes a server.
 - **`AdvisoryNotFixed`.** Install the update that the row names (the KB, when the entry has one), then **restart the server**. Check the version afterwards:
   `$v = (Get-Item "$env:windir\Microsoft.NET\Framework64\v4.0.30319\System.Web.dll").VersionInfo; '{0}.{1}.{2}.{3}' -f $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart`.
+- **`AdvisoryNotFixed` on SQL Server.** Install the update that the row names (the KB of the **track** of the build), test it first, back up the databases, and plan the restart of the SQL Server
+  service. Check the version afterwards: `SELECT SERVERPROPERTY('ProductVersion')`. The row says the track of the build (GDR or CU): stay on it, or move to the other one by installing the
+  cumulative update that Microsoft documents for that, which is a choice of the database administrator and never SPSWeather's.
 - **`BuildOutOfSupport`, `BuildSupportEnding`.** Install the latest Public Update of SharePoint Server Subscription Edition, then run the SharePoint Products
   Configuration Wizard on every server. Microsoft may ask for a supported build before it helps.
-- **`BelowMinimum`.** Install the update that the row names: uninstall the old Workflow Manager client, install the new one, then the update.
+- **`BelowMinimum`.** Install the update that the row names: for the Workflow Manager client, uninstall the old one, install the new one, then the update; for SQL Server, the update that brings the build to the minimum.
 - **`NotInBaseline`.** The target says why (see [Why a row says NotInBaseline](#why-a-row-says-notinbaseline)). For a Windows build, add a `Lifecycle` entry to
-  `VersionBaseline.custom.json`, or update SPSWeather: a new version of Windows Server needs an entry. For `.NET Framework older than 4.8`, update .NET Framework on the
+  `VersionBaseline.custom.json`, or update SPSWeather: a new version of Windows Server needs an entry. For a SQL Server, add a `Lifecycle` entry with its `SqlMajor` and its `CuStart`. For `.NET Framework older than 4.8`, update .NET Framework on the
   server. For `SharePointBuilds`, or for a SharePoint build that is newer than the last Public Update of a baseline that is too old to tell, update SPSWeather or add the Public Updates
   to `VersionBaseline.custom.json`.
 - **`BaselineStale`.** Update SPSWeather (each release ships a new baseline), or add the recent entries to `VersionBaseline.custom.json` (see above).
 - **`NotChecked`.** The row says what was not read. Check that the account of the run can reach the server (CredSSP, `Test-SPSWeatherReadiness.ps1`) and read its registry
   and files; the check is done again at the next run. For a baseline that could not be read, restore `VersionBaseline.json` from the package, or check the custom file. For a file that a CVE names and that
   is not found, check the `File` of the advisory: it must be a file of `Microsoft.NET\Framework64\v4.0.30319`. For a farm whose list of servers could not be read (product `Versions`, no
-  server), check that the account of the run can read the servers of the farm (`Get-SPServer`). For a Workflow Manager client that cannot be read, check the uninstall registry of the server.
+  server), check that the account of the run can read the servers of the farm (`Get-SPServer`). For a Workflow Manager client that cannot be read, check the uninstall registry of the server. For a SQL Server that cannot be read, check that the account of the run can connect to the instance (the same access as the SQL checks: Windows authentication).
 
 ## In the report, the cockpit and the journal
 
@@ -420,6 +518,7 @@ glance which product is fine and which is not:
 | `SharePoint Server` | `VersionSharePointServerStatus` | Versions - SharePoint Server | Versions - SharePoint Server | The rows about the SharePoint build of each server: the support of its Public Update, and the CVE that its build fixes or not |
 | `.NET Framework` | `VersionDotNetFrameworkStatus` | Versions - .NET Framework | Versions - .NET Framework | The rows about .NET Framework: the CVE of its line, with the installed .NET version in the detail |
 | `Workflow Manager client` | `VersionWorkflowManagerStatus` | Versions - Workflow Manager | Versions - Workflow Manager | The rows about the SharePoint Workflow Manager client: its minimum version |
+| `SQL Server` | `VersionSqlServerStatus` | Versions - SQL Server | Versions - SQL Server | The rows about each SQL server of the farm: the end of support of its version, the security updates that its build lacks on its track, and its minimum build |
 | `Versions` | `VersionBaselineStatus` | Versions - Baseline and checks not done | Versions - Référentiel et contrôles non faits | What is about no product (see below) |
 
 The sections are shown in this order. The last one holds what is **about no product**: the baseline file (`BaselineStale`, and a baseline that cannot be read), the list of the
@@ -440,7 +539,7 @@ has a row (en-US, fr-FR).
   products. It used to be in the **System** area (*System - .NET Framework*).
 - The short alert email lists the rows under **Versions**, one area for all the sections, with the server, the product and the check, and the detail. A `Verified` row is not
   listed: it has no recommendation.
-- The cockpit follows a row from one run to the next by its **identity**. In the four sections of a product the product is the section, so the identity is the **server, the check
+- The cockpit follows a row from one run to the next by its **identity**. In the five sections of a product the product is the section, so the identity is the **server, the check
   and the target**: the item is named `APP1 / AdvisoryNotFixed / CVE-2026-142748`. In *Versions - Baseline and checks not done* it is the **server, the check, the product and the target**.
   A build that changes in the detail stays the same item. A `Verified` row is not an item to watch, and the cockpit lists only what differs from the run before.
 - The journal of the runs records the **number** of exceptions (`VersionBaseline.Exceptions`), the two delays (`VersionBaseline.WarnBeforeEndDays`,
@@ -460,8 +559,12 @@ has a row (en-US, fr-FR).
 
 - **A file version proves that the update is installed, not that the server restarted** afterwards. A server that installed the update and did not restart can still
   run the old files. A pending restart is a possible follow-up.
-- **The Workflow Manager server and SQL Server are not covered yet** (planned for 3.10.0): the lifecycle of SQL Server depends on the GDR or CU branch of each build, and the
-  address of the Workflow Manager server would come from the SharePoint workflow configuration. Only the Workflow Manager **client** is read.
+- **The Workflow Manager server is not covered yet**: its address would come from the SharePoint workflow configuration. Only the Workflow Manager **client** is read.
+- **SQL Server is judged from the instances that the SQL checks read**: a farm whose SQL checks are all excluded, or a SQL server that the farm does not use through its databases, is not judged. A SQL Server on **Linux**, an
+  Azure SQL Managed Instance and the replicas of an availability group behind a listener (one name, several builds) are **not told apart**: the build that the connection reaches is the one that is judged.
+- **SQL Server updates are judged from the build number**: the track (GDR or CU) is told from the first cumulative update of the version (`CuStart`), not from a property that the instance gives, and an update that
+  the baseline does not hold is not known. SPSWeather does not say that the SQL Server service was restarted after an update, and does not judge a Service Pack or a Cumulative Update for itself: only the end of support,
+  the security updates of the baseline and the minimum builds that a site adds.
 - **Windows Server 2016**: its extended support ends on **2027-01-12**. From the next day a server that still runs it is a `LifecycleEnded` failure, unless an Extended Security Update subscription
   covers it and an exception says so, and the warning `LifecycleEnding` starts `WarnBeforeEndDays` days before.
 - **A Public Update is supported until the second Tuesday of the same month of the next year.** A build between two Public Updates of the file is judged as the update below it.
@@ -475,8 +578,8 @@ has a row (en-US, fr-FR).
 ## Adding a product
 
 This section is for the maintainer. The check is built so that a product that comes later is **an entry, a section and the code that reads and judges it**, and never a
-change of what already exists. **SQL Server** is planned for **3.10.0** (see [What it does not check yet](#what-it-does-not-check-yet)), and **applications** such as Notepad++,
-SQL Server Management Studio or Visual Studio Code come after it. No date is promised beyond that.
+change of what already exists. **SQL Server** is a product of the registry since **3.10.0** (it reads no server of its own: it judges the instances that the SQL checks read, see [SQL Server](#sql-server)), and **applications** such as Notepad++,
+SQL Server Management Studio or Visual Studio Code come after it, with the Workflow Manager server (see [What it does not check yet](#what-it-does-not-check-yet)). No date is promised beyond that.
 
 The products are listed in **one place**, the private function `Get-SPSVersionBaselineProduct` (`src/Modules/SPSWeather.Common/Private/Get-SPSVersionBaselineProduct.ps1`). Each entry
 has a `Key` (the name that the baseline file and the code use), a `Name` (the text of the `Product` column, which an exception names) and a `Section` (the key of its section in the

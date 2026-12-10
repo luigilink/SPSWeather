@@ -111,7 +111,7 @@ Describe 'Documentation of the version baseline check' {
         $wiki | Should -Match 'VersionBaseline\.custom\.json'
         $wiki | Should -Match 'never replaced|\*\*Never replaced\*\*'
         $wiki | Should -Match 'file version proves that the update is installed, not that the server restarted'
-        $wiki | Should -Match 'Workflow Manager server and SQL Server are not covered yet'
+        $wiki | Should -Match 'The Workflow Manager server is not covered yet'
         $wiki | Should -Match '3\.10\.0'
         $wiki | Should -Match '2027-01-12'
         $wiki | Should -Match 'second Tuesday of the same month of the next year'
@@ -154,12 +154,12 @@ Describe 'Documentation of the version baseline check' {
         $block = [regex]::Match($wiki, '(?s)Exceptions = @\((?<body>.*?)\r?\n\)').Groups['body'].Value
         $block | Should -Not -BeNullOrEmpty
         $lines = @($block -split '\r?\n' | Where-Object { $_.Trim() -match '^@\{' })
-        $lines.Count | Should -Be 3
+        $lines.Count | Should -Be 5
         ($lines -join "`n") | Should -Match 'Extended Security Update subscription'
         $tables = @($lines | ForEach-Object { & ([scriptblock]::Create($_)) })
         $resolved = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = $tables } }
         @($resolved.Messages).Count | Should -Be 0
-        @($resolved.Exceptions).Count | Should -Be 3
+        @($resolved.Exceptions).Count | Should -Be 5
     }
 
     It 'documents VersionBaselineStatus where the other exclusions are listed' {
@@ -296,7 +296,7 @@ Describe 'Documentation of the version baseline file' {
     }
 
     It 'has the two examples of the custom file merged with the shipped file without a message, and the Public Update ends as the page says' {
-        $customExamples.Count | Should -Be 2
+        $customExamples.Count | Should -Be 3
         $folder = Join-Path -Path $TestDrive -ChildPath 'custom'
         New-Item -Path $folder -ItemType Directory -Force | Out-Null
         Copy-Item -Path $shippedPath -Destination (Join-Path -Path $folder -ChildPath 'VersionBaseline.json')
@@ -317,6 +317,11 @@ Describe 'Documentation of the version baseline file' {
         @($withBuild.Baseline.SharePointBuilds).Count | Should -Be (@($before.Baseline.SharePointBuilds).Count + 1)
         ($withBuild.Baseline.SharePointBuilds | Where-Object { $_.Version -eq '16.0.20326.20500' }).SupportEnd | Should -Be ([datetime]'2027-12-14')
         $wiki | Should -Match 'computed: 2027-12-14'
+        # The third example is the security update of SQL Server (#177): it adds one update, with its CVE, to the shipped ones
+        [System.IO.File]::WriteAllText((Join-Path -Path $folder -ChildPath 'VersionBaseline.custom.json'), $customExamples[2])
+        $withSql = Get-SPSVersionBaselineData -ConfigFolder $folder
+        @($withSql.Baseline.Advisories).Count | Should -Be (@($before.Baseline.Advisories).Count + 1)
+        @($withSql.Baseline.Advisories | Where-Object { $_.Id -eq 'SQL2022-2027-01' -and $_.Product -eq 'SqlServer' }).Count | Should -Be 1
     }
 
     It 'says in the wiki what the shipped file holds: the end of support of Windows Server 2016, the Workflow Manager client minimum and the CVE of the examples' {
@@ -334,7 +339,7 @@ Describe 'Documentation of the version baseline file' {
 
     It 'gives for the four statements of a Verified row in the wiki the text that the judge writes' {
         $statements = @([regex]::Matches($wiki, '(?m)^- `(?<text>[^`]+) \(baseline of \d{4}-\d{2}-\d{2}\)`$') | ForEach-Object { $_.Groups['text'].Value })
-        $statements.Count | Should -Be 4
+        $statements.Count | Should -Be 5
         $baseline = $loaded.Baseline
         $fact = [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = 20348; OsUbr = 5870; DotNetRelease = 528449; DotNetVersion = '4.8.04161'; DotNetFiles = @([PSCustomObject]@{ Name = 'System.Web.dll'; Version = '4.8.4813.0' }); SharePointBuild = '16.0.20326.20278'; WorkflowManagerClient = ''; WorkflowManagerClientState = 'Absent' }
         $newer = $fact | Select-Object -Property *
@@ -343,10 +348,14 @@ Describe 'Documentation of the version baseline file' {
         # The last Public Update of the file moves with each release: the page speaks of the December 2026 one, so the file is cut there
         $upToDecember = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = $baseline.Lifecycle; Advisories = $baseline.Advisories; SharePointBuilds = @($baseline.SharePointBuilds | Where-Object { [System.Version]$_.Version -le [System.Version]'16.0.20326.20440' }); Minimums = $baseline.Minimums }
         $setting = Get-SPSWeatherVersionBaselineSetting -Config @{}
-        $details = InModuleScope SPSWeather.Common -Parameters @{ S = $setting; B = $baseline; C = $upToDecember; F = $fact; N = $newer } {
-            param($S, $B, $C, $F, $N)
+        # The security updates of SQL Server are rated Important: the statement about one is only said from MinSeverity Important
+        $important = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ MinSeverity = 'Important' } }
+        $sqlFact = [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'SQL1'; Version = '16.0.4335.5'; ProductLevel = 'RTM'; UpdateLevel = 'CU28'; Edition = 'Standard Edition (64-bit)'; Error = '' }
+        $details = InModuleScope SPSWeather.Common -Parameters @{ S = $setting; I = $important; B = $baseline; C = $upToDecember; F = $fact; N = $newer; Q = $sqlFact } {
+            param($S, $I, $B, $C, $F, $N, $Q)
             @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $S -Baseline $B -Fact @($F) -Now ([datetime]'2026-12-10') | ForEach-Object { $_.Detail }) +
-            @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $S -Baseline $C -Fact @($N) -Now ([datetime]'2026-12-10') | ForEach-Object { $_.Detail })
+            @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $S -Baseline $C -Fact @($N) -Now ([datetime]'2026-12-10') | ForEach-Object { $_.Detail }) +
+            @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $I -Baseline $B -Fact @() -SqlFact @($Q) -Now ([datetime]'2026-12-10') | ForEach-Object { $_.Detail })
         }
         foreach ($statement in $statements) { ($details | Where-Object { $_ -like ($statement + ' (baseline of *') }) | Should -Not -BeNullOrEmpty }
     }
@@ -374,11 +383,15 @@ Describe 'Documentation of the rules of the version baseline' {
             [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Error = ''; OsName = 'Windows Server 2022 Datacenter'; OsBuild = $OsBuild; OsUbr = $OsUbr; DotNetRelease = $DotNetRelease; DotNetVersion = $DotNetVersion; DotNetFiles = $DotNetFiles; SharePointBuild = $SharePointBuild; WorkflowManagerClient = $WorkflowManagerClient; WorkflowManagerClientState = $WorkflowManagerClientState }
         }
         function Get-Rows {
-            param($Baseline, $Fact, $Setting = $script:setting, [datetime]$Now = [datetime]'2026-12-10')
-            InModuleScope SPSWeather.Common -Parameters @{ S = $Setting; B = $Baseline; F = $Fact; N = $Now } {
-                param($S, $B, $F, $N)
-                @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $S -Baseline $B -Fact @($F) -Now $N)
+            param($Baseline, $Fact, $Setting = $script:setting, [datetime]$Now = [datetime]'2026-12-10', $SqlFact = $null)
+            InModuleScope SPSWeather.Common -Parameters @{ S = $Setting; B = $Baseline; F = $Fact; N = $Now; Q = $SqlFact } {
+                param($S, $B, $F, $N, $Q)
+                @(Get-SPSVersionBaselineRow -Farm 'CONTENT' -Setting $S -Baseline $B -Fact @($F) -SqlFact @($Q) -Now $N)
             }
+        }
+        function New-SqlFact {
+            param([string]$Server = 'SQL1', [string]$Version = '16.0.4335.5')
+            [PSCustomObject]@{ Farm = 'CONTENT'; Server = $Server; Version = $Version; ProductLevel = 'RTM'; UpdateLevel = ''; Edition = 'Standard Edition (64-bit)'; Error = '' }
         }
         function Get-Json {
             param([string]$Entry, [string]$List, [string]$UpdatedOn = '2020-01-01')
@@ -479,18 +492,26 @@ Describe 'Documentation of the rules of the version baseline' {
     }
 
     Context 'the causes of NotInBaseline' {
-        It 'lists in the wiki the four causes, with the product and the target that the judge gives' {
+        It 'lists in the wiki the seven causes, with the product and the target that the judge gives' {
             $section = [regex]::Match($wiki, '(?s)### Why a row says NotInBaseline\r?\n(?<body>.*?)\r?\n## ').Groups['body'].Value
             $section | Should -Not -BeNullOrEmpty
             $rows = @([regex]::Matches($section, '(?m)^\| (?<cause>[^|]+) \| `(?<product>[^`]+)` \| `(?<target>[^`]+)` \|') | Where-Object { $_.Groups['cause'].Value -notmatch '^Cause' })
-            $rows.Count | Should -Be 4
-            $flat | Should -Match 'It has four causes'
+            $rows.Count | Should -Be 7
+            $flat | Should -Match 'It has seven causes'
             $judged = @{}
             $judged['build 30000'] = Get-Rows -Baseline $baseline -Fact (New-Fact -OsBuild 30000)
             $judged['.NET Framework older than 4.8'] = Get-Rows -Baseline $baseline -Fact (New-Fact -DotNetRelease 461814 -DotNetFiles @())
             $judged['SharePointBuilds'] = Get-Rows -Baseline ($baseline | Select-Object -Property * -ExcludeProperty SharePointBuilds | Select-Object -Property *, @{ Name = 'SharePointBuilds'; Expression = { @() } }) -Fact (New-Fact)
             $lastEnd = ([datetime]($baseline.SharePointBuilds | Select-Object -Last 1).SupportEnd).Date
             $judged['16.0.20500.20000'] = Get-Rows -Baseline $baseline -Fact (New-Fact -SharePointBuild '16.0.20500.20000') -Now $lastEnd.AddDays(1)
+            # The three causes of SQL Server: a version that has no lifecycle entry, a lifecycle entry that has no CuStart, and a fixed build that is not on its track
+            $important = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ MinSeverity = 'Important' } }
+            $judged['SQL Server 18.0'] = Get-Rows -Baseline $baseline -Fact @() -Setting $important -SqlFact (New-SqlFact -Version '18.0.1000.1')
+            $noCu = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = @($baseline.Lifecycle | ForEach-Object { if ($_.Product -eq 'SqlServer' -and $_.SqlMajor -eq 16) { $_ | Select-Object -Property * -ExcludeProperty CuStart } else { $_ } }); Advisories = $baseline.Advisories; SharePointBuilds = $baseline.SharePointBuilds; Minimums = $baseline.Minimums }
+            $judged['SQL Server 16.0'] = Get-Rows -Baseline $noCu -Fact @() -Setting $important -SqlFact (New-SqlFact -Version '16.0.1000.6')
+            $swapped = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = $baseline.Lifecycle; SharePointBuilds = $baseline.SharePointBuilds; Minimums = $baseline.Minimums
+                Advisories = @($baseline.Advisories | ForEach-Object { if ($_.Id -eq 'SQL2022-2026-12') { $copy = $_ | Select-Object -Property *; $copy.Fixed = [ordered]@{ '16.0' = [ordered]@{ GDR = '16.0.4400.1'; CU = '16.0.4335.5' } }; $copy } else { $_ } }) }
+            $judged['SQL2022-2026-12'] = Get-Rows -Baseline $swapped -Fact @() -Setting $important -SqlFact (New-SqlFact -Version '16.0.1000.6')
             foreach ($row in $rows) {
                 $target = $row.Groups['target'].Value
                 $judged.ContainsKey($target) | Should -BeTrue
@@ -511,7 +532,7 @@ Describe 'Documentation of the rules of the version baseline' {
             $flat | Should -Match 'at least one \.NET Framework CVE is judged \(`MinSeverity`\)'
         }
 
-        It 'is turned off by Disabled for the four causes, and hidden by an exception that names its target, as the wiki says' {
+        It 'is turned off by Disabled for the seven causes, and hidden by an exception that names its target, as the wiki says' {
             $facts = @((New-Fact -OsBuild 30000 -DotNetRelease 461814 -DotNetFiles @()))
             $empty = [PSCustomObject]@{ UpdatedOn = $baseline.UpdatedOn; Lifecycle = $baseline.Lifecycle; Advisories = $baseline.Advisories; SharePointBuilds = @(); Minimums = $baseline.Minimums }
             @(Get-Rows -Baseline $empty -Fact $facts[0] | Where-Object { $_.Check -eq 'NotInBaseline' }).Count | Should -Be 3
@@ -527,7 +548,7 @@ Describe 'Documentation of the rules of the version baseline' {
             @(Get-Rows -Baseline $baseline -Fact $lateFact -Now $late -Setting $off | Where-Object { $_.Check -eq 'NotInBaseline' }).Count | Should -Be 0
             $byBuild = Get-SPSWeatherVersionBaselineSetting -Config @{ VersionBaseline = @{ Exceptions = @(@{ Check = 'NotInBaseline'; Target = '16.0.20500.20000' }) } }
             @(Get-Rows -Baseline $baseline -Fact $lateFact -Now $late -Setting $byBuild | Where-Object { $_.Check -eq 'NotInBaseline' }).Count | Should -Be 0
-            $flat | Should -Match '`NotInBaseline` in `Disabled` turns the four causes off'
+            $flat | Should -Match '`NotInBaseline` in `Disabled` turns the seven causes off'
         }
     }
 
@@ -699,7 +720,7 @@ Describe 'Documentation of the rules of the version baseline' {
             $byId = Get-SPSVersionBaselineData -ConfigFolder (Write-Site -Name 'lcid' -Custom (Get-Json -Entry $sameId -List 'Lifecycle'))
             @($byId.Baseline.Lifecycle).Count | Should -Be $count
             ($byId.Baseline.Lifecycle | Where-Object { $_.Id -eq 'WindowsServer2019' }).Name | Should -Be 'WS2019 custom'
-            $flat | Should -Match 'the same `Id` \*\*or the same `WindowsBuild`\*\*'
+            $flat | Should -Match 'the same `Id` \*\*or the same `WindowsBuild`, or the same `SqlMajor`\*\*'
         }
 
         It 'reads a SharePoint build on four components, so that 16.0.20326 and 16.0.20326.0 are one entry, and only a build of 16.0' {
@@ -971,7 +992,8 @@ Describe 'Documentation of the sections of the version baseline' {
         function Get-ChangeLogPart {
             param([string]$Heading)
             $unreleased = (@([regex]::Matches($changeLog, '(?s)## \[(?:Unreleased|3\.9\.0)\][^\r\n]*(?<body>.*?)(?=\r?\n## \[\d|\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
-            [regex]::Match($unreleased, '(?s)### ' + $Heading + '(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
+            # The same part of the unreleased changes and of 3.9.0 (the entries of 3.9.0 stay where they were released), one after the other
+            (@([regex]::Matches($unreleased, '(?s)### ' + $Heading + '(?<body>.*?)(?=\r?\n### |\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
         }
         function Get-ChangeLogEntry {
             param([string]$Part, [string]$Title)
@@ -1074,7 +1096,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $rows = @(
                 (New-VersionRow -Product 'Versions' -Check 'BaselineStale' -Server '' -Target 'VersionBaseline.json' -IsInfo $false)
                 (New-VersionRow -Product 'Versions' -Check 'NotChecked' -Server 'APP2' -IsInfo $false)
-                (New-VersionRow -Product 'SQL Server' -Check 'LifecycleEnded' -Server 'SQL1' -IsInfo $false)
+                (New-VersionRow -Product 'Notepad++' -Check 'BelowMinimum' -Server 'APP1' -IsInfo $false)
             )
             $sections = Get-SPSVersionBaselineSection -Row $rows
             @($sections['VersionBaselineStatus']).Count | Should -Be 3
@@ -1283,7 +1305,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $identity = InModuleScope SPSWeather.Common -Parameters @{ R = $last; S = $products[-1].Section } { param($R, $S) Get-SPSWeatherItemIdentity -Section $S -Row $R }
             $identity.Name | Should -Be 'BaselineStale / Versions / VersionBaseline.json'
             $flat | Should -Match 'In \*Versions - Baseline and checks not done\* it is the \*\*server, the check, the product and the target\*\*'
-            $flat | Should -Match 'In the four sections of a product the product is the section, so the identity is the \*\*server, the check and the target\*\*'
+            $flat | Should -Match 'In the five sections of a product the product is the section, so the identity is the \*\*server, the check and the target\*\*'
         }
 
         It 'lists in the short alert email the rows of every section under the one area Versions, with the server, the product and the check, and never a Verified row' {
@@ -1365,20 +1387,22 @@ Describe 'Documentation of the sections of the version baseline' {
             $addingFlat | Should -Match 'a `Name` \(the text of the `Product` column, which an exception names\)'
         }
 
-        It 'says that SQL Server is planned for 3.10.0 and that applications come after it, and promises no other date' {
-            $addingFlat | Should -Match '\*\*SQL Server\*\* is planned for \*\*3\.10\.0\*\*'
+        It 'says that SQL Server is a product of the registry since 3.10.0 and that applications come after it, and promises no other date' {
+            $addingFlat | Should -Match '\*\*SQL Server\*\* is a product of the registry since \*\*3\.10\.0\*\*'
             $addingFlat | Should -Match '\*\*applications\*\* such as Notepad\+\+, SQL Server Management Studio or Visual Studio Code come after it'
             $addingFlat | Should -Match 'No date is promised beyond that'
             @([regex]::Matches($adding, '\b\d+\.\d+\.\d+\b') | ForEach-Object { $_.Value } | Select-Object -Unique) | Should -Be @('3.10.0')
             $adding | Should -Not -Match '\b(19|20)\d\d\b'
-            $wiki | Should -Match 'SQL Server are not covered yet\*\* \(planned for 3\.10\.0\)'
-            $addingFlat | Should -Match ([regex]::Escape('[What it does not check yet](#what-it-does-not-check-yet)'))
+            $addingFlat | Should -Match ([regex]::Escape('[SQL Server](#sql-server)'))
+            $wiki | Should -Match 'The Workflow Manager server is not covered yet'
+            $wiki | Should -Not -Match 'SQL Server are not covered yet'
+            @($products | Where-Object { $_.Key -eq 'SqlServer' }).Count | Should -Be 1
         }
 
         It 'spreads the rows over the sections of the registry, in its order, and keeps them all, as the section says' {
             $addingFlat | Should -Match 'spreads them over the sections\*\* of the registry, in the order of the card'
             $addingFlat | Should -Match 'the sections hold as many rows as the check gave'
-            $rows = @($products | ForEach-Object -Process { New-VersionRow -Product $_.Name }) + @(New-VersionRow -Product 'SQL Server') + @(New-VersionRow -Product 'Notepad++')
+            $rows = @($products | ForEach-Object -Process { New-VersionRow -Product $_.Name }) + @(New-VersionRow -Product 'Notepad++') + @(New-VersionRow -Product 'SQL Server Management Studio')
             $sections = Get-SPSVersionBaselineSection -Row $rows
             @($sections.Keys) | Should -Be @($products | ForEach-Object -Process { $_.Section })
             $total = 0
@@ -1415,7 +1439,8 @@ Describe 'Documentation of the sections of the version baseline' {
             $entry | Should -Not -BeNullOrEmpty
             $entry | Should -Match '\(#172\)\.$'
             $entry | Should -Match 'with \*\*one section for each product\*\*'
-            foreach ($product in $products) { $entry | Should -Match ([regex]::Escape($texts['en-US']["Section_$($product.Section)"])) }
+            # The entry of 3.9.0 says the sections that 3.9.0 shipped; the SQL Server section is the entry of 3.10.0 (below)
+            foreach ($product in $products | Where-Object { $_.Key -ne 'SqlServer' }) { $entry | Should -Match ([regex]::Escape($texts['en-US']["Section_$($product.Section)"])) }
             $entry | Should -Match ([regex]::Escape($texts['fr-FR']['Section_VersionBaselineStatus']))
             $entry | Should -Match 'and any product that has no section yet, so that no row is ever lost'
             $entry | Should -Match ([regex]::Escape('The rows of the *.NET Framework* section say the installed .NET version'))
