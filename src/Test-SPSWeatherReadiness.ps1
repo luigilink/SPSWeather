@@ -251,6 +251,23 @@ if ($null -ne $cfg) {
         }
     }
 
+    # WebApplications (optional): the checks of the web application settings that are turned off, its exceptions and the expected Designer values.
+    # A value that cannot be used is a WARN, never a FAIL: the run ignores it and says so (Event ID 2001).
+    if ($cfg.Contains('WebApplications')) {
+        if (Get-Command -Name Get-SPSWeatherWebApplicationSetting -ErrorAction SilentlyContinue) {
+            $webApplicationCheck = Get-SPSWeatherWebApplicationSetting -Config $cfg
+            if (@($webApplicationCheck.Messages).Count -gt 0) {
+                foreach ($webApplicationMessage in @($webApplicationCheck.Messages)) { Add-CheckResult -Section 'Config' -Name "Key 'WebApplications'" -Status 'WARN' -Detail $webApplicationMessage }
+            }
+            else {
+                Add-CheckResult -Section 'Config' -Name "Key 'WebApplications'" -Status 'PASS' -Detail "$(@($webApplicationCheck.Disabled).Count) check(s) turned off, $(@($webApplicationCheck.Exceptions).Count) exception(s), $(@($webApplicationCheck.Designer.Keys).Count) expected Designer value(s)"
+            }
+        }
+        else {
+            Add-CheckResult -Section 'Config' -Name "Key 'WebApplications'" -Status 'SKIP' -Detail 'SPSWeather.Common is not loaded'
+        }
+    }
+
     # KerberosSpn (optional): the checks of the Kerberos SPN check that are turned off, its exceptions and its number of directory queries.
     # A value that cannot be used is a WARN, never a FAIL: the run ignores it and says so (Event ID 2001).
     if ($cfg.Contains('KerberosSpn')) {

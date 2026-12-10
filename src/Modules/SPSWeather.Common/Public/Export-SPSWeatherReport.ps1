@@ -141,7 +141,7 @@
         [PSCustomObject]@{ Id = 'HealthAnalyzer'; Icon = '&#129657;'; Sections = @('SPHealthAnalyzer') }
         [PSCustomObject]@{ Id = 'IIS'; Icon = '&#128421;'; Sections = @('IISApplicationPoolStatus', 'IISWorkerProcessStatus', 'IISWebSiteCertStatus', 'IISDriftStatus') }
         [PSCustomObject]@{ Id = 'OfficeOnline'; Icon = '&#128196;'; Sections = @('OfficeOnlineStatus') }
-        [PSCustomObject]@{ Id = 'Kerberos'; Icon = '&#128273;'; Sections = @('KerberosSpnStatus') }
+        [PSCustomObject]@{ Id = 'WebApplications'; Icon = '&#128273;'; Sections = @('KerberosSpnStatus', 'WebApplicationsStatus') }
         [PSCustomObject]@{ Id = 'Versions'; Icon = '&#128230;'; Sections = @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion') }
         [PSCustomObject]@{ Id = 'System'; Icon = '&#129513;'; Sections = @('SYSDiskUsageStatus', 'SYSLastRebootStatus', 'SYSEventViewerAppErrors') }
         [PSCustomObject]@{ Id = 'SQL'; Icon = '&#128451;'; Sections = @('SPSContentDBStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus', 'SQLAvailabilityStatus', 'SQLAliasStatus') }

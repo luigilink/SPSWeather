@@ -54,7 +54,7 @@ Describe 'Documentation of the limits' {
     }
 
     It 'documents LimitStatus where the other exclusions are listed' {
-        $example | Should -Match 'SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus, VersionBaselineStatus\.'
+        $example | Should -Match 'SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, WebApplicationsStatus, SearchCrawlStatus, VersionBaselineStatus\.'
         $repoRoot = Split-Path -Path $PSScriptRoot -Parent
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Health-Checks.md') -Raw) | Should -Match '`LimitStatus`'
         (Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'wiki/Configuration.md') -Raw) | Should -Match '`LimitStatus`'

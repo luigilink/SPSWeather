@@ -48,7 +48,7 @@
     # ExclusionRules : checks to skip. Authorized values: None, APIHttpStatus,
     # SPSiteHttpStatus, EvtViewerStatus, IISW3WPStatus, HealthStatus, WSPStatus,
     # FailedTimerJob, TimerServiceStatus, SQLInstanceStatus, SQLDatabaseStatus,
-    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, SearchCrawlStatus, VersionBaselineStatus.
+    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, WebApplicationsStatus, SearchCrawlStatus, VersionBaselineStatus.
     ExclusionRules    = @(
         'SPSiteHttpStatus'
         'EvtViewerStatus'
@@ -230,6 +230,35 @@
         Disabled   = @()
         Exceptions = @()
         MaxQueries = 200
+    }
+
+    # WebApplications (optional): the web application settings check, which is ON by default. For each
+    # web application it reports a list view threshold above the 5,000 that Microsoft documents (or a
+    # warning level above the threshold), object cache accounts that are not set as Microsoft asks
+    # (no Portal Super Reader on a claims web application, the same account twice, an account with no
+    # user policy) and, only when Designer says what to expect, a SharePoint Designer setting that
+    # differs. It only reads: it never changes a setting, and a farm with nothing to report adds
+    # nothing to the report. The values below are the defaults.
+    #   Disabled   : checks to turn off, among ListViewThresholdRaised, ObjectCacheAccounts,
+    #                DesignerPolicy; WebApplicationsStatus in ExclusionRules turns them all off.
+    #                NotChecked (a setting could not be read) cannot be turned off.
+    #   Exceptions : deliberate differences. A table with Check and at least one of WebApplication
+    #                (its display name) and Setting (the setting that the row is about); Reason is
+    #                for the people who read this file. Example (a web application with no
+    #                publishing, so no object cache accounts):
+    #                @{ Check = 'ObjectCacheAccounts'; WebApplication = 'Team sites'; Reason = 'no publishing' }
+    #   Designer   : the values that the SharePoint Designer settings of a web application should
+    #                have, among AllowDesigner, AllowRevertFromTemplate, AllowMasterPageEditing,
+    #                ShowURLStructure, AllowCreateDeclarativeWorkflow,
+    #                AllowSavePublishDeclarativeWorkflow ($true or $false) and
+    #                RequiredDesignerVersion (as 15.0.0.0). No value is assumed: without one the
+    #                Designer settings are not judged. Central Administration is not judged.
+    #                Example: Designer = @{ AllowDesigner = $false }
+    # A value that cannot be used is reported and ignored. See the wiki page Web applications.
+    WebApplications             = @{
+        Disabled   = @()
+        Exceptions = @()
+        Designer   = @{}
     }
 
     # VersionBaseline (optional): the version baseline check, which is ON by default. It compares the

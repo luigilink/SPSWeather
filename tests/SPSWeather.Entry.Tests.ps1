@@ -1101,3 +1101,86 @@ Describe 'Entry script version baseline' {
         }
     }
 }
+
+Describe 'Entry script web applications' {
+    BeforeAll {
+        $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+        $script:entrySource = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw
+    }
+
+    It 'resolves the WebApplications block once, before the run setting that records it, and shows the messages in the transcript' {
+        $setting = $entrySource.IndexOf('$webApplicationSetting = Get-SPSWeatherWebApplicationSetting -Config $envCfg')
+        $run = $entrySource.IndexOf('-VersionBaselineSetting $versionBaselineSetting -WebApplicationSetting $webApplicationSetting')
+        $setting | Should -BeGreaterThan 0
+        $run | Should -BeGreaterThan $setting
+        ([regex]::Matches($entrySource, 'Get-SPSWeatherWebApplicationSetting')).Count | Should -Be 1
+        $entrySource | Should -Match 'foreach \(\$webApplicationMessage in \$webApplicationSetting\.Messages\) \{ Write-Warning -Message \$webApplicationMessage \}'
+    }
+
+    It 'records the messages of the WebApplications block in the Event Log (ID 2001), like the other configuration warnings' {
+        $entrySource | Should -Match '(?s)foreach \(\$webApplicationMessage in \$webApplicationSetting\.Messages\) \{\s*Add-SPSWeatherEvent -Message "SPSWeather web applications configuration: \$webApplicationMessage" -EntryType ''Warning'' -EventID 2001'
+    }
+
+    It 'adds the section to the report, with its table started empty' {
+        $entrySource | Should -Match '\$tbWebApplicationsStatus = @\(\)'
+        $entrySource | Should -Match 'WebApplicationsStatus\s+= \$tbWebApplicationsStatus'
+    }
+
+    Context 'the block that checks the settings of the web applications' {
+        BeforeAll {
+            $match = [regex]::Match($entrySource, '(?s)(if \(-not\(\$ExclusionRules\.Contains\(''WebApplicationsStatus''\)\)\) \{.*?-Setting \$webApplicationSetting\s*\r?\n\s*\})')
+            $script:webBlock = $match.Groups[1].Value
+            function script:Invoke-WebBlock {
+                param($Exclusions = @('None'))
+                $captured = @{ Calls = (New-Object -TypeName System.Collections.ArrayList); Output = (New-Object -TypeName System.Collections.ArrayList) }
+                $rows = & {
+                    param($ExclusionRules, $block, $captured)
+                    $spFarm = @{ Name = 'CONTENT' }; $spTargetServer = 'APP1.contoso.com'; $ADM = 'credential'; $webApplicationSetting = 'setting'
+                    $tbWebApplicationsStatus = @('already')
+                    function Write-Output { param($InputObject) [void]$captured.Output.Add($InputObject) }
+                    function Get-SPSWebApplicationStatus {
+                        param($Server, $InstallAccount, $Farm, $Setting)
+                        [void]$captured.Calls.Add(@{ Server = $Server; Farm = $Farm; Setting = $Setting })
+                        [PSCustomObject]@{ Check = 'ListViewThresholdRaised' }
+                    }
+                    . ([scriptblock]::Create($block)) | Out-Null
+                    $tbWebApplicationsStatus
+                } $Exclusions $webBlock $captured
+                [PSCustomObject]@{ Rows = @($rows); Calls = @($captured.Calls); Output = @($captured.Output) }
+            }
+        }
+
+        It 'finds the block, once for each farm, outside of the part that needs the servers of the farm: it reads the entry point only' {
+            $webBlock | Should -Match 'Get-SPSWebApplicationStatus -Server \$spTargetServer'
+            $at = $entrySource.IndexOf($webBlock)
+            $at | Should -BeGreaterThan $entrySource.IndexOf('$sqlStatus = Get-SPSSqlStatus')
+            $at | Should -BeLessThan $entrySource.IndexOf('$tbSPSLimitStatus += Get-SPSLimitStatus')
+            # Not inside "if ($null -ne $spServers) { ... }", which ends before the SQL part: the check does not wait for the list of the servers
+            $serversBlockEnd = $entrySource.IndexOf('elseif (-not($ExclusionRules.Contains(''VersionBaselineStatus''))) {')
+            $at | Should -BeGreaterThan $serversBlockEnd
+        }
+
+        It 'calls the collector once for the farm, with the resolved setting, and adds the rows to the table' {
+            $r = Invoke-WebBlock
+            $r.Calls.Count | Should -Be 1
+            $r.Calls[0].Server | Should -Be 'APP1.contoso.com'
+            $r.Calls[0].Farm | Should -Be 'CONTENT'
+            $r.Calls[0].Setting | Should -Be 'setting'
+            $r.Rows.Count | Should -Be 2
+            $r.Rows[0] | Should -Be 'already'
+            $r.Rows[1].Check | Should -Be 'ListViewThresholdRaised'
+        }
+
+        It 'tells in the transcript that it checks the settings of the web applications, only when it does' {
+            (Invoke-WebBlock).Output | Should -Contain 'Checking the settings of the web applications'
+            (Invoke-WebBlock -Exclusions @('WebApplicationsStatus')).Output | Should -Not -Contain 'Checking the settings of the web applications'
+        }
+
+        It 'does nothing when WebApplicationsStatus is excluded, and is not turned off by the other exclusions' {
+            $off = Invoke-WebBlock -Exclusions @('WebApplicationsStatus')
+            $off.Calls.Count | Should -Be 0
+            $off.Rows.Count | Should -Be 1
+            (Invoke-WebBlock -Exclusions @('LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'VersionBaselineStatus')).Calls.Count | Should -Be 1
+        }
+    }
+}

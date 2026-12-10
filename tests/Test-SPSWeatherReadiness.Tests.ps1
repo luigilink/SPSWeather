@@ -400,6 +400,46 @@ $Extra
         }
     }
 
+    Context 'WebApplications' {
+        BeforeAll {
+            $script:waOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    WebApplications = @{ Disabled = @('DesignerPolicy'); Designer = @{ AllowDesigner = `$false }; Exceptions = @(@{ Check = 'ObjectCacheAccounts'; WebApplication = 'Team sites'; Reason = 'no publishing' }) }"
+            $script:waEmpty = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    WebApplications = @{}"
+            $script:waBad = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    WebApplications = @{ Disabled = @('NoSuchCheck'); Designer = @{ AllowDesigner = 'no'; Bad = `$true }; Exceptions = @(@{ Check = 'ObjectCacheAccounts' }); Foo = 1 }"
+            $script:waNotATable = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    WebApplications = 'yes'"
+            $script:waAbsent = Invoke-Readiness -Extra "    SMTPEnabled = `$false"
+        }
+
+        It 'reports a valid block with the checks that are off, the exceptions and the expected Designer values' {
+            $line = Get-CheckLine -Lines $waOk -Key 'WebApplications'
+            $line | Should -Match '^\[ OK \]'
+            $line | Should -Match '1 check\(s\) turned off, 1 exception\(s\), 1 expected Designer value\(s\)'
+        }
+
+        It 'accepts an empty block, which is the check with its defaults' {
+            (Get-CheckLine -Lines $waEmpty -Key 'WebApplications') | Should -Match '^\[ OK \].*0 check\(s\) turned off, 0 exception\(s\), 0 expected Designer value\(s\)'
+        }
+
+        It 'warns, never fails, for a value that cannot be used, and says which one' {
+            $lines = @($waBad | Where-Object { $_ -match "Key 'WebApplications'" })
+            $lines.Count | Should -BeGreaterThan 0
+            foreach ($line in $lines) { $line | Should -Match '^\[WARN\]' }
+            ($lines -join "`n") | Should -Match 'NoSuchCheck'
+            ($lines -join "`n") | Should -Match 'Designer\.AllowDesigner'
+            ($lines -join "`n") | Should -Match 'Designer\.Bad'
+            ($lines -join "`n") | Should -Match 'Exceptions\[1\]'
+            ($lines -join "`n") | Should -Match 'Foo'
+            ($waBad -join "`n") | Should -Not -Match "\[FAIL\]\s+Key 'WebApplications'"
+        }
+
+        It 'warns, never fails, when the block is not a table' {
+            (Get-CheckLine -Lines $waNotATable -Key 'WebApplications') | Should -Match '^\[WARN\]'
+        }
+
+        It 'says nothing when no block is configured' {
+            (Get-CheckLine -Lines $waAbsent -Key 'WebApplications') | Should -BeNullOrEmpty
+        }
+    }
+
     Context 'KerberosSpn' {
         BeforeAll {
             $script:spnOk = Invoke-Readiness -Extra "    SMTPEnabled = `$false`n    KerberosSpn = @{ Disabled = @('SpnMissing'); MaxQueries = 50; Exceptions = @(@{ Check = 'SpnDuplicate'; WebApplication = 'Legacy'; Reason = 'planned' }) }"

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Web applications: check the settings of each web application against what Microsoft documents.** SPSWeather looked at the farm, the servers, IIS, SQL, search and the limits, but not at what an
+  administrator changed on a web application: settings that are easy to change, hard to notice afterwards, and that explain problems that nothing else in the report explains (a list view that stops
+  working at 5,000 items, *Access Denied* on a publishing site). SPSWeather now reads, **read-only** and once for the farm (Central Administration included), the list view threshold and its warning
+  level, the object cache accounts and the user policy that each has, and the SharePoint Designer settings, and reports: a list view threshold **above the 5,000 that Microsoft documents**, or a warning
+  level above the threshold (`ListViewThresholdRaised`, a warning, with the value and what Microsoft says of exceeding a threshold); object cache accounts that are **not set as Microsoft asks**
+  (`ObjectCacheAccounts`, a warning): the Portal Super Reader **not set on a claims web application**, where the default account is not resolved and a publishing site gets *Access Denied*, the Super User
+  and the Super Reader being the **same account**, or an account with **no user policy** (Full Control for the Super User, Full Read, or Full Control, for the Super Reader, found by the type of the role
+  and not by its name, so that it does not depend on the language); and a SharePoint Designer setting that differs from the value that the configuration expects (`DesignerPolicy`, for information).
+  **No Designer value is assumed**, since no Microsoft page recommends one: the check says nothing until `WebApplications.Designer` does, and Central Administration is not judged. A web application, or a part of one
+  (the throttling settings, the object cache accounts, the Designer settings), that could not be read is a `NotChecked` warning that says what was not checked, never a clean result, and cannot be turned off.
+  A web application with nothing to say adds no row. The rows are in the new section *Web applications - Settings* (fr-FR *Applications web - Paramètres*), in a **Web applications** area that the
+  **Kerberos - SPNs of the web applications** section **moves to** (it was the **Kerberos** area): the heading of the card changes, not the identity of an item of the cockpit, which follows the section, the
+  check and the object, so no history is lost. An optional `WebApplications` block turns checks off (`Disabled`), lists deliberate differences (`Exceptions`, by `WebApplication` and `Setting`; an exception that holds a key
+  that is not known, a misspelled `WebApplication` for instance, is ignored as a whole) and gives the expected Designer values (`Designer`); `WebApplicationsStatus` in `ExclusionRules` turns the whole check off,
+  `Test-SPSWeatherReadiness.ps1` reports each value that cannot be used as a `[WARN]`, and the run journal records the number of exceptions and of expected Designer values and the checks that are off, never a web
+  application or an account. New wiki page *Web applications* (#166).
+
 - **SQL Server in the version baseline: its end of support and its security updates.** The version baseline did not look at SQL Server, which holds every SharePoint database:
   a farm on a SQL Server past its extended support, or on a build without a security update, passed without a word. SPSWeather now judges **each SQL server of the farm**, in
   its own section of the *Versions & support* area (*Versions - SQL Server*), with the same checks as the other products and no new read of a server: the versions are those of the

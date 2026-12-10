@@ -169,6 +169,7 @@ $tbIISSiteCertStatus = @()
 $tbIISDriftStatus = @()
 $tbOfficeOnlineStatus = @()
 $tbKerberosSpnStatus = @()
+$tbWebApplicationsStatus = @()
 $tbVersionBaselineStatus = @()
 $tbSYSEventViewerAppErrors = @()
 $tbSYSLastRebootStatus = @()
@@ -277,8 +278,9 @@ else {
         $officeOnlineSetting = Get-SPSWeatherOfficeOnlineSetting -Config $envCfg
         $searchCrawlSetting = Get-SPSWeatherSearchCrawlSetting -Config $envCfg
         $kerberosSpnSetting = Get-SPSWeatherKerberosSpnSetting -Config $envCfg
+        $webApplicationSetting = Get-SPSWeatherWebApplicationSetting -Config $envCfg
         $versionBaselineSetting = Get-SPSWeatherVersionBaselineSetting -Config $envCfg
-        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting -VersionBaselineSetting $versionBaselineSetting
+        $runSetting = Get-SPSWeatherRunSetting -Config $envCfg -ConfigFile $ConfigFile -LimitSetting $limitSetting -EventLogSetting $eventLogSetting -IisDriftSetting $iisDriftSetting -OfficeOnlineSetting $officeOnlineSetting -KerberosSpnSetting $kerberosSpnSetting -SearchCrawlSetting $searchCrawlSetting -VersionBaselineSetting $versionBaselineSetting -WebApplicationSetting $webApplicationSetting
         foreach ($settingMessage in $runSetting.Messages) { Write-Warning -Message $settingMessage }
         foreach ($limitMessage in $limitSetting.Messages) { Write-Warning -Message $limitMessage }
         foreach ($eventLogMessage in $eventLogSetting.Messages) { Write-Warning -Message $eventLogMessage }
@@ -286,6 +288,7 @@ else {
         foreach ($officeOnlineMessage in $officeOnlineSetting.Messages) { Write-Warning -Message $officeOnlineMessage }
         foreach ($searchCrawlMessage in $searchCrawlSetting.Messages) { Write-Warning -Message $searchCrawlMessage }
         foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) { Write-Warning -Message $kerberosSpnMessage }
+        foreach ($webApplicationMessage in $webApplicationSetting.Messages) { Write-Warning -Message $webApplicationMessage }
         foreach ($versionBaselineMessage in $versionBaselineSetting.Messages) { Write-Warning -Message $versionBaselineMessage }
         $cockpitSetting = Resolve-SPSCockpitSetting -Config $envCfg -Application $Application -Environment $Environment -ResultsFolder $pathResultsFolder
         foreach ($cockpitMessage in $cockpitSetting.Messages) { Write-Warning -Message $cockpitMessage }
@@ -332,6 +335,9 @@ else {
         }
         foreach ($kerberosSpnMessage in $kerberosSpnSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather Kerberos SPN configuration: $kerberosSpnMessage" -EntryType 'Warning' -EventID 2001
+        }
+        foreach ($webApplicationMessage in $webApplicationSetting.Messages) {
+            Add-SPSWeatherEvent -Message "SPSWeather web applications configuration: $webApplicationMessage" -EntryType 'Warning' -EventID 2001
         }
         foreach ($versionBaselineMessage in $versionBaselineSetting.Messages) {
             Add-SPSWeatherEvent -Message "SPSWeather version baseline configuration: $versionBaselineMessage" -EntryType 'Warning' -EventID 2001
@@ -597,6 +603,16 @@ else {
                 }
             }
 
+            # The settings of the web applications against what Microsoft documents: the list view threshold, the object cache accounts and the Designer values that the
+            # configuration expects (read-only). It reads the entry point only, so it does not wait for the list of the servers of the farm.
+            if (-not($ExclusionRules.Contains('WebApplicationsStatus'))) {
+                Write-Output 'Checking the settings of the web applications'
+                $tbWebApplicationsStatus += Get-SPSWebApplicationStatus -Server $spTargetServer `
+                    -InstallAccount $ADM `
+                    -Farm "$($spFarm.Name)" `
+                    -Setting $webApplicationSetting
+            }
+
             # Supported limits of SharePoint (content database size, sites per database, web applications, ...). A farm below every
             # threshold gives no row. It judges the sections collected above, so it comes after them; it never stops the run.
             if (-not $ExclusionRules.Contains('LimitStatus')) {
@@ -646,6 +662,7 @@ else {
             IISDriftStatus           = $tbIISDriftStatus
             OfficeOnlineStatus       = $tbOfficeOnlineStatus
             KerberosSpnStatus        = $tbKerberosSpnStatus
+            WebApplicationsStatus    = $tbWebApplicationsStatus
             VersionWindowsServerStatus    = $versionSections['VersionWindowsServerStatus']
             VersionSharePointServerStatus = $versionSections['VersionSharePointServerStatus']
             VersionDotNetFrameworkStatus  = $versionSections['VersionDotNetFrameworkStatus']
