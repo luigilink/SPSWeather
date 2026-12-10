@@ -69,8 +69,8 @@ Describe 'The wiki page: what it says that the code does' {
             $web = [PSCustomObject]@{ Name = 'W'; Throttle = [PSCustomObject]@{ Threshold = 5001; WarningLevel = 3000 } }
             @(Get-SPSWebApplicationRow -Farm 'C' -Setting (Get-SPSWeatherWebApplicationSetting -Config $null) -Fact ([PSCustomObject]@{ WebApplications = @($web); Error = '' }) | Where-Object { $_.Check -eq 'ListViewThresholdRaised' })
         }
-        $rows.Count | Should -Be 1
-        $rows[0].Detail | Should -Match 'above the 5000 that Microsoft documents'
+        @($rows).Count | Should -Be 1
+        @($rows)[0].Detail | Should -Match 'above the 5000 that Microsoft documents'
     }
 
     It 'says the object cache rules the judge applies, the types of role that it reads, and that Full Control is enough for the reader' {
