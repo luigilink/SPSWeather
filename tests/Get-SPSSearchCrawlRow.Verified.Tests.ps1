@@ -354,23 +354,23 @@ Describe 'Get-SPSSearchCrawlRow Verified: a count that is not whole is not a pas
         $fact = New-Fact -Sources @((New-Source -Continuous $true))
         $fact.Truncated = $true
         $rows = Get-Rows -Fact $fact
-        (Select-Source -Rows $rows -Name 'type SharePoint').Count | Should -Be 0
-        (Select-Source -Rows $rows -Name 'Local SharePoint sites').Count | Should -Be 1
+        @(Select-Source -Rows $rows -Name 'type SharePoint').Count | Should -Be 0
+        @(Select-Source -Rows $rows -Name 'Local SharePoint sites').Count | Should -Be 1
     }
 
     It 'gives no Verified row for the type when a source of that type has no start address that could be read, and verifies the sources that were read' {
         $fact = New-Fact -Sources @((New-Source -Continuous $true), (New-Source -Name 'Unknown' -Start @()))
         $rows = Get-Rows -Fact $fact
-        (Select-Source -Rows $rows -Name 'type SharePoint').Count | Should -Be 0
-        (Select-Source -Rows $rows -Name 'Local SharePoint sites').Count | Should -Be 1
+        @(Select-Source -Rows $rows -Name 'type SharePoint').Count | Should -Be 0
+        @(Select-Source -Rows $rows -Name 'Local SharePoint sites').Count | Should -Be 1
     }
 
     It 'still verifies the type when the source with no readable start address is of another type' {
         $fact = New-Fact -Sources @((New-Source -Continuous $true), (New-Source -Name 'Other' -Type 'File' -Start @()))
-        (Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint').Count | Should -Be 1
+        @(Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint').Count | Should -Be 1
     }
 
     It 'still verifies the type of a complete read' {
-        (Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @((New-Source -Continuous $true)))) -Name 'type SharePoint').Count | Should -Be 1
+        @(Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @((New-Source -Continuous $true)))) -Name 'type SharePoint').Count | Should -Be 1
     }
 }
