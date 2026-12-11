@@ -35,8 +35,9 @@ BeforeAll {
         if ($null -eq $WebApplications) { $WebApplications = @((New-WebApp)) }
         [PSCustomObject]@{ Farm = 'CONTENT'; WebApplications = @($WebApplications); Error = $Error }
     }
+    # The findings, as the other tests count them: the Verified rows (what passed) are asked for with -IncludeVerified
     function script:Invoke-Judge {
-        param($Fact = $null, $Config = $null)
+        param($Fact = $null, $Config = $null, [switch]$IncludeVerified)
         if ($null -eq $Fact) { $Fact = New-Fact }
         $setting = Get-SPSWeatherWebApplicationSetting -Config $Config
         $found = InModuleScope SPSWeather.Common -Parameters @{ S = $setting; F = $Fact } {
@@ -45,6 +46,7 @@ BeforeAll {
         }
         $list = @()
         if ($null -ne $found) { $list = @($found) }
+        if (-not $IncludeVerified) { $list = @($list | Where-Object -FilterScript { $_.Check -ne 'Verified' }) }
         , $list
     }
     function script:Select-Rows {
@@ -60,7 +62,7 @@ AfterAll {
 }
 
 Describe 'Get-SPSWebApplicationRow: a web application with nothing to say' {
-    It 'adds no row: the lab, a claims web application with the defaults and both accounts set, and Central Administration' {
+    It 'adds no finding: the lab, a claims web application with the defaults and both accounts set, and Central Administration' {
         $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -Name 'SharePoint Central Administration v4' -Claims $false -CentralAdministration $true -User '' -Reader '' -UserPolicy @() -ReaderPolicy @()), (New-WebApp)))
         $rows.Count | Should -Be 0
     }

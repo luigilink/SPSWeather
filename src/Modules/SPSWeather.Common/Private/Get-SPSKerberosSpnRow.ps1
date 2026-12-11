@@ -11,6 +11,12 @@
         serves, the SPNs of the accounts of the farm, who holds the ones that SharePoint does not serve). A farm with no Kerberos zone gives
         no row.
 
+        Verified (information, nothing to do): a name that a web application serves and that was judged cleanly, that is registered on the
+        account of the application pool and on no other account. It is only said when SpnMissing, SpnOnOtherAccount and SpnDuplicate are all
+        turned on (a check that is turned off never says that its subject is fine), never for a name that has a finding of those checks
+        (even when an exception drops it: an exception is a deliberate difference, not a pass) and never for a name that was not checked.
+        There is one per web application and name.
+
         The checks (see the wiki page Kerberos-Spn):
         SpnMissing (warning): a name that a web application serves is registered on no account; the clients can fall back to NTLM.
         SpnOnOtherAccount (failure): the name is registered, but not on the account of the application pool.
@@ -117,6 +123,8 @@
     }
 
     $findings = New-Object -TypeName System.Collections.ArrayList
+    $verified = New-Object -TypeName System.Collections.ArrayList
+    $judgeable = (@('SpnMissing', 'SpnOnOtherAccount', 'SpnDuplicate' | Where-Object -FilterScript { $disabled -contains $_ }).Count -eq 0)
     function Add-Finding {
         param([string]$Check, [string]$Severity, [string]$WebApplication, [string]$Spn, [string]$Account, [string]$Detail, [string]$Recommendation)
         # What could not be checked is never hidden, whatever the configuration says
@@ -262,6 +270,9 @@
                     -Detail "$($item.Spn) is registered on $($item.Account), the application pool account of $where, and also on $otherLabels." `
                     -Recommendation "Kerberos cannot work for a name that is registered on two accounts. Keep it on the account of the application pool and remove it from the other: $removals. $findIt setspn -X lists every duplicate of the forest. SPSWeather never changes an SPN."
             }
+            elseif ($judgeable) {
+                [void]$verified.Add([PSCustomObject]@{ WebApplication = $item.WebApplication; Spn = $item.Spn; Account = $item.Account; Detail = "$($item.Spn) is registered on $($item.Account), the application pool account of $where, and on no other account." })
+            }
         }
 
         # The SPNs of the accounts of the farm that SharePoint does not serve, when another account holds them too
@@ -350,6 +361,24 @@
                 Detail         = $finding.Detail
                 Recommendation = $finding.Recommendation
                 IsInfo         = ($finding.Severity -ne 'fail')
+            })
+    }
+    # A name that has a finding, even one that an exception dropped, is not verified
+    $verifiedKeys = @{}
+    foreach ($row in $verified) {
+        $key = "$($row.WebApplication)|$($row.Spn)".ToLowerInvariant()
+        if ($verifiedKeys.ContainsKey($key)) { continue }
+        if (@($findings | Where-Object -FilterScript { $_.Spn -ieq $row.Spn -and $_.WebApplication -ieq $row.WebApplication }).Count -gt 0) { continue }
+        $verifiedKeys[$key] = $true
+        [void]$rows.Add([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                WebApplication = $row.WebApplication
+                Spn            = $row.Spn
+                Check          = 'Verified'
+                Account        = $row.Account
+                Detail         = $row.Detail
+                Recommendation = ''
+                IsInfo         = $true
             })
     }
     $rank = { if (-not $_.IsInfo) { 0 } elseif ($_.Recommendation) { 1 } else { 2 } }

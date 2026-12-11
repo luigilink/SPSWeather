@@ -9,7 +9,7 @@ server name, pages come without styles, the result differs from one web front en
 Since **3.7.0** SPSWeather compares, on every server of the farm, **the IIS sites with what SharePoint expects of them**, and the servers with each
 other. It only **reads**: nothing is ever changed in IIS, and no secret is read (the identity of an application pool is not read at all).
 
-The check is **on by default**. A farm with no difference adds nothing to the report. The release notes announce that a first run can show new
+The check is **on by default**. A site that matches what SharePoint expects on a server gets a **`Verified` row**, so that what passed is counted; a site that has a finding, even one that an exception hides, gets none. The release notes announce that a first run can show new
 lines on a farm that has manual changes: that is what the check is for.
 
 ## What is compared
@@ -117,8 +117,8 @@ Exceptions = @(
 ## In the report, the cockpit and the journal
 
 - The dashboard has a section **IIS - Drift from SharePoint** in the IIS area, with the columns `Farm`, `Server`, `Check`, `Site`, `Detail` and
-  `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks. The section is absent when there is no
-  difference (en-US, fr-FR).
+  `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks. A `Verified` row counts as healthy and only says what the enabled checks judged. The section is absent when
+  no site was judged (en-US, fr-FR).
 - The short alert email lists the rows under **IIS**, with the server, the site and the detail.
 - The cockpit follows a row from one run to the next by its **server, its check and its site**: a binding that changes in the detail stays the same
   item.

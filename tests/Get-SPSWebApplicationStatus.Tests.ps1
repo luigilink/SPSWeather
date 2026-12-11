@@ -22,7 +22,7 @@ BeforeAll {
         [PSCustomObject]@{ Farm = 'CONTENT'; WebApplications = @($WebApplications); Error = $Error }
     }
     function script:Invoke-Status {
-        param($Fact = (New-Fact), $Setting = $null, [switch]$FactThrows, [switch]$FactNull, [switch]$JudgeThrows)
+        param($Fact = (New-Fact), $Setting = $null, [switch]$FactThrows, [switch]$FactNull, [switch]$JudgeThrows, [switch]$IncludeVerified)
         $global:WebAppStatusTest = @{ Fact = $Fact; FactThrows = [bool]$FactThrows; FactNull = [bool]$FactNull; FactCalls = 0; FactArguments = $null; Warnings = @() }
         $global:WebAppStatusSetting = $Setting
         $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred; Judge = [bool]$JudgeThrows } {
@@ -42,6 +42,7 @@ BeforeAll {
         }
         $list = @()
         if ($null -ne $found) { $list = @($found) }
+        if (-not $IncludeVerified) { $list = @($list | Where-Object -FilterScript { $_.Check -ne 'Verified' }) }
         , $list
     }
 }
@@ -66,6 +67,14 @@ Describe 'Get-SPSWebApplicationStatus: what it reads' {
     It 'adds nothing for a farm with nothing to say, and warns of nothing' {
         $rows = Invoke-Status
         $rows.Count | Should -Be 0
+        $global:WebAppStatusTest.Warnings.Count | Should -Be 0
+    }
+
+    It 'gives the Verified rows of a farm with nothing to report, so that what passed is counted, and warns of nothing' {
+        $rows = Invoke-Status -IncludeVerified
+        $rows.Count | Should -Be 2
+        @($rows | Where-Object { $_.Check -eq 'Verified' }).Count | Should -Be 2
+        @($rows | ForEach-Object { $_.Setting } | Sort-Object) | Should -Be @('ObjectCache', 'Throttling')
         $global:WebAppStatusTest.Warnings.Count | Should -Be 0
     }
 

@@ -7,7 +7,7 @@
         .DESCRIPTION
         Pure: it reads nothing and changes nothing, so every check is tested without a farm. The facts come from Get-SPSIisDriftFact
         (what SharePoint expects of each site, and which servers should host it) and Get-SPSIisSiteFact (the sites of the IIS of each
-        server). Nothing that differs gives no row.
+        server). Nothing that differs gives no finding; what was judged and found fine is not silent (see Verified below).
 
         The checks (see the wiki page IIS-Drift):
         MissingSite (failure): the server should host the site and IIS has none.
@@ -19,6 +19,14 @@
         SharePoint does not manage answers any host header on a port that a SharePoint site uses with one.
         ServerDifference (warning): a binding has another certificate on a server than on the others.
 
+        A site that is fine is not silent: a Verified row (information, no recommendation, so it counts as healthy and never as an alert)
+        says what was judged and found fine for each site that a server read should host and that is in its IIS. It says only what an
+        enabled check really judged (the site is in IIS: MissingSite; its bindings are the expected ones: MissingBinding and UnknownBinding
+        both; its application pool is the one of the web application: PoolMismatch, when SharePoint gives one), and no row is written when
+        no enabled check judged the site. A site that any check found something about gets no Verified row, even when an exception drops
+        the finding: an exception is a deliberate difference, not a pass. A server that is not expected to host the site, a site that
+        SharePoint does not manage and a server that could not be read get none.
+
         MinRole: a server is expected to host a web application when the service instance Microsoft SharePoint Foundation Web
         Application is online on it (Central Administration: its own service instance), whatever the name of its role. A server that is
         not expected and has no site is not an anomaly, and the servers are only compared with each other when they are expected. A
@@ -26,7 +34,7 @@
 
         The configuration turns checks off (Disabled) and excludes rows (Exceptions, by site, server and binding); a row that has
         bindings loses the excluded ones and is dropped when none is left. Every row has the same columns. The rows are sorted by
-        severity, then by server, then by site.
+        severity (failures, warnings, then the Verified rows), then by server, then by site.
 
         .PARAMETER Farm
         Farm label written in the Farm column.
@@ -258,6 +266,51 @@
         }
     }
 
+    # The sites that a check raised something about, before the exceptions: a finding that an exception drops is a deliberate
+    # difference, not a pass, so it never lets a site be said to be fine
+    $flagged = @{}
+    foreach ($finding in $findings) { $flagged["$($finding.Server)".Trim().ToLowerInvariant() + '|' + "$($finding.Site)".Trim().ToLowerInvariant()] = $true }
+
+    # What was judged and found fine: a statement is only made by the checks that are turned on, and a site with no statement has no row
+    $verified = New-Object -TypeName System.Collections.ArrayList
+    $verifiedSeen = @{}
+    $judgesSite = ($disabled -notcontains 'MissingSite')
+    $judgesBinding = ($disabled -notcontains 'MissingBinding' -and $disabled -notcontains 'UnknownBinding')
+    $judgesPool = ($disabled -notcontains 'PoolMismatch')
+    foreach ($srv in $servers) {
+        foreach ($want in $wants) {
+            $hosts = if ($want.Kind -eq 'CentralAdministration') { $srv.Administration } else { $srv.WebApplication }
+            if (-not $hosts) { continue }
+            $site = @($srv.Sites | Where-Object -FilterScript { Test-SameName -Left $_.Name -Right $want.Name })[0]
+            if ($null -eq $site) { continue }
+            $label = $srv.Name.Trim().ToLowerInvariant() + '|' + $site.Name.Trim().ToLowerInvariant()
+            if ($flagged.ContainsKey($label) -or $verifiedSeen.ContainsKey($label)) { continue }
+
+            $said = New-Object -TypeName System.Collections.ArrayList
+            if ($judgesSite) { [void]$said.Add('the site is in IIS') }
+            if ($judgesBinding) {
+                $texts = @($site.Bindings | ForEach-Object -Process { $_.Text })
+                if ($texts.Count -eq 0) { [void]$said.Add('it has no binding, which is what SharePoint expects') }
+                elseif ($texts.Count -eq 1) { [void]$said.Add("its binding is the one SharePoint expects ($($texts -join '; '))") }
+                else { [void]$said.Add("its $($texts.Count) bindings are the ones SharePoint expects ($($texts -join '; '))") }
+            }
+            if ($judgesPool -and $want.Pool.Length -gt 0) { [void]$said.Add("its application pool is '$($site.Pool)', the one of the web application") }
+            if ($said.Count -eq 0) { continue }
+
+            $text = if ($said.Count -eq 1) { $said[0] } elseif ($said.Count -eq 2) { "$($said[0]) and $($said[1])" } else { "$(@($said)[0..($said.Count - 2)] -join ', '), and $($said[$said.Count - 1])" }
+            $verifiedSeen[$label] = $true
+            [void]$verified.Add([PSCustomObject][ordered]@{
+                    Farm           = $Farm
+                    Server         = $srv.Name
+                    Check          = 'Verified'
+                    Site           = $site.Name
+                    Detail         = ($text.Substring(0, 1).ToUpperInvariant() + $text.Substring(1) + '.')
+                    Recommendation = ''
+                    IsInfo         = $true
+                })
+        }
+    }
+
     # The exceptions: by site, by server, and by binding (which takes the binding out of the row)
     $kept = New-Object -TypeName System.Collections.ArrayList
     foreach ($finding in $findings) {
@@ -322,5 +375,7 @@
                 IsInfo         = ($lead.Severity -ne 'fail')
             })
     }
-    return @($rows | Sort-Object -Property @{ Expression = { if ($_.IsInfo) { 1 } else { 0 } } }, @{ Expression = { $_.Server } }, @{ Expression = { $_.Site } }, @{ Expression = { $_.Check } })
+    foreach ($row in $verified) { [void]$rows.Add($row) }
+    # Failures first, then the warnings, then what is fine
+    return @($rows | Sort-Object -Property @{ Expression = { if (-not $_.IsInfo) { 0 } elseif ($_.Check -eq 'Verified') { 2 } else { 1 } } }, @{ Expression = { $_.Server } }, @{ Expression = { $_.Site } }, @{ Expression = { $_.Check } })
 }

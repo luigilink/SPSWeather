@@ -1,12 +1,17 @@
 ﻿function Get-SPSLimitRow {
     <#
         .SYNOPSIS
-        Judges the facts of a farm against the supported limits of SharePoint and returns one row for each object at or above a threshold.
+        Judges the facts of a farm against the supported limits of SharePoint and returns one row for each object at or above a threshold, and one Verified row for each kind of limit that was judged and found under its threshold.
 
         .DESCRIPTION
         Pure: it reads nothing and changes nothing, so every check is tested without a farm. The facts come from Get-SPSLimitFact and from
-        the sections that a run has already collected (SQL, IIS, Distributed Cache, search topology). A farm below every threshold gives
-        no row.
+        the sections that a run has already collected (SQL, IIS, Distributed Cache, search topology).
+
+        A kind of limit whose objects were judged and found under their warning threshold gives one Verified row (IsInfo $true, no
+        Recommendation, so the report counts it as OK): the Value is the highest of those objects and the Note says what was checked. Its
+        Object is 'All objects judged', or 'Other objects judged' when other objects of the same kind have a warning or a failure row, so
+        the identity of the row (Limit and Object) does not change from one run to the next. A limit that is turned off is not judged, a
+        fact that could not be read is not judged either, and a kind whose every object has a finding gets no Verified row.
 
         Warning: from the warning threshold. Failure: above the failure threshold, which is the limit. A row follows the severity model
         of the report (Get-SPSWeatherRowSeverity): IsInfo $false is a failure, IsInfo $true with a Recommendation is a warning.
@@ -89,6 +94,10 @@
     )
 
     $rows = New-Object -TypeName System.Collections.ArrayList
+    # Every object that was judged, by kind of limit, whether it gave a row or not
+    $judged = @{}
+    $allJudgedObject = 'All objects judged'
+    $otherJudgedObject = 'Other objects judged'
 
     function ConvertTo-Number {
         param($Raw)
@@ -107,6 +116,8 @@
         $level = $null
         if ($null -ne $Threshold.Failure -and $Value -gt $Threshold.Failure) { $level = 'fail' }
         elseif ($null -ne $Threshold.Warning -and $Value -ge $Threshold.Warning) { $level = 'warn' }
+        if (-not $judged.ContainsKey($Limit)) { $judged[$Limit] = New-Object -TypeName System.Collections.ArrayList }
+        [void]$judged[$Limit].Add([PSCustomObject]@{ Object = $Object; Value = [double]$Value; Unit = $Unit; Threshold = $Threshold; Basis = $Basis; HasRow = ($null -ne $level) })
         if ($null -eq $level) { return }
         $unitText = if ($Unit) { " $Unit" } else { '' }
         $text = "${Subject}: $(Format-Number $Value)$unitText$Basis."
@@ -127,6 +138,14 @@
                 Note           = $Note
                 IsInfo         = ($level -ne 'fail')
             })
+    }
+    function Format-Threshold {
+        param($Threshold, [string]$Unit)
+        $unitText = if ($Unit) { " $Unit" } else { '' }
+        $parts = @()
+        if ($null -ne $Threshold.Warning) { $parts += "warning from $(Format-Number $Threshold.Warning)$unitText" }
+        if ($null -ne $Threshold.Failure) { $parts += "failure above $(Format-Number $Threshold.Failure)$unitText" }
+        return ($parts -join ', ')
     }
     # The thresholds of the object, with the exceptions of the configuration applied
     $limitSetting = $Setting
@@ -238,9 +257,63 @@
             $object = "$Farm ($($rule.Text))"
             $threshold = & $thresholdOf 'SearchTopology' $object
             $threshold = [PSCustomObject]@{ Enabled = $threshold.Enabled; Warning = $null; Failure = $rule.Max; Reason = $threshold.Reason }
-            if ($threshold.Enabled) { Add-LimitRow -Limit 'SearchTopology' -Object $object -Value $count -Unit '' -Threshold $threshold -Subject 'Components of the search service application' }
+            # An empty topology was not read: its totals are not judged
+            if ($threshold.Enabled -and $components.Count -gt 0) { Add-LimitRow -Limit 'SearchTopology' -Object $object -Value $count -Unit '' -Threshold $threshold -Subject 'Components of the search service application' }
         }
     }
+
+    # --- One Verified row for each kind of limit with objects judged and found under their warning threshold ---
+    $kindText = @{
+        ContentDatabaseSize       = @{ One = 'content database'; Many = 'content databases'; For = ' for data size' }
+        SiteCountPerDatabase      = @{ One = 'content database'; Many = 'content databases'; For = ' for the number of site collections' }
+        ContentDatabasesPerFarm   = @{ Single = 'The number of content databases of the farm' }
+        WebApplicationsPerFarm    = @{ Single = 'The number of web applications of the farm' }
+        ManagedPaths              = @{ One = 'managed path count'; Many = 'managed path counts'; For = '' }
+        DistributedCacheSize      = @{ One = 'cache host'; Many = 'cache hosts'; For = ' for the memory given to the cache' }
+        ApplicationPoolsPerServer = @{ One = 'web server'; Many = 'web servers'; For = ' for the number of application pools' }
+        SearchTopology            = @{ One = 'search topology count'; Many = 'search topology counts'; For = '' }
+    }
+    $verifiedRows = New-Object -TypeName System.Collections.ArrayList
+    foreach ($limit in @($judged.Keys | Sort-Object)) {
+        $objects = @($judged[$limit])
+        $under = @($objects | Where-Object -FilterScript { -not $_.HasRow })
+        if ($under.Count -eq 0) { continue }
+        $largest = $under[0]
+        foreach ($item in $under) { if ($item.Value -gt $largest.Value) { $largest = $item } }
+        $others = ($under.Count -lt $objects.Count)
+        $unitText = if ($largest.Unit) { " $($largest.Unit)" } else { '' }
+        $valueText = "$(Format-Number $largest.Value)$unitText$($largest.Basis)"
+        $limitText = Format-Threshold -Threshold $largest.Threshold -Unit $largest.Unit
+        $reached = if ($null -ne $largest.Threshold.Warning) { 'its warning threshold' } else { 'its limit' }
+        $verb = if ($null -ne $largest.Threshold.Warning) { 'reaches' } else { 'exceeds' }
+        $bareVerb = if ($null -ne $largest.Threshold.Warning) { 'reach' } else { 'exceed' }
+        $text = $kindText[$limit]
+        if ($null -ne $text -and $text.ContainsKey('Single')) {
+            $sentence = "$($text.Single) was judged and does not $bareVerb ${reached}: $valueText, $limitText."
+        }
+        else {
+            $noun = if ($null -ne $text) { if ($under.Count -eq 1) { $text.One } else { $text.Many } } else { 'object' }
+            $for = if ($null -ne $text) { $text.For } else { '' }
+            $otherText = if ($others) { 'other ' } else { '' }
+            $was = if ($under.Count -eq 1) { 'was' } else { 'were' }
+            if ($under.Count -eq 1) { $sentence = "1 $otherText$noun $was judged$for and does not $bareVerb ${reached}; it is $($largest.Object) with $valueText, $limitText." }
+            else { $sentence = "$($under.Count) $otherText$noun $was judged$for and none $verb ${reached}; the largest is $($largest.Object) with $valueText, $limitText." }
+        }
+        [void]$verifiedRows.Add([PSCustomObject]@{
+                Farm           = $Farm
+                Limit          = $limit
+                Object         = $(if ($others) { $otherJudgedObject } else { $allJudgedObject })
+                Value          = [math]::Round($largest.Value, 2)
+                Unit           = $largest.Unit
+                Warning        = $largest.Threshold.Warning
+                Failure        = $largest.Threshold.Failure
+                Status         = 'Verified'
+                Recommendation = ''
+                Note           = $sentence
+                IsInfo         = $true
+            })
+    }
+    foreach ($verifiedRow in $verifiedRows) { [void]$rows.Add($verifiedRow) }
 
     return @($rows)
 }

@@ -2,7 +2,8 @@
 # ones that the readers hand over: what SharePoint expects (Expected) and, for each server, its role and the sites of its IIS (Server).
 # The names are neutral. The shapes follow what a Subscription Edition lab farm shows: a site that is host-named and secure has an empty
 # address (':443:host'), the site of a web application has the same name on every server, and the certificate of the SharePoint Web
-# Services site is not the same on each server.
+# Services site is not the same on each server. A site that is fine gives a Verified row (the tests of those rows are in
+# Get-SPSIisDriftRow.Verified.Tests.ps1); here they are told apart from the findings by Get-Findings and Get-Fine.
 
 BeforeAll {
     $repoRoot = Split-Path -Path $PSScriptRoot -Parent
@@ -41,6 +42,8 @@ BeforeAll {
         if ($null -ne $found) { $list = @($found) }
         , $list
     }
+    function script:Get-Findings { param($Rows) , @($Rows | Where-Object -FilterScript { $_.Check -ne 'Verified' }) }
+    function script:Get-Fine { param($Rows) , @($Rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }) }
     function script:Get-Severity {
         param($Row)
         InModuleScope SPSWeather.Common -Parameters @{ R = $Row } { param($R) Get-SPSWeatherRowSeverity -Row $R }
@@ -53,9 +56,12 @@ AfterAll {
 }
 
 Describe 'Get-SPSIisDriftRow: nothing differs' {
-    It 'gives no row when SharePoint and IIS agree on every server' {
+    It 'gives no finding, and a Verified row for each server, when SharePoint and IIS agree on every server' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2'))
-        @($rows).Count | Should -Be 0
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        @($rows).Count | Should -Be 2
+        @($rows | ForEach-Object -Process { $_.Server }) | Should -Be @('SRVWFE1', 'SRVWFE2')
+        @($rows | ForEach-Object -Process { $_.Check } | Select-Object -Unique) | Should -Be @('Verified')
     }
 
     It 'gives no row for no facts, and never throws (<Name>)' -ForEach @(
@@ -76,17 +82,23 @@ Describe 'Get-SPSIisDriftRow: nothing differs' {
     It 'treats an empty address and * as the same address, and ignores the case of a host name and of a name' {
         $want = New-Want -Name 'SharePoint - Intranet' -Bindings @((New-Bind -Ip '' -HostName 'Intranet.Contoso.com'))
         $site = New-Site -Name 'sharepoint - intranet' -Bindings @((New-Bind -Ip '*' -HostName 'intranet.contoso.com'))
-        (Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($site)))).Count | Should -Be 0
+        $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($site)))
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        (Get-Fine -Rows $rows).Count | Should -Be 1
     }
 
     It 'does not look at the other protocols of a site, nor at its state' {
         $site = New-Site -State 'Stopped' -Bindings @((New-Bind), [PSCustomObject]@{ Protocol = 'net.tcp'; Ip = ''; Port = 32845; Host = ''; Thumbprint = ''; SslFlags = 0 })
-        (Get-Rows -Servers @((New-Srv -Sites @($site)))).Count | Should -Be 0
+        $rows = Get-Rows -Servers @((New-Srv -Sites @($site)))
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        (Get-Fine -Rows $rows).Count | Should -Be 1
+        $rows[0].Detail | Should -Not -Match 'net\.tcp'
     }
 
-    It 'does not judge a server that could not be read' {
+    It 'does not judge a server that could not be read, and does not say that it is fine' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1' -Read $false -Sites @()), (New-Srv -Name 'SRVWFE2'))
-        @($rows).Count | Should -Be 0
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        @($rows | ForEach-Object -Process { $_.Server }) | Should -Be @('SRVWFE2')
     }
 }
 
@@ -135,12 +147,17 @@ Describe 'Get-SPSIisDriftRow: a server that should host the web application' {
         $rows[0].Detail | Should -Match 'SomeOtherPool'
         $rows[0].Detail | Should -Match 'PoolIntranet'
         Get-Severity -Row $rows[0] | Should -Be 'warn'
-        (Get-Rows -Servers @((New-Srv -Sites @((New-Site -Pool 'poolintranet'))))).Count | Should -Be 0
+        $same = Get-Rows -Servers @((New-Srv -Sites @((New-Site -Pool 'poolintranet'))))
+        (Get-Findings -Rows $same).Count | Should -Be 0
+        (Get-Fine -Rows $same).Count | Should -Be 1
     }
 
-    It 'does not check the pool when SharePoint does not give one' {
+    It 'does not check the pool when SharePoint does not give one, and does not say that it is fine' {
         $want = New-Want -Pool ''
-        (Get-Rows -Want @($want) -Servers @((New-Srv -Sites @((New-Site -Pool 'Anything'))))).Count | Should -Be 0
+        $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @((New-Site -Pool 'Anything'))))
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        @($rows).Count | Should -Be 1
+        $rows[0].Detail | Should -Not -Match 'pool'
     }
 
     It 'gives one row for each check, server and site, whatever the number of bindings' {
@@ -153,21 +170,24 @@ Describe 'Get-SPSIisDriftRow: a server that should host the web application' {
     It 'reports a site for each web application and for Central Administration alike' {
         $wants = @((New-Want -Name 'SharePoint - Intranet'), (New-Want -Name 'SharePoint Central Administration v4' -Kind 'CentralAdministration' -Pool 'PoolAdmin' -Bindings @((New-Bind -HostName 'admin.contoso.com'))))
         $rows = Get-Rows -Want $wants -Servers @((New-Srv -Admin $true -Sites @((New-Site))))
-        @($rows).Count | Should -Be 1
+        @($rows).Count | Should -Be 2
         $rows[0].Check | Should -Be 'MissingSite'
         $rows[0].Site | Should -Be 'SharePoint Central Administration v4'
+        $rows[1].Check | Should -Be 'Verified'
+        $rows[1].Site | Should -Be 'SharePoint - Intranet'
     }
 }
 
 Describe 'Get-SPSIisDriftRow: a server that does not host the web application (MinRole)' {
     It 'says nothing when it has no site (an application server, a search server, a cache server)' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVAPP1' -Web $false -Sites @()))
-        @($rows).Count | Should -Be 0
+        @($rows | ForEach-Object -Process { $_.Server }) | Should -Be @('SRVWFE1')
     }
 
     It 'UnexpectedSite: is a warning when it has the site, and says nothing about its bindings or its pool' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVAPP1' -Web $false -Sites @((New-Site -Pool 'Other' -Bindings @((New-Bind -Port 8443))))))
-        @($rows).Count | Should -Be 1
+        (Get-Findings -Rows $rows).Count | Should -Be 1
+        (Get-Fine -Rows $rows).Count | Should -Be 1
         $rows[0].Check | Should -Be 'UnexpectedSite'
         $rows[0].Server | Should -Be 'SRVAPP1'
         Get-Severity -Row $rows[0] | Should -Be 'warn'
@@ -182,9 +202,11 @@ Describe 'Get-SPSIisDriftRow: a server that does not host the web application (M
         $wants = @((New-Want -Name 'SharePoint - Intranet'), (New-Want -Name 'SharePoint Central Administration v4' -Kind 'CentralAdministration' -Pool 'PoolAdmin' -Bindings @((New-Bind -HostName 'admin.contoso.com'))))
         $admin = New-Site -Name 'SharePoint Central Administration v4' -Pool 'PoolAdmin' -Id 200 -Bindings @((New-Bind -HostName 'admin.contoso.com'))
         $good = Get-Rows -Want $wants -Servers @((New-Srv -Name 'SRVAPP1' -Web $false -Admin $true -Sites @($admin)), (New-Srv -Name 'SRVWFE1'))
-        @($good).Count | Should -Be 0
+        (Get-Findings -Rows $good).Count | Should -Be 0
+        @($good | ForEach-Object -Process { "$($_.Server)/$($_.Site)" }) | Should -Be @('SRVAPP1/SharePoint Central Administration v4', 'SRVWFE1/SharePoint - Intranet')
         $leftover = Get-Rows -Want $wants -Servers @((New-Srv -Name 'SRVAPP1' -Web $false -Admin $true -Sites @($admin)), (New-Srv -Name 'SRVWFE1' -Sites @((New-Site), $admin)))
-        @($leftover).Count | Should -Be 1
+        (Get-Findings -Rows $leftover).Count | Should -Be 1
+        (Get-Fine -Rows $leftover).Count | Should -Be 2
         $leftover[0].Check | Should -Be 'UnexpectedSite'
         $leftover[0].Server | Should -Be 'SRVWFE1'
         $leftover[0].Site | Should -Be 'SharePoint Central Administration v4'
@@ -192,7 +214,7 @@ Describe 'Get-SPSIisDriftRow: a server that does not host the web application (M
 
     It 'does not compare the bindings of a site with the ones of another server that is not expected to have it' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVAPP1' -Web $false -Sites @((New-Site -Bindings @((New-Bind -Thumbprint 'BBBB'))))))
-        @($rows | ForEach-Object -Process { $_.Check }) | Should -Be @('UnexpectedSite')
+        @($rows | ForEach-Object -Process { "$($_.Check)/$($_.Server)" }) | Should -Be @('UnexpectedSite/SRVAPP1', 'Verified/SRVWFE1')
     }
 }
 
@@ -210,9 +232,11 @@ Describe 'Get-SPSIisDriftRow: ambiguous bindings' {
     It 'AmbiguousBinding: is a warning when a site that SharePoint does not know has no host header on a port that a SharePoint site uses with one' {
         $default = New-Site -Name 'Default Web Site' -Id 1 -Pool 'DefaultAppPool' -Bindings @((New-Bind -Protocol 'https' -Ip '*' -Port 443 -HostName '' -Thumbprint 'DDDD'))
         $rows = Get-Rows -Servers @((New-Srv -Sites @((New-Site), $default)))
-        @($rows).Count | Should -Be 1
+        @($rows).Count | Should -Be 2
         $rows[0].Check | Should -Be 'AmbiguousBinding'
         $rows[0].Site | Should -Be 'Default Web Site'
+        $rows[1].Check | Should -Be 'Verified'
+        $rows[1].Site | Should -Be 'SharePoint - Intranet'
         $rows[0].IsInfo | Should -BeTrue
         Get-Severity -Row $rows[0] | Should -Be 'warn'
     }
@@ -224,14 +248,18 @@ Describe 'Get-SPSIisDriftRow: ambiguous bindings' {
         @{ Name = 'a site that is host-named too'; Site = { New-Site -Name 'Default Web Site' -Id 1 -Bindings @((New-Bind -Ip '*' -HostName 'www.contoso.com' -Thumbprint 'DDDD')) } }
     ) {
         $other = & $Site
-        (Get-Rows -Servers @((New-Srv -Sites @((New-Site), $other)))).Count | Should -Be 0
+        $rows = Get-Rows -Servers @((New-Srv -Sites @((New-Site), $other)))
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        @($rows | ForEach-Object -Process { $_.Site }) | Should -Be @('SharePoint - Intranet')
     }
 
     It 'does not call two SharePoint sites ambiguous when one has no host header and the other has one' {
         $wants = @((New-Want -Name 'SharePoint - Intranet'), (New-Want -Name 'SharePoint - Portal' -Pool 'PoolPortal' -Bindings @((New-Bind -Protocol 'http' -Port 80 -HostName ''))))
         $sites = @((New-Site -Bindings @((New-Bind -Protocol 'http' -Port 80 -HostName 'intranet.contoso.com')) ), (New-Site -Name 'SharePoint - Portal' -Pool 'PoolPortal' -Id 101 -Bindings @((New-Bind -Protocol 'http' -Port 80 -HostName ''))))
         $wants[0] = New-Want -Name 'SharePoint - Intranet' -Bindings @((New-Bind -Protocol 'http' -Port 80 -HostName 'intranet.contoso.com'))
-        (Get-Rows -Want $wants -Servers @((New-Srv -Sites $sites))).Count | Should -Be 0
+        $rows = Get-Rows -Want $wants -Servers @((New-Srv -Sites $sites))
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        (Get-Fine -Rows $rows).Count | Should -Be 2
     }
 
     It 'looks at every site of the server, the SharePoint Web Services site included' {
@@ -249,7 +277,9 @@ Describe 'Get-SPSIisDriftRow: addresses that overlap, and IPv6' {
             $want = New-Want -Bindings @((New-Bind -Ip $ManagedIp -HostName 'intranet.contoso.com'))
             $managed = New-Site -Bindings @((New-Bind -Ip $ManagedIp -HostName 'intranet.contoso.com'))
             $other = New-Site -Name 'Default Web Site' -Id 1 -Pool 'DefaultAppPool' -Bindings @((New-Bind -Ip $OtherIp -HostName $OtherHost -Thumbprint 'DDDD'))
-            Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($managed, $other)))
+            # The findings only: the SharePoint site that is not concerned gets its Verified row, which is not what these tests look at
+            $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($managed, $other)))
+            Get-Findings -Rows $rows
         }
     }
 
@@ -333,11 +363,13 @@ Describe 'Get-SPSIisDriftRow: one row for each check, server and site' {
 Describe 'Get-SPSIisDriftRow: the certificate between servers' {
     It 'ServerDifference: is a warning, for the server that differs, when a binding has another certificate on one server' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2'), (New-Srv -Name 'SRVWFE3' -Sites @((New-Site -Bindings @((New-Bind -Thumbprint 'BBBB'))))))
-        @($rows).Count | Should -Be 1
+        (Get-Findings -Rows $rows).Count | Should -Be 1
+        @($rows).Count | Should -Be 3
         $rows[0].Check | Should -Be 'ServerDifference'
         $rows[0].Server | Should -Be 'SRVWFE3'
         $rows[0].Detail | Should -Match 'https \*:443:intranet\.contoso\.com'
         Get-Severity -Row $rows[0] | Should -Be 'warn'
+        @($rows | Select-Object -Skip 1 | ForEach-Object -Process { "$($_.Check)/$($_.Server)" }) | Should -Be @('Verified/SRVWFE1', 'Verified/SRVWFE2')
     }
 
     It 'names the certificate that differs, and the one that the other servers use, so that it can be found in the store' {
@@ -354,31 +386,36 @@ Describe 'Get-SPSIisDriftRow: the certificate between servers' {
     }
 
     It 'ignores the case of a thumbprint, a binding with no certificate, and one server only' {
-        (Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2' -Sites @((New-Site -Bindings @((New-Bind -Thumbprint 'aaaa'))))))).Count | Should -Be 0
+        $case = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2' -Sites @((New-Site -Bindings @((New-Bind -Thumbprint 'aaaa'))))))
+        (Get-Findings -Rows $case).Count | Should -Be 0
+        (Get-Fine -Rows $case).Count | Should -Be 2
         $none = @((New-Srv -Name 'SRVWFE1' -Sites @((New-Site -Bindings @((New-Bind -Thumbprint ''))))), (New-Srv -Name 'SRVWFE2'))
-        (Get-Rows -Servers $none).Count | Should -Be 0
-        (Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'))).Count | Should -Be 0
+        (Get-Findings -Rows (Get-Rows -Servers $none)).Count | Should -Be 0
+        (Get-Findings -Rows (Get-Rows -Servers @((New-Srv -Name 'SRVWFE1')))).Count | Should -Be 0
     }
 
     It 'does not compare the servers that are not expected to host the site' {
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2'), (New-Srv -Name 'SRVAPP1' -Web $false -Sites @()))
-        @($rows).Count | Should -Be 0
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        @($rows | ForEach-Object -Process { $_.Server }) | Should -Be @('SRVWFE1', 'SRVWFE2')
     }
 
     It 'never compares the certificate of a site that SharePoint does not describe (the SharePoint Web Services site)' {
         $services = { param($thumb) New-Site -Name 'SharePoint Web Services' -Id 1 -Pool 'SharePoint Web Services Root' -Bindings @((New-Bind -Protocol 'https' -Ip '*' -Port 32844 -HostName '' -SslFlags 64 -Thumbprint $thumb)) }
         $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1' -Sites @((New-Site), (& $services 'AAA1'))), (New-Srv -Name 'SRVWFE2' -Sites @((New-Site), (& $services 'AAA2'))), (New-Srv -Name 'SRVWFE3' -Sites @((New-Site), (& $services 'AAA3'))))
-        @($rows).Count | Should -Be 0
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        (Get-Fine -Rows $rows).Count | Should -Be 3
     }
 }
 
 Describe 'Get-SPSIisDriftRow: the setting' {
     It 'leaves out the checks that are disabled' -ForEach @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch') {
+        $disabledCheck = $_
         $setting = Get-Setting -Config @{ IisDrift = @{ Disabled = @($_) } }
         $want = New-Want -Bindings @((New-Bind), (New-Bind -Protocol 'http' -Port 80))
         $servers = @((New-Srv -Name 'SRVWFE1' -Sites @()), (New-Srv -Name 'SRVWFE2' -Sites @((New-Site -Pool 'Other' -Bindings @((New-Bind), (New-Bind -Protocol 'http' -Port 8081 -HostName ''))))))
         $rows = Get-Rows -Want @($want) -Servers $servers -Setting $setting
-        @($rows | Where-Object -FilterScript { $_.Check -eq $_ }).Count | Should -Be 0
+        @($rows | Where-Object -FilterScript { $_.Check -eq $disabledCheck }).Count | Should -Be 0
         @($rows).Count | Should -BeGreaterThan 0
     }
 
@@ -386,9 +423,9 @@ Describe 'Get-SPSIisDriftRow: the setting' {
         $other = New-Site -Name 'Contoso Monitoring' -Id 300 -Pool 'PoolMon' -Bindings @((New-Bind -Thumbprint 'CCCC'))
         $servers = @((New-Srv -Name 'SRVWFE1' -Sites @((New-Site), $other)), (New-Srv -Name 'SRVWFE2'), (New-Srv -Name 'SRVWFE3'), (New-Srv -Name 'SRVAPP1' -Web $false -Sites @((New-Site))))
         $all = Get-Rows -Servers $servers
-        @($all | ForEach-Object -Process { $_.Check } | Sort-Object -Unique) | Should -Be @('AmbiguousBinding', 'UnexpectedSite')
+        @($all | ForEach-Object -Process { $_.Check } | Sort-Object -Unique) | Should -Be @('AmbiguousBinding', 'UnexpectedSite', 'Verified')
         $none = Get-Rows -Servers $servers -Setting (Get-Setting -Config @{ IisDrift = @{ Disabled = @('AmbiguousBinding', 'UnexpectedSite') } })
-        @($none).Count | Should -Be 0
+        (Get-Findings -Rows $none).Count | Should -Be 0
     }
 
     It 'leaves out a row for an exception, by site, by server, or by both (<Name>)' -ForEach @(
@@ -429,7 +466,9 @@ Describe 'Get-SPSIisDriftRow: the setting' {
         $setting = Get-Setting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'AmbiguousBinding'; Binding = ':443:intranet.contoso.com' }) } }
         (Get-Rows -Servers @((New-Srv -Sites @((New-Site), $dup))) -Setting $setting).Count | Should -Be 0
         $diff = Get-Setting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'ServerDifference'; Binding = '*:443:intranet.contoso.com' }) } }
-        (Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2'), (New-Srv -Name 'SRVWFE3' -Sites @((New-Site -Bindings @((New-Bind -Thumbprint 'BBBB')))))) -Setting $diff).Count | Should -Be 0
+        $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2'), (New-Srv -Name 'SRVWFE3' -Sites @((New-Site -Bindings @((New-Bind -Thumbprint 'BBBB')))))) -Setting $diff
+        (Get-Findings -Rows $rows).Count | Should -Be 0
+        @($rows | ForEach-Object -Process { $_.Server }) | Should -Be @('SRVWFE1', 'SRVWFE2')
         $miss = Get-Setting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'MissingSite'; Binding = '*:443:intranet.contoso.com' }) } }
         (Get-Rows -Servers @((New-Srv -Sites @())) -Setting $miss).Count | Should -Be 1
     }
@@ -471,7 +510,10 @@ Describe 'Get-SPSIisDriftRow: the shape of the rows' {
         }
     }
 
-    It 'asks nothing of a farm of one server that has everything' {
-        (Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'))).Count | Should -Be 0
+    It 'asks nothing of a farm of one server that has everything: it only says what was verified' {
+        $rows = Get-Rows -Servers @((New-Srv -Name 'SRVWFE1'))
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Verified'
+        $rows[0].Recommendation | Should -Be ''
     }
 }

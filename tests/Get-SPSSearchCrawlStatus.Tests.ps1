@@ -46,8 +46,10 @@ AfterAll {
 }
 
 Describe 'Get-SPSSearchCrawlStatus: what it reads' {
-    It 'gives no row when the crawl settings are compliant, so that the run does not change, and reads once' {
-        (Invoke-Status).Count | Should -Be 0
+    It 'gives only Verified rows when the crawl settings are compliant, so that the run does not change, and reads once' {
+        $rows = Invoke-Status
+        $rows.Count | Should -Be 2
+        @($rows | Where-Object { $_.Check -ne 'Verified' }).Count | Should -Be 0
         $global:CrawlStatusTest.FactCalls | Should -Be 1
         $global:CrawlStatusTest.Warnings.Count | Should -Be 0
     }
@@ -71,8 +73,8 @@ Describe 'Get-SPSSearchCrawlStatus: what it reads' {
 
     It 'works with its defaults without a setting' {
         $rows = Invoke-Status -Fact (New-Fact -Sources @((New-Src)))
-        $rows.Count | Should -Be 1
-        $rows[0].Check | Should -Be 'NoCrawlSchedule'
+        @($rows | Where-Object { $_.Check -ne 'Verified' }).Count | Should -Be 1
+        @($rows | Where-Object { $_.Check -ne 'Verified' })[0].Check | Should -Be 'NoCrawlSchedule'
     }
 }
 

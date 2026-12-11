@@ -114,7 +114,7 @@ Exceptions = @(
 
 - The dashboard has a section **Kerberos - SPNs of the web applications** in the **Web applications** area (since 3.10.0, shared with the [web application settings](Web-Applications); it was the **Kerberos** area), with the columns `Farm`, `WebApplication`,
   `Spn`, `Check`, `Account`, `Detail` and `Recommendation`. A failure counts as a failure and a warning as a warning, like the other checks;
-  information counts as healthy. The area is absent when there is no row (en-US, fr-FR).
+  information counts as healthy. A name registered on the account of its application pool, and on no other account, gets a `Verified` row (only when `SpnMissing`, `SpnOnOtherAccount` and `SpnDuplicate` are all on, and never for a name with a finding, even one that an exception hides, or that could not be checked). The area is absent when no web application uses Kerberos (en-US, fr-FR).
 - The short alert email lists the rows under **Web applications**, with the web application, the SPN and the check, and the detail.
 - The cockpit follows a row from one run to the next by its **check, its web application and its SPN**: an account that changes in the detail stays the
   same item.

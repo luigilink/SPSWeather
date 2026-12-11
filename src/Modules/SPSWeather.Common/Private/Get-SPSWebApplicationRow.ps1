@@ -5,7 +5,7 @@
 
         .DESCRIPTION
         Pure: it reads nothing and changes nothing, so every check is tested without a farm. The facts come from Get-SPSWebApplicationFact. A
-        web application with nothing to say gives no row: only what differs is reported.
+        web application with nothing to report gives a Verified row for each check that passed, and none for a check that was not judged.
 
         The checks (see the wiki page Web-Applications):
         ListViewThresholdRaised (warning): the list view threshold of a web application (MaxItemsPerThrottledOperation) is above the 5,000 that
@@ -24,6 +24,11 @@
 
         The configuration turns checks off (Disabled) and excludes rows (Exceptions, by web application and setting). Every row has the same
         columns. The rows are sorted by severity, then by check, web application and setting.
+
+        Verified (information): what was judged and found fine, one row for each web application and check that passed (Throttling, ObjectCache,
+        Designer, the setting of the row), so that a check that finds nothing is still counted. A check that is turned off says nothing, and a
+        web application that has a finding for a check, or that could not be read for it, gets no Verified row for that check: an exception
+        that drops a finding is a deliberate difference, not a pass.
 
         .PARAMETER Farm
         Farm label written in the Farm column.
@@ -84,6 +89,11 @@
         param([string]$Check, [string]$Severity, [string]$WebApplication, [string]$SettingName, [string]$Detail, [string]$Recommendation)
         [void]$findings.Add([PSCustomObject]@{ Check = $Check; Severity = $Severity; WebApplication = $WebApplication; Setting = $SettingName; Detail = $Detail; Recommendation = $Recommendation })
     }
+    $verified = New-Object -TypeName System.Collections.ArrayList
+    function Add-Verified {
+        param([string]$WebApplication, [string]$SettingName, [string]$Detail)
+        [void]$verified.Add([PSCustomObject]@{ WebApplication = $WebApplication; Setting = $SettingName; Detail = $Detail })
+    }
     function Add-NotChecked {
         param([string]$WebApplication, [string]$SettingName, [string]$Detail)
         Add-Finding -Check 'NotChecked' -Severity 'warn' -WebApplication $WebApplication -SettingName $SettingName -Detail "$Detail`: the check was not done." -Recommendation $unreadAdvice
@@ -102,6 +112,8 @@
 
             # The list view threshold
             if (Test-Enabled -Check 'ListViewThresholdRaised') {
+                $before = $findings.Count
+                $judged = $false
                 $throttleError = "$(Get-Value -Object $app -Name 'ThrottleError')".Trim()
                 $throttle = Get-Value -Object $app -Name 'Throttle'
                 $threshold = ConvertTo-Count -Raw (Get-Value -Object $throttle -Name 'Threshold')
@@ -109,6 +121,7 @@
                 if ($throttleError) { Add-NotChecked -WebApplication $name -SettingName 'Throttling' -Detail "The throttling settings of '$name' could not be read ($throttleError)" }
                 elseif ($null -eq $threshold -or $null -eq $warning) { Add-NotChecked -WebApplication $name -SettingName 'Throttling' -Detail "The list view threshold or its warning level of '$name' is not a number" }
                 else {
+                    $judged = $true
                     if ($threshold -gt $defaultThreshold) {
                         Add-Finding -Check 'ListViewThresholdRaised' -Severity 'warn' -WebApplication $name -SettingName 'MaxItemsPerThrottledOperation' `
                             -Detail "The list view threshold of '$name' is $threshold, above the $defaultThreshold that Microsoft documents (MaxItemsPerThrottledOperation)." `
@@ -120,15 +133,22 @@
                             -Recommendation 'By default the warning level is under the threshold (3000 and 5000). Set it under the threshold, or add an exception for this web application if it is deliberate. SPSWeather never changes a setting.'
                     }
                 }
+                if ($judged -and $findings.Count -eq $before) {
+                    Add-Verified -WebApplication $name -SettingName 'Throttling' -Detail "The list view threshold of '$name' is $threshold, not above the $defaultThreshold that Microsoft documents, and its warning level of $warning is not above the threshold."
+                }
             }
 
             # The object cache accounts
             if (Test-Enabled -Check 'ObjectCacheAccounts') {
+                $before = $findings.Count
+                $judged = $false
+                $statements = New-Object -TypeName System.Collections.ArrayList
                 $cacheError = "$(Get-Value -Object $app -Name 'ObjectCacheError')".Trim()
                 $cache = Get-Value -Object $app -Name 'ObjectCache'
                 if ($cacheError) { Add-NotChecked -WebApplication $name -SettingName 'ObjectCache' -Detail "The object cache accounts of '$name' could not be read ($cacheError)" }
                 elseif ($null -eq $cache) { Add-NotChecked -WebApplication $name -SettingName 'ObjectCache' -Detail "The object cache accounts of '$name' could not be read" }
                 else {
+                    $judged = $true
                     $user = "$(Get-Value -Object $cache -Name 'SuperUser')".Trim()
                     $reader = "$(Get-Value -Object $cache -Name 'SuperReader')".Trim()
                     $userPolicy = @(Get-Value -Object $cache -Name 'SuperUserPolicy' | Where-Object -FilterScript { $_ } | ForEach-Object -Process { "$_" })
@@ -155,16 +175,25 @@
                             -Detail "The Portal Super Reader of '$name' ($reader) has no Full Read user policy on the web application." `
                             -Recommendation "Add the account to the user policy of the web application, for all zones, with Full Read, written as the User Name column of the policy shows it. $source"
                     }
+                    if ($user.Length -gt 0) { [void]$statements.Add("the Portal Super User $user has a Full Control user policy") }
+                    if ($reader.Length -gt 0) { [void]$statements.Add("the Portal Super Reader $reader has a Full Read user policy and is not the Portal Super User") }
+                    if ($user.Length -eq 0 -and $reader.Length -eq 0) { [void]$statements.Add('no object cache account is set, which is fine for a web application that does not use claims authentication (the defaults apply)') }
+                }
+                if ($judged -and $findings.Count -eq $before) {
+                    Add-Verified -WebApplication $name -SettingName 'ObjectCache' -Detail "The object cache accounts of '$name' are set as Microsoft asks: $($statements -join ', and ')."
                 }
             }
 
             # The SharePoint Designer settings, against the values that the configuration expects
             if ((Test-Enabled -Check 'DesignerPolicy') -and $null -ne $expected -and @($expected.Keys).Count -gt 0 -and -not $isCentralAdministration) {
+                $before = $findings.Count
+                $judged = $false
                 $designerError = "$(Get-Value -Object $app -Name 'DesignerError')".Trim()
                 $designer = Get-Value -Object $app -Name 'Designer'
                 if ($designerError) { Add-NotChecked -WebApplication $name -SettingName 'Designer' -Detail "The SharePoint Designer settings of '$name' could not be read ($designerError)" }
                 elseif ($null -eq $designer) { Add-NotChecked -WebApplication $name -SettingName 'Designer' -Detail "The SharePoint Designer settings of '$name' could not be read" }
                 else {
+                    $judged = $true
                     foreach ($key in @($expected.Keys)) {
                         $want = $expected[$key]
                         $have = Get-Value -Object $designer -Name $key
@@ -191,6 +220,9 @@
                         }
                     }
                 }
+                if ($judged -and $findings.Count -eq $before) {
+                    Add-Verified -WebApplication $name -SettingName 'Designer' -Detail "The SharePoint Designer settings of '$name' are the ones that the configuration expects ($(@($expected.Keys | Sort-Object) -join ', '))."
+                }
             }
         }
     }
@@ -215,6 +247,17 @@
                 Setting        = $finding.Setting
                 Detail         = $finding.Detail
                 Recommendation = $finding.Recommendation
+                IsInfo         = $true
+            })
+    }
+    foreach ($item in $verified) {
+        [void]$rows.Add([PSCustomObject][ordered]@{
+                Farm           = $Farm
+                WebApplication = $item.WebApplication
+                Check          = 'Verified'
+                Setting        = $item.Setting
+                Detail         = $item.Detail
+                Recommendation = ''
                 IsInfo         = $true
             })
     }
