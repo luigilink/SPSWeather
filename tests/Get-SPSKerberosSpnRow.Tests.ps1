@@ -623,16 +623,16 @@ Describe 'Get-SPSKerberosSpnRow: Verified' {
     }
 
     It 'is not given for what was not checked (<Name>)' -ForEach @(
-        @{ Name = 'an application pool that is not a domain account'; Fact = (New-Fact -WebApplications @((New-WebApp -Account 'NT AUTHORITY\NETWORK SERVICE'))); Directory = (New-Dir) }
-        @{ Name = 'an account that is not in the directory'; Fact = (New-Fact); Directory = (New-Dir -Accounts @((New-DirAccount -Found $false -Sid ''))) }
-        @{ Name = 'an account with no SID'; Fact = (New-Fact); Directory = (New-Dir -Accounts @((New-DirAccount -Sid ''))) }
-        @{ Name = 'an SPN that the directory could not answer for'; Fact = (New-Fact); Directory = (New-Dir -Spn @((New-Entry -Holders @() -Error 'the query timed out'))) }
-        @{ Name = 'a holder with no SID'; Fact = (New-Fact); Directory = (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sid ''))))) }
-        @{ Name = 'a name that the directory did not return'; Fact = (New-Fact); Directory = (New-Dir -Spn @()) }
-        @{ Name = 'a directory that could not be read'; Fact = (New-Fact); Directory = (New-Dir -Spn @() -Accounts @() -Error 'down') }
-        @{ Name = 'no answer from the directory'; Fact = (New-Fact); Directory = $null }
+        @{ Name = 'an application pool that is not a domain account'; Fact = { New-Fact -WebApplications @((New-WebApp -Account 'NT AUTHORITY\NETWORK SERVICE')) }; Directory = { (New-Dir) } }
+        @{ Name = 'an account that is not in the directory'; Fact = { New-Fact }; Directory = { (New-Dir -Accounts @((New-DirAccount -Found $false -Sid ''))) } }
+        @{ Name = 'an account with no SID'; Fact = { New-Fact }; Directory = { (New-Dir -Accounts @((New-DirAccount -Sid ''))) } }
+        @{ Name = 'an SPN that the directory could not answer for'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @((New-Entry -Holders @() -Error 'the query timed out'))) } }
+        @{ Name = 'a holder with no SID'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sid ''))))) } }
+        @{ Name = 'a name that the directory did not return'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @()) } }
+        @{ Name = 'a directory that could not be read'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @() -Accounts @() -Error 'down') } }
+        @{ Name = 'no answer from the directory'; Fact = { New-Fact }; Directory = { $null } }
     ) {
-        $rows = Get-Rows -Fact $Fact -Directory $Directory
+        $rows = Get-Rows -Fact (& $Fact) -Directory (& $Directory)
         @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Count | Should -Be 0
         @($rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }).Count | Should -BeGreaterThan 0
     }
@@ -649,8 +649,8 @@ Describe 'Get-SPSKerberosSpnRow: Verified' {
         @{ Check = 'SpnMissing' }, @{ Check = 'SpnOnOtherAccount' }, @{ Check = 'SpnDuplicate' }
     ) {
         $setting = Get-Setting -Config @{ KerberosSpn = @{ Disabled = @($Check) } }
-        @(Get-Rows -Setting $setting).Count | Should -Be 0
-        @(Get-Rows -Fact $twoZonesTwoApps -Directory $twoZonesDir -Setting $setting).Count | Should -Be 0
+        (Get-Rows -Setting $setting).Count | Should -Be 0
+        (Get-Rows -Fact $twoZonesTwoApps -Directory $twoZonesDir -Setting $setting).Count | Should -Be 0
     }
 
     It 'is given when only SpnDuplicateUnused is turned off' {
