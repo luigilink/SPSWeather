@@ -176,7 +176,11 @@
                             -Recommendation "Add the account to the user policy of the web application, for all zones, with Full Read, written as the User Name column of the policy shows it. $source"
                     }
                     if ($user.Length -gt 0) { [void]$statements.Add("the Portal Super User $user has a Full Control user policy") }
-                    if ($reader.Length -gt 0) { [void]$statements.Add("the Portal Super Reader $reader has a Full Read user policy and is not the Portal Super User") }
+                    if ($reader.Length -gt 0) {
+                        $readerRight = if ($readerPolicy -contains 'FullRead') { 'a Full Read user policy' } else { 'a Full Control user policy, which is enough for a reader' }
+                        $apart = if ($user.Length -gt 0) { ' and is not the Portal Super User' } else { '' }
+                        [void]$statements.Add("the Portal Super Reader $reader has $readerRight$apart")
+                    }
                     if ($user.Length -eq 0 -and $reader.Length -eq 0) { [void]$statements.Add('no object cache account is set, which is fine for a web application that does not use claims authentication (the defaults apply)') }
                 }
                 if ($judged -and $findings.Count -eq $before) {

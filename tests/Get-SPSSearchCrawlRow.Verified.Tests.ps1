@@ -291,10 +291,15 @@ Describe 'Get-SPSSearchCrawlRow Verified: TooManyContentSources' {
         @($rows.Check) | Should -Be @('TooManyContentSources')
     }
 
-    It 'does not count the People source or a source whose start addresses could not be read' {
-        $fact = New-Fact -Sources @((New-Source -Name 'Sites' -Continuous $true), (New-Source -Name 'SharePoint Profiles' -Start @('sps3s://sharepoint.contoso.com')), (New-Source -Name 'Unknown' -Start @()))
+    It 'does not count the People source' {
+        $fact = New-Fact -Sources @((New-Source -Name 'Sites' -Continuous $true), (New-Source -Name 'SharePoint Profiles' -Start @('sps3s://sharepoint.contoso.com')))
         [array]$rows = Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint'
         $rows[0].Detail | Should -Match '^There is 1 content source'
+    }
+
+    It 'does not say that the type is within its limit when a source of that type has no start address that could be read: the count is not whole' {
+        $fact = New-Fact -Sources @((New-Source -Name 'Sites' -Continuous $true), (New-Source -Name 'Unknown' -Start @()))
+        @(Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint').Count | Should -Be 0
     }
 
     It 'gives no row for a type that only has the People source' {
@@ -341,5 +346,31 @@ Describe 'Get-SPSSearchCrawlRow Verified: the identity and the order of the rows
         @($rows | ForEach-Object { "$($_.Check)|$($_.ContentSource)" }) | Should -Be @(
             'StaleCrawl|Failing', 'NoCrawlSchedule|Warning', 'ContinuousCrawlOff|Failing', 'ContinuousCrawlOff|Information', 'Verified|Fine', 'Verified|type SharePoint')
         @($rows | ForEach-Object { Get-Severity -Row $_ }) | Should -Be @('fail', 'warn', 'ok', 'ok', 'ok', 'ok')
+    }
+}
+
+Describe 'Get-SPSSearchCrawlRow Verified: a count that is not whole is not a pass' {
+    It 'gives no Verified row for the type when the sources were read in part, and still verifies each source that was read' {
+        $fact = New-Fact -Sources @((New-Source -Continuous $true))
+        $fact.Truncated = $true
+        $rows = Get-Rows -Fact $fact
+        (Select-Source -Rows $rows -Name 'type SharePoint').Count | Should -Be 0
+        (Select-Source -Rows $rows -Name 'Local SharePoint sites').Count | Should -Be 1
+    }
+
+    It 'gives no Verified row for the type when a source of that type has no start address that could be read, and verifies the sources that were read' {
+        $fact = New-Fact -Sources @((New-Source -Continuous $true), (New-Source -Name 'Unknown' -Start @()))
+        $rows = Get-Rows -Fact $fact
+        (Select-Source -Rows $rows -Name 'type SharePoint').Count | Should -Be 0
+        (Select-Source -Rows $rows -Name 'Local SharePoint sites').Count | Should -Be 1
+    }
+
+    It 'still verifies the type when the source with no readable start address is of another type' {
+        $fact = New-Fact -Sources @((New-Source -Continuous $true), (New-Source -Name 'Other' -Type 'File' -Start @()))
+        (Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint').Count | Should -Be 1
+    }
+
+    It 'still verifies the type of a complete read' {
+        (Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @((New-Source -Continuous $true)))) -Name 'type SharePoint').Count | Should -Be 1
     }
 }

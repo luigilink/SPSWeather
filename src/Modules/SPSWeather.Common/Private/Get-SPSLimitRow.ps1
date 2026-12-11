@@ -112,12 +112,14 @@
         return ([math]::Round([double]$Value, 2)).ToString('0.##', [System.Globalization.CultureInfo]::InvariantCulture)
     }
     function Add-LimitRow {
-        param([string]$Limit, [string]$Object, $Value, [string]$Unit, $Threshold, [string]$Subject, [string]$Basis = '', [string]$Note = '')
+        param([string]$Limit, [string]$Object, $Value, [string]$Unit, $Threshold, [string]$Subject, [string]$Basis = '', [string]$Note = '', [switch]$Partial)
+        # A size that the Note says is not the whole one (external BLOBs) or a count that was not read in full is not said to be fine, though a limit that it already exceeds is reported
+        $incomplete = $Partial.IsPresent -or -not [string]::IsNullOrWhiteSpace($Note)
         $level = $null
         if ($null -ne $Threshold.Failure -and $Value -gt $Threshold.Failure) { $level = 'fail' }
         elseif ($null -ne $Threshold.Warning -and $Value -ge $Threshold.Warning) { $level = 'warn' }
         if (-not $judged.ContainsKey($Limit)) { $judged[$Limit] = New-Object -TypeName System.Collections.ArrayList }
-        [void]$judged[$Limit].Add([PSCustomObject]@{ Object = $Object; Value = [double]$Value; Unit = $Unit; Threshold = $Threshold; Basis = $Basis; HasRow = ($null -ne $level) })
+        [void]$judged[$Limit].Add([PSCustomObject]@{ Object = $Object; Value = [double]$Value; Unit = $Unit; Threshold = $Threshold; Basis = $Basis; HasRow = ($null -ne $level); Incomplete = $incomplete })
         if ($null -eq $level) { return }
         $unitText = if ($Unit) { " $Unit" } else { '' }
         $text = "${Subject}: $(Format-Number $Value)$unitText$Basis."
@@ -221,7 +223,8 @@
     }
 
     # --- Application pools of each web server ---
-    foreach ($group in @($ApplicationPool | Where-Object -FilterScript { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace("$($_.Server)") } | Group-Object -Property Server)) {
+    # A server that could not be read has a placeholder row, not a pool: it is neither counted nor said to be fine
+    foreach ($group in @($ApplicationPool | Where-Object -FilterScript { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace("$($_.Server)") -and "$($_.ApplicationPool)" -ne 'Unreachable' } | Group-Object -Property Server)) {
         $threshold = & $thresholdOf 'ApplicationPoolsPerServer' "$($group.Name)"
         if ($threshold.Enabled) { Add-LimitRow -Limit 'ApplicationPoolsPerServer' -Object "$($group.Name)" -Value $group.Count -Unit '' -Threshold $threshold -Subject 'Application pools' }
     }
@@ -230,6 +233,8 @@
     $searchEnabled = (& $thresholdOf 'SearchTopology' '').Enabled
     if ($searchEnabled) {
         $components = @($SearchTopology | Where-Object -FilterScript { $null -ne $_ })
+        # A topology that could not be read has a placeholder row: what is counted from it is not said to be fine
+        $topologyUnread = (@($components | Where-Object -FilterScript { "$($_.ComponentHost)" -eq 'Unreachable' }).Count -gt 0)
         $perServer = @(
             @{ Pattern = '^IndexComponent\d+$'; Max = 4; Text = 'index components' }
             @{ Pattern = '^CrawlComponent\d+$'; Max = 1; Text = 'crawl components' }
@@ -238,7 +243,7 @@
             @{ Pattern = '^AnalyticsProcessingComponent\d+$'; Max = 1; Text = 'analytics processing components' }
         )
         foreach ($rule in $perServer) {
-            $groups = @($components | Where-Object -FilterScript { "$($_.ComponentName)" -match $rule.Pattern -and -not [string]::IsNullOrWhiteSpace("$($_.ComponentHost)") -and "$($_.ComponentHost)" -ne 'NotApplicable' } | Group-Object -Property ComponentHost)
+            $groups = @($components | Where-Object -FilterScript { "$($_.ComponentName)" -match $rule.Pattern -and -not [string]::IsNullOrWhiteSpace("$($_.ComponentHost)") -and "$($_.ComponentHost)" -ne 'NotApplicable' -and "$($_.ComponentHost)" -ne 'Unreachable' } | Group-Object -Property ComponentHost)
             foreach ($group in $groups) {
                 $object = "$($group.Name) ($($rule.Text))"
                 $threshold = & $thresholdOf 'SearchTopology' $object
@@ -258,7 +263,7 @@
             $threshold = & $thresholdOf 'SearchTopology' $object
             $threshold = [PSCustomObject]@{ Enabled = $threshold.Enabled; Warning = $null; Failure = $rule.Max; Reason = $threshold.Reason }
             # An empty topology was not read: its totals are not judged
-            if ($threshold.Enabled -and $components.Count -gt 0) { Add-LimitRow -Limit 'SearchTopology' -Object $object -Value $count -Unit '' -Threshold $threshold -Subject 'Components of the search service application' }
+            if ($threshold.Enabled -and $components.Count -gt 0) { Add-LimitRow -Limit 'SearchTopology' -Object $object -Value $count -Unit '' -Threshold $threshold -Subject 'Components of the search service application' -Partial:$topologyUnread }
         }
     }
 
@@ -276,7 +281,7 @@
     $verifiedRows = New-Object -TypeName System.Collections.ArrayList
     foreach ($limit in @($judged.Keys | Sort-Object)) {
         $objects = @($judged[$limit])
-        $under = @($objects | Where-Object -FilterScript { -not $_.HasRow })
+        $under = @($objects | Where-Object -FilterScript { -not $_.HasRow -and -not $_.Incomplete })
         if ($under.Count -eq 0) { continue }
         $largest = $under[0]
         foreach ($item in $under) { if ($item.Value -gt $largest.Value) { $largest = $item } }

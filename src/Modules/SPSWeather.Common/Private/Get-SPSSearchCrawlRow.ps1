@@ -126,6 +126,7 @@
             })
     }
 
+    $factTruncated = ((Get-Value -Object $Fact -Name 'Truncated') -eq $true)
     $webUrls = @(Get-Value -Object $Fact -Name 'WebApplicationUrls' | Where-Object -FilterScript { $_ } | ForEach-Object -Process { "$_" })
     $sources = New-Object -TypeName System.Collections.ArrayList
     foreach ($item in @(Get-Value -Object $Fact -Name 'Sources' | Where-Object -FilterScript { $null -ne $_ })) {
@@ -241,6 +242,10 @@
         foreach ($group in @($rawCounted | Group-Object -Property { "$($_.Service)|$($_.Type)".ToLowerInvariant() })) {
             # Over the limit, a finding is raised or an exception took a source out of the count: neither is a pass
             if ($group.Count -gt $maxPerType) { continue }
+            # The count is only a pass when it is whole: the sources may have been read in part, or one of this type may have no start address that could be read
+            if ($factTruncated) { continue }
+            $groupKey = $group.Name
+            if (@($sources | Where-Object -FilterScript { "$($_.Service)|$($_.Type)".ToLowerInvariant() -eq $groupKey -and $_.Addresses.Count -eq 0 }).Count -gt 0) { continue }
             $type = $group.Group[0].Type
             $key = "$($group.Group[0].Service)|type $type".ToLowerInvariant()
             if ($verified.ContainsKey($key)) { continue }

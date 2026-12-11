@@ -6,7 +6,7 @@ memory than it supports. The limits come from Microsoft's
 [Software boundaries and limits](https://learn.microsoft.com/en-us/sharepoint/install/software-boundaries-limits-2019) (they apply to
 SharePoint Server 2016, 2019 and Subscription Edition).
 
-The check is **read-only** and **active by default**. A kind of limit whose objects are all below their warning threshold gives one **`Verified` row** (`Status` `Verified`, `Object` `All objects judged`, or `Other objects judged` when others of the kind have a row), whose `Note` says how many objects were judged and which one is the closest to its limit. It counts as healthy, and it is never an alert. A limit that is turned off, and what could not be read, gives none.
+The check is **read-only** and **active by default**. A kind of limit whose objects are all below their warning threshold gives one **`Verified` row** (`Status` `Verified`, `Object` `All objects judged`, or `Other objects judged` when others of the kind have a row), whose `Note` says how many objects were judged and which one is the closest to its limit. It counts as healthy, and it is never an alert. A limit that is turned off, and what could not be read, gives none; a database that uses Remote BLOB Storage (its external BLOBs are not measured), a search topology that could not be read and a web server that could not be read are never said to be fine.
 
 > **After an upgrade to 3.6.0**, a farm that is already above a threshold gets a **new alert at its first run** (for example a content
 > database of 180 GB raises a warning). That is the check working, not a change in the farm. To adapt the thresholds of your farm, or to

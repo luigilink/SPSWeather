@@ -188,3 +188,29 @@ Describe 'Get-SPSWebApplicationRow: the Verified rows' {
         @($rows | Where-Object { $_.Check -eq 'Verified' } | ForEach-Object { "$($_.WebApplication)|$($_.Setting)" }) | Should -Be @('A|ObjectCache', 'B|ObjectCache', 'B|Throttling')
     }
 }
+
+Describe 'Get-SPSWebApplicationRow: the Verified row says the policy that was found' {
+    It 'says Full Read when the Portal Super Reader has a Full Read policy' {
+        $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -ReaderPolicy @('FullRead'))))
+        (Select-Rows -Rows $rows -Check 'Verified' -Setting 'ObjectCache')[0].Detail | Should -Match 'has a Full Read user policy and is not the Portal Super User'
+    }
+
+    It 'says Full Control, and that it is enough, when the Portal Super Reader only has a Full Control policy' {
+        $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -ReaderPolicy @('FullControl'))))
+        $detail = (Select-Rows -Rows $rows -Check 'Verified' -Setting 'ObjectCache')[0].Detail
+        $detail | Should -Match 'has a Full Control user policy, which is enough for a reader and is not the Portal Super User'
+        $detail | Should -Not -Match 'Full Read'
+    }
+
+    It 'says Full Read when the Portal Super Reader has both policies' {
+        $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -ReaderPolicy @('FullControl', 'FullRead'))))
+        (Select-Rows -Rows $rows -Check 'Verified' -Setting 'ObjectCache')[0].Detail | Should -Match 'has a Full Read user policy'
+    }
+
+    It 'does not say that the reader is not the Super User when there is no Super User' {
+        $rows = Invoke-Judge -Fact (New-Fact -WebApplications @((New-WebApp -User '' -UserPolicy @())))
+        $detail = (Select-Rows -Rows $rows -Check 'Verified' -Setting 'ObjectCache')[0].Detail
+        $detail | Should -Match 'the Portal Super Reader'
+        $detail | Should -Not -Match 'is not the Portal Super User'
+    }
+}

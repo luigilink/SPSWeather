@@ -204,3 +204,48 @@ Describe 'Get-SPSLimitRow: Verified rows' {
         }
     }
 }
+
+Describe 'Get-SPSLimitRow: what was not measured in full is not said to be fine' {
+    It 'gives no Verified size for a database that uses Remote BLOB Storage, whose external BLOBs are not measured, and does not hide the others' {
+        $rbs = [PSCustomObject]@{ Name = 'RBS'; SqlServer = 'SQL1'; SiteCount = 10; Rbs = $true }
+        $rows = Get-Rows -Fact (New-Fact -Databases @($rbs, (New-Db -Name 'Plain'))) -Sql @((New-Sql -Name 'RBS' -DataGB 150), (New-Sql -Name 'Plain' -DataGB 2))
+        $size = Get-Verified -Rows $rows -Limit 'ContentDatabaseSize'
+        $size.Count | Should -Be 1
+        $size[0].Note | Should -Match 'Plain'
+        $size[0].Note | Should -Not -Match 'RBS'
+        $size[0].Object | Should -Be 'Other objects judged'
+    }
+
+    It 'gives no Verified size at all when the only database uses Remote BLOB Storage, and still reports the sites of it' {
+        $rbs = [PSCustomObject]@{ Name = 'RBS'; SqlServer = 'SQL1'; SiteCount = 10; Rbs = $true }
+        $rows = Get-Rows -Fact (New-Fact -Databases @($rbs)) -Sql @((New-Sql -Name 'RBS' -DataGB 150))
+        (Get-Verified -Rows $rows -Limit 'ContentDatabaseSize').Count | Should -Be 0
+        (Get-Verified -Rows $rows -Limit 'SiteCountPerDatabase').Count | Should -Be 1
+    }
+
+    It 'still reports a database with Remote BLOB Storage that is over its threshold' {
+        $rbs = [PSCustomObject]@{ Name = 'RBS'; SqlServer = 'SQL1'; SiteCount = 10; Rbs = $true }
+        $rows = Get-Rows -Fact (New-Fact -Databases @($rbs)) -Sql @((New-Sql -Name 'RBS' -DataGB 250))
+        @($rows | Where-Object { $_.Limit -eq 'ContentDatabaseSize' -and $_.Status -ne 'Verified' }).Count | Should -Be 1
+    }
+
+    It 'gives no Verified total for a search topology that could not be read, and still reports a limit that it already exceeds' {
+        $unread = [PSCustomObject]@{ ComponentHost = 'Unreachable'; ComponentName = 'Search unavailable'; State = 'boom'; IsInfo = $false }
+        $rows = Get-Rows -Fact $null -Topology @($unread)
+        (Get-Verified -Rows $rows -Limit 'SearchTopology').Count | Should -Be 0
+        $many = @(1..61 | ForEach-Object { [PSCustomObject]@{ ComponentHost = "APP$_"; ComponentName = "IndexComponent$_" } }) + @($unread)
+        $over = Get-Rows -Fact $null -Topology $many
+        @($over | Where-Object { $_.Limit -eq 'SearchTopology' -and $_.Status -eq 'Failure' }).Count | Should -BeGreaterThan 0
+        @($over | Where-Object { $_.Limit -eq 'SearchTopology' -and $_.Object -like '*Unreachable*' }).Count | Should -Be 0
+    }
+
+    It 'does not count the placeholder of a web server that could not be read as one application pool, and does not verify that server' {
+        $pools = @([PSCustomObject]@{ Server = 'WFE1'; ApplicationPool = 'Unreachable'; Status = ''; IsInfo = $false })
+        (Get-Verified -Rows (Get-Rows -Pools $pools) -Limit 'ApplicationPoolsPerServer').Count | Should -Be 0
+        $mixed = $pools + @([PSCustomObject]@{ Server = 'WFE2'; ApplicationPool = 'p1' })
+        $verified = Get-Verified -Rows (Get-Rows -Pools $mixed) -Limit 'ApplicationPoolsPerServer'
+        $verified.Count | Should -Be 1
+        $verified[0].Note | Should -Match 'WFE2'
+        $verified[0].Note | Should -Not -Match 'WFE1'
+    }
+}
