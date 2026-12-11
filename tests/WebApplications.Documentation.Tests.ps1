@@ -34,10 +34,10 @@ Describe 'The wiki page: what it says that the code does' {
         foreach ($page in 'wiki/Health-Checks.md', 'wiki/Configuration.md', 'wiki/Cockpit-Data.md') { (Read-Text $page) | Should -Match '\(Web-Applications\)' -Because $page }
     }
 
-    It 'says that it only reads, that it is on by default, and that a web application with nothing to say adds no row' {
+    It 'says that it only reads, that it is on by default, and that a web application that passes a check gets a Verified row' {
         $flat | Should -Match 'It only \*\*reads\*\*: it \*\*never\*\* changes a setting'
         $flat | Should -Match 'The check is \*\*on by default\*\*'
-        $flat | Should -Match 'A web application with nothing to say adds \*\*no row\*\*'
+        $flat | Should -Match 'A web application that passes a check gets a \*\*`Verified` row\*\*'
     }
 
     It 'lists in the table of the checks the checks that the code knows, then NotChecked, each with its severity' {
@@ -210,7 +210,7 @@ Describe 'The other pages, the change log and the example configuration: web app
         $entry | Should -Not -BeNullOrEmpty
         $entry | Should -Match '\(#166\)\.$'
         foreach ($phrase in '`ListViewThresholdRaised`', '`ObjectCacheAccounts`', '`DesignerPolicy`', '`NotChecked`', 'above the 5,000 that Microsoft documents', 'not set on a claims web application', 'same account', 'no user policy',
-            'found by the type of the role', 'No Designer value is assumed', 'Central Administration is not judged', 'A web application with nothing to say adds no row', '*Web applications - Settings*', 'Applications web - Param',
+            'found by the type of the role', 'No Designer value is assumed', 'Central Administration is not judged', 'A web application that passes a check gets a `Verified` row', '*Web applications - Settings*', 'Applications web - Param',
             '**Kerberos - SPNs of the web applications** section **moves to**', 'no history is lost', '`WebApplications` block', '`WebApplicationsStatus` in `ExclusionRules`', 'ignored as a whole', 'New wiki page *Web applications*') {
             $entry | Should -Match ([regex]::Escape($phrase)) -Because $phrase
         }

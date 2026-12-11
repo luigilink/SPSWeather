@@ -7,7 +7,7 @@ are easy to change and hard to notice afterwards, and they explain problems that
 Since **3.10.0** SPSWeather checks the settings of each web application against what Microsoft documents. It only **reads**: it **never** changes a setting, and a
 recommendation never says to run a command that changes the farm without saying what it costs.
 
-The check is **on by default**. A web application with nothing to say adds **no row**: the section and its area show only what differs. The area is shared with the
+The check is **on by default**. A web application that passes a check gets a **`Verified` row** for it (`Throttling`, `ObjectCache`, and `Designer` when the configuration expects values), so that what passed is counted. A check that is turned off, that has a finding (even one that an exception hides) or that could not be read gets no `Verified` row. The area is shared with the
 [Kerberos SPNs](Kerberos-Spn) check.
 
 ## What is read
@@ -114,7 +114,7 @@ WebApplications = @{
 ## In the report, the cockpit and the journal
 
 - The dashboard has a section **Web applications - Settings** (fr-FR: *Applications web - Paramètres*) in the **Web applications** area, after **Kerberos - SPNs of the web applications**, which moved to this area (it was the **Kerberos** area). The
-  columns are `Farm`, `WebApplication`, `Check`, `Setting`, `Detail` and `Recommendation`. A warning counts as a warning, like the other checks; information counts as healthy. The area is absent when there is no row (en-US, fr-FR).
+  columns are `Farm`, `WebApplication`, `Check`, `Setting`, `Detail` and `Recommendation`. A warning counts as a warning, like the other checks; information counts as healthy. A `Verified` row counts as healthy. The area is absent when no web application was judged (en-US, fr-FR).
 - The short alert email lists the rows under **Web applications**, with the web application, the check and the setting, and the detail.
 - The cockpit follows a row from one run to the next by its **check, its web application and its setting**: a value that changes in the detail stays the same item. Moving the Kerberos section to this area changes the heading of the card, not the
   identity of an item, so no history is lost.

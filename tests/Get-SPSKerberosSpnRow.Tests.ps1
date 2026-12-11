@@ -64,6 +64,12 @@ BeforeAll {
         if ($null -ne $found) { $list = @($found) }
         , $list
     }
+    # The rows without the verified ones, for the tests of what a check finds
+    function script:Get-Findings {
+        param($Fact = (New-Fact), $Directory = (New-Dir), $Setting = $null)
+        $list = @((Get-Rows -Fact $Fact -Directory $Directory -Setting $Setting) | Where-Object -FilterScript { $_.Check -ne 'Verified' })
+        , $list
+    }
     function script:Get-Severity {
         param($Row)
         InModuleScope SPSWeather.Common -Parameters @{ R = $Row } { param($R) Get-SPSWeatherRowSeverity -Row $R }
@@ -78,8 +84,11 @@ AfterAll {
 }
 
 Describe 'Get-SPSKerberosSpnRow: nothing differs' {
-    It 'gives no row when the name is registered on the account of the application pool, and on no other' {
-        (Get-Rows).Count | Should -Be 0
+    It 'gives no finding, and one verified row, when the name is registered on the account of the application pool, and on no other' {
+        (Get-Findings).Count | Should -Be 0
+        $rows = Get-Rows
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Verified'
     }
 
     It 'gives no row for a farm whose zones do not use Kerberos, whatever the directory says' {
@@ -207,7 +216,9 @@ Describe 'Get-SPSKerberosSpnRow: SpnDuplicate' {
 Describe 'Get-SPSKerberosSpnRow: which account is the same one' {
     It 'tells the account by its SID when both sides have one, even if its name changed' {
         $holder = New-Holder -Sam 'svcpool-renamed' -Sid $script:sidPool
-        (Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @($holder))))).Count | Should -Be 0
+        $rows = Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @($holder))))
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Verified'
     }
 
     It 'does not guess when a side has no SID, whatever the names, and says what it could not tell (<Name>)' -ForEach @(
@@ -235,14 +246,19 @@ Describe 'Get-SPSKerberosSpnRow: which account is the same one' {
 
 
     It 'counts an account that the directory gave twice once' {
-        (Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder), (New-Holder)))))).Count | Should -Be 0
+        $once = Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder), (New-Holder)))))
+        $once.Count | Should -Be 1
+        $once[0].Check | Should -Be 'Verified'
         (Get-Rows -Directory (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'svcother' -Sid $script:sidOther), (New-Holder -Sam 'svcother' -Sid $script:sidOther)))))).Detail | Should -Not -Match 'svcother \(contoso\.com\), svcother'
     }
 
     It 'finds a managed service account by its name with the dollar sign' {
         $fact = New-Fact -WebApplications @((New-WebApp -Account 'CONTOSO\gmsa-pool$'))
         $dir = New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sam 'gmsa-pool$' -Sid 'S-1-5-21-1-2-3-4001' -Class 'msDS-GroupManagedServiceAccount')))) -Accounts @((New-DirAccount -Account 'CONTOSO\gmsa-pool$' -Sid 'S-1-5-21-1-2-3-4001'))
-        (Get-Rows -Fact $fact -Directory $dir).Count | Should -Be 0
+        $rows = Get-Rows -Fact $fact -Directory $dir
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Verified'
+        $rows[0].Account | Should -Be 'CONTOSO\gmsa-pool$'
     }
 
     It 'matches the SPN of the directory to the name whatever the case on either side' {
@@ -275,17 +291,20 @@ Describe 'Get-SPSKerberosSpnRow: the names that a web application serves' {
     It 'judges each web application against its own application pool account' {
         $fact = New-Fact -WebApplications @((New-WebApp -Name 'Intranet' -Account 'CONTOSO\svcpool' -Zones @((New-Zone -Names @('portal.contoso.com')))), (New-WebApp -Name 'Extranet' -Account 'CONTOSO\svcother' -Zones @((New-Zone -Names @('ext.contoso.com')))))
         $dir = New-Dir -Spn @((New-Entry), (New-Entry -Spn 'HTTP/ext.contoso.com' -Holders @((New-Holder)))) -Accounts @((New-DirAccount), (New-DirAccount -Account 'CONTOSO\svcother' -Sid $script:sidOther))
-        $rows = Get-Rows -Fact $fact -Directory $dir
+        $rows = Get-Findings -Fact $fact -Directory $dir
         $rows.Count | Should -Be 1
         $rows[0].WebApplication | Should -Be 'Extranet'
         $rows[0].Check | Should -Be 'SpnOnOtherAccount'
         $rows[0].Account | Should -Be 'CONTOSO\svcother'
+        $verified = @((Get-Rows -Fact $fact -Directory $dir) | Where-Object -FilterScript { $_.Check -eq 'Verified' })
+        $verified.Count | Should -Be 1
+        $verified[0].WebApplication | Should -Be 'Intranet'
     }
 }
 
 Describe 'Get-SPSKerberosSpnRow: SpnDuplicateUnused' {
     It 'is information, with no recommendation, when an SPN of an account of the farm that SharePoint does not serve is held by another account too' {
-        $rows = Get-Rows -Directory (New-Dir -Others @((New-Other)))
+        $rows = Get-Findings -Directory (New-Dir -Others @((New-Other)))
         $rows.Count | Should -Be 1
         $row = $rows[0]
         $row.Check | Should -Be 'SpnDuplicateUnused'
@@ -301,30 +320,33 @@ Describe 'Get-SPSKerberosSpnRow: SpnDuplicateUnused' {
 
     It 'tells an account of another domain with the same name from the account of the farm by their SIDs' {
         $other = New-Other -Owners @('CONTOSO\svcfarm') -Holders @((New-Holder -Sam 'svcfarm' -Sid $script:sidFarm), (New-Holder -Sam 'svcfarm' -Domain 'fabrikam.com' -Sid $script:sidOther))
-        $rows = Get-Rows -Directory (New-Dir -Others @($other))
+        $rows = Get-Findings -Directory (New-Dir -Others @($other))
         $rows.Count | Should -Be 1
         $rows[0].Detail | Should -Match 'also registered on svcfarm \(fabrikam\.com\)'
     }
 
     It 'says nothing when only the account of the farm holds it' {
         $other = New-Other -Holders @((New-Holder -Sam 'svcfarm' -Sid $script:sidFarm))
-        (Get-Rows -Directory (New-Dir -Others @($other))).Count | Should -Be 0
+        (Get-Findings -Directory (New-Dir -Others @($other))).Count | Should -Be 0
     }
 
     It 'says nothing about an SPN that SharePoint serves: it is judged as one' {
         $other = New-Other -Spn 'HTTP/portal.contoso.com'
-        (Get-Rows -Directory (New-Dir -Others @($other))).Count | Should -Be 0
+        (Get-Findings -Directory (New-Dir -Others @($other))).Count | Should -Be 0
+        $rows = Get-Rows -Directory (New-Dir -Others @($other))
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Verified'
     }
 
     It 'reports it when two accounts of the farm hold it' {
         $other = New-Other -Owners @('CONTOSO\svcfarm', 'CONTOSO\svcpool') -Holders @((New-Holder -Sam 'svcfarm' -Sid $script:sidFarm), (New-Holder))
-        $rows = Get-Rows -Directory (New-Dir -Others @($other))
+        $rows = Get-Findings -Directory (New-Dir -Others @($other))
         $rows.Count | Should -Be 1
         $rows[0].Account | Should -Be 'CONTOSO\svcfarm, CONTOSO\svcpool'
     }
 
     It 'is left out when the directory could not answer for that SPN, and says so with the rest that was not checked' {
-        $rows = Get-Rows -Directory (New-Dir -Others @((New-Other -Holders @() -Error 'the query timed out')))
+        $rows = Get-Findings -Directory (New-Dir -Others @((New-Other -Holders @() -Error 'the query timed out')))
         @($rows | Where-Object -FilterScript { $_.Check -eq 'SpnDuplicateUnused' }).Count | Should -Be 0
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'NotChecked'
@@ -348,7 +370,7 @@ Describe 'Get-SPSKerberosSpnRow: NotChecked' {
 
     It 'says it too when an account of the farm is not in the directory, and not twice for the account of a web application that is said already' {
         $accounts = @((New-DirAccount), (New-DirAccount -Account 'CONTOSO\svcfarm' -Sid '' -Found $false))
-        $rows = Get-Rows -Directory (New-Dir -Accounts $accounts)
+        $rows = Get-Findings -Directory (New-Dir -Accounts $accounts)
         $rows.Count | Should -Be 1
         $rows[0].Detail | Should -Match 'CONTOSO\\svcfarm'
         $rows[0].Detail | Should -Match 'not found'
@@ -417,7 +439,7 @@ Describe 'Get-SPSKerberosSpnRow: NotChecked' {
     }
 
     It 'says that some SPNs were not checked when the queries stopped, even if every name that SharePoint serves was checked' {
-        $rows = Get-Rows -Directory (New-Dir -Truncated $true)
+        $rows = Get-Findings -Directory (New-Dir -Truncated $true)
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'NotChecked'
         $rows[0].Detail | Should -Match 'Some SPNs were not checked'
@@ -496,18 +518,18 @@ Describe 'Get-SPSKerberosSpnRow: NotChecked' {
 }
 
 Describe 'Get-SPSKerberosSpnRow: the configuration' {
-    It 'gives the four findings when nothing is turned off' {
+    It 'gives the four findings, and the verified name, when nothing is turned off' {
         $rows = Get-Rows -Fact $everything.Fact -Directory $everything.Directory
-        @($rows | ForEach-Object -Process { $_.Check } | Sort-Object) | Should -Be @('SpnDuplicate', 'SpnDuplicateUnused', 'SpnMissing', 'SpnOnOtherAccount')
+        @($rows | ForEach-Object -Process { $_.Check } | Sort-Object) | Should -Be @('SpnDuplicate', 'SpnDuplicateUnused', 'SpnMissing', 'SpnOnOtherAccount', 'Verified')
     }
 
     It 'leaves out a check that is turned off (<Check>)' -ForEach @(
-        @{ Check = 'SpnMissing' }, @{ Check = 'SpnOnOtherAccount' }, @{ Check = 'SpnDuplicate' }, @{ Check = 'SpnDuplicateUnused' }
+        @{ Check = 'SpnMissing'; Count = 3 }, @{ Check = 'SpnOnOtherAccount'; Count = 3 }, @{ Check = 'SpnDuplicate'; Count = 3 }, @{ Check = 'SpnDuplicateUnused'; Count = 4 }
     ) {
         $setting = Get-Setting -Config @{ KerberosSpn = @{ Disabled = @($Check) } }
         $rows = Get-Rows -Fact $everything.Fact -Directory $everything.Directory -Setting $setting
         @($rows | Where-Object -FilterScript { $_.Check -eq $Check }).Count | Should -Be 0
-        $rows.Count | Should -Be 3
+        $rows.Count | Should -Be $Count
     }
 
     It 'drops the rows that an exception matches (<Name>)' -ForEach @(
@@ -519,8 +541,9 @@ Describe 'Get-SPSKerberosSpnRow: the configuration' {
     ) {
         $setting = Get-Setting -Config @{ KerberosSpn = @{ Exceptions = @($Exception) } }
         $rows = Get-Rows -Fact $everything.Fact -Directory $everything.Directory -Setting $setting
-        $rows.Count | Should -Be 3
+        $rows.Count | Should -Be 4
         @($rows | Where-Object -FilterScript { $Dropped -contains $_.Check }).Count | Should -Be 0
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Count | Should -Be 1
     }
 
     It 'keeps a row that the exception does not match (<Name>)' -ForEach @(
@@ -530,13 +553,155 @@ Describe 'Get-SPSKerberosSpnRow: the configuration' {
         @{ Name = 'a part that does not match among two'; Exception = @{ Check = 'SpnMissing'; Spn = 'HTTP/a.contoso.com'; WebApplication = 'Other' } }
     ) {
         $setting = Get-Setting -Config @{ KerberosSpn = @{ Exceptions = @($Exception) } }
-        (Get-Rows -Fact $everything.Fact -Directory $everything.Directory -Setting $setting).Count | Should -Be 4
+        (Get-Rows -Fact $everything.Fact -Directory $everything.Directory -Setting $setting).Count | Should -Be 5
     }
 }
 
 Describe 'Get-SPSKerberosSpnRow: the order' {
-    It 'sorts the failures first, then by check, web application and SPN' {
+    It 'sorts the failures first, then the warnings, then the fine rows, by check, web application and SPN' {
         $rows = Get-Rows -Fact $everything.Fact -Directory $everything.Directory
-        @($rows | ForEach-Object -Process { $_.Check }) | Should -Be @('SpnDuplicate', 'SpnOnOtherAccount', 'SpnMissing', 'SpnDuplicateUnused')
+        @($rows | ForEach-Object -Process { $_.Check }) | Should -Be @('SpnDuplicate', 'SpnOnOtherAccount', 'SpnMissing', 'SpnDuplicateUnused', 'Verified')
+    }
+}
+
+Describe 'Get-SPSKerberosSpnRow: Verified' {
+    BeforeAll {
+        $script:twoZonesTwoApps = New-Fact -WebApplications @(
+            (New-WebApp -Name 'Portal' -Zones @((New-Zone -Zone 'Default' -Names @('portal.contoso.com', 'www.contoso.com')), (New-Zone -Zone 'Intranet' -Names @('portal.contoso.com')))),
+            (New-WebApp -Name 'Extranet' -Account 'CONTOSO\svcother' -Zones @((New-Zone -Zone 'Default' -Names @('ext.contoso.com')))))
+        $script:twoZonesDir = New-Dir -Spn @((New-Entry), (New-Entry -Spn 'HTTP/www.contoso.com'), (New-Entry -Spn 'HTTP/ext.contoso.com' -Holders @((New-Holder -Sam 'svcother' -Sid $script:sidOther)))) -Accounts @((New-DirAccount), (New-DirAccount -Account 'CONTOSO\svcother' -Sid $script:sidOther))
+    }
+
+    It 'says in one line what was checked and found fine, in the columns of the section' {
+        $rows = Get-Rows -Fact (New-Fact -WebApplications @((New-WebApp -Name 'Portal')))
+        $rows.Count | Should -Be 1
+        $row = $rows[0]
+        @($row.PSObject.Properties.Name) | Should -Be $columns
+        $row.Farm | Should -Be 'CONTENT'
+        $row.WebApplication | Should -Be 'Portal'
+        $row.Spn | Should -Be 'HTTP/portal.contoso.com'
+        $row.Check | Should -Be 'Verified'
+        $row.Account | Should -Be 'CONTOSO\svcpool'
+        $row.Recommendation | Should -BeExactly ''
+        $row.IsInfo | Should -BeTrue
+        $row.Detail | Should -BeExactly "HTTP/portal.contoso.com is registered on CONTOSO\svcpool, the application pool account of the web application 'Portal' (zone Default), and on no other account."
+        $row.Detail | Should -Not -Match '[\r\n]'
+    }
+
+    It 'counts as OK for the dashboard' {
+        Get-Severity -Row (Get-Rows)[0] | Should -Be 'ok'
+    }
+
+    It 'gives one row for each web application and name, whatever the number of zones that serve it' {
+        $rows = Get-Rows -Fact $twoZonesTwoApps -Directory $twoZonesDir
+        $rows.Count | Should -Be 3
+        @($rows | ForEach-Object -Process { $_.Check } | Select-Object -Unique) | Should -Be @('Verified')
+        @($rows | ForEach-Object -Process { "$($_.WebApplication)|$($_.Spn)" } | Sort-Object) | Should -Be @('Extranet|HTTP/ext.contoso.com', 'Portal|HTTP/portal.contoso.com', 'Portal|HTTP/www.contoso.com')
+        ($rows | Where-Object -FilterScript { $_.Spn -eq 'HTTP/portal.contoso.com' }).Detail | Should -Match 'zone Default, Intranet'
+        ($rows | Where-Object -FilterScript { $_.WebApplication -eq 'Extranet' }).Account | Should -Be 'CONTOSO\svcother'
+        @($rows | ForEach-Object -Process { "$($_.Check)|$($_.WebApplication)|$($_.Spn)" } | Select-Object -Unique).Count | Should -Be 3
+    }
+
+    It 'gives one row for the same name in two web applications' {
+        $fact = New-Fact -WebApplications @((New-WebApp -Name 'One'), (New-WebApp -Name 'Two'))
+        $rows = Get-Rows -Fact $fact
+        $rows.Count | Should -Be 2
+        @($rows | ForEach-Object -Process { $_.WebApplication } | Sort-Object) | Should -Be @('One', 'Two')
+    }
+
+    It 'is not given for a name that has a finding (<Check>), and the other names keep theirs' -ForEach @(
+        @{ Check = 'SpnMissing'; Holders = { @() } }
+        @{ Check = 'SpnOnOtherAccount'; Holders = { @((New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
+        @{ Check = 'SpnDuplicate'; Holders = { @((New-Holder), (New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
+    ) {
+        $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @('a.contoso.com', 'b.contoso.com')))))
+        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders @(& $Holders)), (New-Entry -Spn 'HTTP/b.contoso.com'))
+        $rows = Get-Rows -Fact $fact -Directory $dir
+        $rows.Count | Should -Be 2
+        @($rows | Where-Object -FilterScript { $_.Spn -eq 'HTTP/a.contoso.com' }).Check | Should -Be $Check
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Spn | Should -Be 'HTTP/b.contoso.com'
+    }
+
+    It 'is not given for what was not checked (<Name>)' -ForEach @(
+        @{ Name = 'an application pool that is not a domain account'; Fact = { New-Fact -WebApplications @((New-WebApp -Account 'NT AUTHORITY\NETWORK SERVICE')) }; Directory = { (New-Dir) } }
+        @{ Name = 'an account that is not in the directory'; Fact = { New-Fact }; Directory = { (New-Dir -Accounts @((New-DirAccount -Found $false -Sid ''))) } }
+        @{ Name = 'an account with no SID'; Fact = { New-Fact }; Directory = { (New-Dir -Accounts @((New-DirAccount -Sid ''))) } }
+        @{ Name = 'an SPN that the directory could not answer for'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @((New-Entry -Holders @() -Error 'the query timed out'))) } }
+        @{ Name = 'a holder with no SID'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @((New-Entry -Holders @((New-Holder -Sid ''))))) } }
+        @{ Name = 'a name that the directory did not return'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @()) } }
+        @{ Name = 'a directory that could not be read'; Fact = { New-Fact }; Directory = { (New-Dir -Spn @() -Accounts @() -Error 'down') } }
+        @{ Name = 'no answer from the directory'; Fact = { New-Fact }; Directory = { $null } }
+    ) {
+        $rows = Get-Rows -Fact (& $Fact) -Directory (& $Directory)
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Count | Should -Be 0
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'is only given for the names that were checked when the web application has other names that were not' {
+        $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @('a.contoso.com', 'b.contoso.com')))))
+        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders @() -Error 'the query timed out'), (New-Entry -Spn 'HTTP/b.contoso.com'))
+        $rows = Get-Rows -Fact $fact -Directory $dir
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Spn | Should -Be 'HTTP/b.contoso.com'
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }).Detail | Should -Match 'HTTP/a\.contoso\.com'
+    }
+
+    It 'is not given when <Check> is turned off, and not either when the two others are on' -ForEach @(
+        @{ Check = 'SpnMissing' }, @{ Check = 'SpnOnOtherAccount' }, @{ Check = 'SpnDuplicate' }
+    ) {
+        $setting = Get-Setting -Config @{ KerberosSpn = @{ Disabled = @($Check) } }
+        (Get-Rows -Setting $setting).Count | Should -Be 0
+        (Get-Rows -Fact $twoZonesTwoApps -Directory $twoZonesDir -Setting $setting).Count | Should -Be 0
+    }
+
+    It 'is given when only SpnDuplicateUnused is turned off' {
+        $setting = Get-Setting -Config @{ KerberosSpn = @{ Disabled = @('SpnDuplicateUnused') } }
+        @(Get-Rows -Setting $setting).Check | Should -Be @('Verified')
+    }
+
+    It 'is given only for the names whose three checks are on when the setting does not come from the resolver' {
+        $setting = [PSCustomObject]@{ Checks = @('SpnMissing'); Disabled = @('SpnMissing', 'SpnOnOtherAccount', 'SpnDuplicate'); Exceptions = @(); MaxQueries = 200 }
+        (Get-Rows -Setting $setting).Count | Should -Be 0
+    }
+
+    It 'is not given for a name whose finding an exception drops, and the exception does not drop another name (<Check>)' -ForEach @(
+        @{ Check = 'SpnMissing'; Holders = { @() } }
+        @{ Check = 'SpnOnOtherAccount'; Holders = { @((New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
+        @{ Check = 'SpnDuplicate'; Holders = { @((New-Holder), (New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
+    ) {
+        $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @('a.contoso.com', 'b.contoso.com')))))
+        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders @(& $Holders)), (New-Entry -Spn 'HTTP/b.contoso.com'))
+        $setting = Get-Setting -Config @{ KerberosSpn = @{ Exceptions = @(@{ Check = $Check; Spn = 'HTTP/a.contoso.com' }) } }
+        $rows = Get-Rows -Fact $fact -Directory $dir -Setting $setting
+        @($rows | Where-Object -FilterScript { $_.Spn -eq 'HTTP/a.contoso.com' }).Count | Should -Be 0
+        $rows.Count | Should -Be 1
+        $rows[0].Spn | Should -Be 'HTTP/b.contoso.com'
+        $rows[0].Check | Should -Be 'Verified'
+    }
+
+    It 'is not given for the web application that an exception on it drops, and is for the other one' {
+        $fact = New-Fact -WebApplications @((New-WebApp -Name 'One'), (New-WebApp -Name 'Two'))
+        $dir = New-Dir -Spn @((New-Entry -Holders @()))
+        $setting = Get-Setting -Config @{ KerberosSpn = @{ Exceptions = @(@{ Check = 'SpnMissing'; WebApplication = 'One' }) } }
+        $rows = Get-Rows -Fact $fact -Directory $dir -Setting $setting
+        $rows.Count | Should -Be 1
+        $rows[0].WebApplication | Should -Be 'Two'
+        $rows[0].Check | Should -Be 'SpnMissing'
+    }
+
+    It 'keeps the information rows about the SPNs that SharePoint does not serve as they are' {
+        $rows = Get-Rows -Directory (New-Dir -Others @((New-Other)))
+        @($rows | ForEach-Object -Process { $_.Check }) | Should -Be @('SpnDuplicateUnused', 'Verified')
+    }
+
+    It 'comes last, after the failures, the warnings and the information with a recommendation or not' {
+        $rows = Get-Rows -Fact $everything.Fact -Directory $everything.Directory
+        @($rows | ForEach-Object -Process { $_.Check })[-1] | Should -Be 'Verified'
+        $order = @($rows | ForEach-Object -Process { (Get-Severity -Row $_) })
+        $order | Should -Be @('fail', 'fail', 'warn', 'ok', 'ok')
+    }
+
+    It 'never throws, whatever the zones and the directory give' {
+        { Get-Rows -Fact $twoZonesTwoApps -Directory $null } | Should -Not -Throw
+        { Get-Rows -Fact $twoZonesTwoApps -Directory (New-Dir -Spn @($null) -Accounts @($null) -Others @($null)) } | Should -Not -Throw
     }
 }

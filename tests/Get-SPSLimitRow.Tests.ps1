@@ -7,7 +7,7 @@ BeforeAll {
     Import-Module -Name (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/SPSWeather.Common.psd1') -Force
 
     function script:Get-Setting { param($Config) Get-SPSWeatherLimitSetting -Config $Config }
-    function script:Get-Rows {
+    function script:Get-AllRows {
         param($Setting, $Fact = $null, $Sql = @(), $Status = @(), $Used = @(), $Cache = @(), $Pools = @(), $Topology = @())
         $found = InModuleScope SPSWeather.Common -Parameters @{ A = @{ Farm = 'F'; Setting = $Setting; Fact = $Fact; SqlDatabase = $Sql; ContentDatabaseStatus = $Status; UsedSize = $Used; DistributedCache = $Cache; ApplicationPool = $Pools; SearchTopology = $Topology } } {
             param($A)
@@ -17,6 +17,16 @@ BeforeAll {
         $list = @()
         if ($null -ne $found) { $list = @($found) }
         , $list
+    }
+    # The rows of a warning or a failure: the Verified rows have their own assertions
+    function script:Get-Rows {
+        param($Setting, $Fact = $null, $Sql = @(), $Status = @(), $Used = @(), $Cache = @(), $Pools = @(), $Topology = @())
+        $all = Get-AllRows -Setting $Setting -Fact $Fact -Sql $Sql -Status $Status -Used $Used -Cache $Cache -Pools $Pools -Topology $Topology
+        , @($all | Where-Object -FilterScript { $_.Status -ne 'Verified' })
+    }
+    function script:Get-Verified {
+        param($Rows, [string]$Limit)
+        , @($Rows | Where-Object -FilterScript { $_.Status -eq 'Verified' -and $_.Limit -eq $Limit })
     }
     function script:New-Fact {
         param($Databases = @(), [int]$WebApplications = 1, $Paths = @(), $HostNamed = 0)
@@ -360,9 +370,20 @@ Describe 'Get-SPSLimitRow' {
             $rows.Count | Should -Be 0
         }
 
+        It 'gives no warning and no failure, and one Verified row for each kind that was judged' {
+            $all = Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @((New-Db -Name 'A' -Sites 100), (New-Db -Name 'B')) -WebApplications 3 -Paths @([PSCustomObject]@{ Name = 'W'; PathCount = 5 }) -HostNamed 2) `
+                -Sql @((New-Sql -Name 'A' -DataGB 10), (New-Sql -Name 'B' -DataGB 149.9)) `
+                -Cache @([PSCustomObject]@{ Server = 'WFE1'; Size = '2048' }, [PSCustomObject]@{ Server = 'APP1'; Size = '' }) `
+                -Pools @(1..10 | ForEach-Object { [PSCustomObject]@{ Server = 'WFE1'; ApplicationPool = "p$_" } }) `
+                -Topology @([PSCustomObject]@{ ComponentHost = 'APP1'; ComponentName = 'CrawlComponent1' }, [PSCustomObject]@{ ComponentHost = 'NotApplicable'; ComponentName = 'Partition:0' })
+            @($all | Where-Object -FilterScript { $_.Status -ne 'Verified' }).Count | Should -Be 0
+            @($all | ForEach-Object { $_.Limit }) | Should -Be @('ApplicationPoolsPerServer', 'ContentDatabaseSize', 'ContentDatabasesPerFarm', 'DistributedCacheSize', 'ManagedPaths', 'SearchTopology', 'SiteCountPerDatabase', 'WebApplicationsPerFarm')
+            @($all | Where-Object -FilterScript { $_.Object -ne 'All objects judged' }).Count | Should -Be 0
+        }
+
         It 'gives no row for no fact at all, whatever the other sections hold' {
-            (Get-Rows -Setting $defaults -Fact $null).Count | Should -Be 0
-            (Get-Rows -Setting $defaults -Fact ([PSCustomObject]@{ Error = 'the farm is down' })).Count | Should -Be 0
+            (Get-AllRows -Setting $defaults -Fact $null).Count | Should -Be 0
+            (Get-AllRows -Setting $defaults -Fact ([PSCustomObject]@{ Error = 'the farm is down' })).Count | Should -Be 0
         }
     }
 
@@ -376,8 +397,15 @@ Describe 'Get-SPSLimitRow' {
             @{ GB = 900; Status = 'Failure' }
         ) {
             $rows = Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db -Name 'DB')) -Sql @(New-Sql -Name 'DB' -DataGB $GB)
-            if ($null -eq $Status) { $rows.Count | Should -Be 0 }
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @(New-Db -Name 'DB')) -Sql @(New-Sql -Name 'DB' -DataGB $GB)) -Limit 'ContentDatabaseSize'
+            if ($null -eq $Status) {
+                $rows.Count | Should -Be 0
+                $verified.Count | Should -Be 1
+                $verified[0].Value | Should -Be $GB
+                $verified[0].Note | Should -Match 'does not reach its warning threshold'
+            }
             else {
+                $verified.Count | Should -Be 0
                 $rows.Count | Should -Be 1
                 $rows[0].Status | Should -Be $Status
                 $rows[0].Limit | Should -Be 'ContentDatabaseSize'
@@ -405,7 +433,12 @@ Describe 'Get-SPSLimitRow' {
         }
 
         It 'does not alert for a database whose used size is under the threshold, whatever the file was pre-sized to' {
-            (Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Sql @(New-Sql -DataGB 900) -Used @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; UsedDataMB = 100 * 1024; Error = '' })).Count | Should -Be 0
+            $used = @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; UsedDataMB = 100 * 1024; Error = '' })
+            (Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Sql @(New-Sql -DataGB 900) -Used $used).Count | Should -Be 0
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Sql @(New-Sql -DataGB 900) -Used $used) -Limit 'ContentDatabaseSize'
+            $verified.Count | Should -Be 1
+            $verified[0].Value | Should -Be 100
+            $verified[0].Note | Should -Match '100 GB \(used\)'
         }
 
         It 'falls back to the allocated size and says why when the used size could not be read' {
@@ -423,16 +456,19 @@ Describe 'Get-SPSLimitRow' {
             $rows = Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Status $status
             $rows[0].Recommendation | Should -Match 'as reported by SharePoint, log included'
             (Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Status $status -Sql @(New-Sql -DataGB 5)).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Status $status -Sql @(New-Sql -DataGB 5)) -Limit 'ContentDatabaseSize')[0].Value | Should -Be 5
         }
 
         It 'never counts the log: a big log does not make a small database big' {
             $sql = @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; DataSizeMB = 10 * 1024; LogSizeMB = 400 * 1024 })
             (Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Sql $sql).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Sql $sql) -Limit 'ContentDatabaseSize')[0].Value | Should -Be 10
         }
 
         It 'does not take the size of a database of the same name on another SQL server when its own is there' {
             $sql = @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'OTHER'; DataSizeMB = 900 * 1024 }, [PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; DataSizeMB = 10 * 1024 })
             (Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Sql $sql).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @(New-Db)) -Sql $sql) -Limit 'ContentDatabaseSize')[0].Value | Should -Be 10
         }
 
         It 'never takes the size of a database of the same name that is on another SQL server' {
@@ -452,6 +488,7 @@ Describe 'Get-SPSLimitRow' {
         It 'does not judge a database by the size of one of the same name on another server when its own size is not there' {
             $fact = New-Fact -Databases @([PSCustomObject]@{ Name = 'WSS_Content'; SqlServer = 'SQL2'; SiteCount = 10; Rbs = $false })
             (Get-Rows -Setting $defaults -Fact $fact -Sql @([PSCustomObject]@{ Name = 'WSS_Content'; SqlServer = 'SQL1'; DataSizeMB = 210 * 1024 })).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $fact -Sql @([PSCustomObject]@{ Name = 'WSS_Content'; SqlServer = 'SQL1'; DataSizeMB = 210 * 1024 })) -Limit 'ContentDatabaseSize').Count | Should -Be 0 -Because 'a size that is not known is not judged'
             (Get-Rows -Setting $defaults -Fact $fact -Sql @([PSCustomObject]@{ Name = 'WSS_Content'; SqlServer = 'sql2'; DataSizeMB = 210 * 1024 })).Count | Should -Be 1
         }
 
@@ -476,6 +513,7 @@ Describe 'Get-SPSLimitRow' {
             $reported.Count | Should -Be 1
             $reported[0].Value | Should -Be 210
             (Get-Rows -Setting $defaults -Fact (New-Fact -Databases @($databases[0])) -Status @($status[1])).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @($databases[0])) -Status @($status[1])) -Limit 'ContentDatabaseSize').Count | Should -Be 0
         }
 
         It 'notes that Remote BLOB Storage is not counted, and only for a database that has it' {
@@ -492,6 +530,13 @@ Describe 'Get-SPSLimitRow' {
             $rows = Get-Rows -Setting $setting -Fact (New-Fact -Databases @((New-Db -Name 'ARCHIVE'), (New-Db -Name 'OTHER'))) -Sql @((New-Sql -Name 'ARCHIVE' -DataGB 900), (New-Sql -Name 'OTHER' -DataGB 210))
             $rows.Count | Should -Be 1
             $rows[0].Object | Should -Be 'OTHER'
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $setting -Fact (New-Fact -Databases @((New-Db -Name 'ARCHIVE'), (New-Db -Name 'OTHER'))) -Sql @((New-Sql -Name 'ARCHIVE' -DataGB 900), (New-Sql -Name 'OTHER' -DataGB 210))) -Limit 'ContentDatabaseSize'
+            $verified.Count | Should -Be 1
+            $verified[0].Object | Should -Be 'Other objects judged'
+            $verified[0].Value | Should -Be 900
+            $verified[0].Warning | Should -Be 3000
+            $verified[0].Failure | Should -Be 4000
+            $verified[0].Note | Should -Match 'ARCHIVE'
             $over = Get-Rows -Setting $setting -Fact (New-Fact -Databases @(New-Db -Name 'ARCHIVE')) -Sql @(New-Sql -Name 'ARCHIVE' -DataGB 4100)
             $over[0].Status | Should -Be 'Failure'
             $over[0].Recommendation | Should -Match 'Exception: document archive'
@@ -500,8 +545,10 @@ Describe 'Get-SPSLimitRow' {
         It 'does not look at an exempt database, and does not look at all when the check is off' {
             $exempt = Get-Setting -Config @{ Limits = @{ Exceptions = @(@{ Limit = 'ContentDatabaseSize'; Object = 'DB'; Exempt = $true }) } }
             (Get-Rows -Setting $exempt -Fact (New-Fact -Databases @(New-Db)) -Sql @(New-Sql -DataGB 900)).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $exempt -Fact (New-Fact -Databases @(New-Db)) -Sql @(New-Sql -DataGB 900)) -Limit 'ContentDatabaseSize').Count | Should -Be 0
             $off = Get-Setting -Config @{ Limits = @{ Disabled = @('ContentDatabaseSize') } }
             (Get-Rows -Setting $off -Fact (New-Fact -Databases @(New-Db)) -Sql @(New-Sql -DataGB 900)).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $off -Fact (New-Fact -Databases @(New-Db)) -Sql @(New-Sql -DataGB 900)) -Limit 'ContentDatabaseSize').Count | Should -Be 0
         }
 
         It 'uses the thresholds of the configuration' {
@@ -516,7 +563,8 @@ Describe 'Get-SPSLimitRow' {
             @{ Sites = 4999; Status = $null }, @{ Sites = 5000; Status = 'Warning' }, @{ Sites = 10000; Status = 'Warning' }, @{ Sites = 10001; Status = 'Failure' }
         ) {
             $rows = Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db -Sites $Sites))
-            if ($null -eq $Status) { $rows.Count | Should -Be 0 } else { $rows.Count | Should -Be 1; $rows[0].Status | Should -Be $Status; $rows[0].Limit | Should -Be 'SiteCountPerDatabase' }
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @(New-Db -Sites $Sites))) -Limit 'SiteCountPerDatabase'
+            if ($null -eq $Status) { $rows.Count | Should -Be 0; $verified.Count | Should -Be 1; $verified[0].Value | Should -Be $Sites } else { $verified.Count | Should -Be 0; $rows.Count | Should -Be 1; $rows[0].Status | Should -Be $Status; $rows[0].Limit | Should -Be 'SiteCountPerDatabase' }
         }
 
         It 'counts the content databases of the farm: warning from 375, failure above 500' -ForEach @(
@@ -524,14 +572,16 @@ Describe 'Get-SPSLimitRow' {
         ) {
             $databases = @(1..$Count | ForEach-Object { New-Db -Name "DB$_" })
             $rows = Get-Rows -Setting $defaults -Fact (New-Fact -Databases $databases)
-            if ($null -eq $Status) { $rows.Count | Should -Be 0 } else { $rows.Count | Should -Be 1; $rows[0].Status | Should -Be $Status; $rows[0].Limit | Should -Be 'ContentDatabasesPerFarm'; $rows[0].Object | Should -Be 'F' }
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Databases $databases)) -Limit 'ContentDatabasesPerFarm'
+            if ($null -eq $Status) { $rows.Count | Should -Be 0; $verified.Count | Should -Be 1; $verified[0].Value | Should -Be $Count } else { $verified.Count | Should -Be 0; $rows.Count | Should -Be 1; $rows[0].Status | Should -Be $Status; $rows[0].Limit | Should -Be 'ContentDatabasesPerFarm'; $rows[0].Object | Should -Be 'F' }
         }
 
         It 'counts the web applications: warning from 15, failure above 20' -ForEach @(
             @{ Count = 14; Status = $null }, @{ Count = 15; Status = 'Warning' }, @{ Count = 20; Status = 'Warning' }, @{ Count = 21; Status = 'Failure' }
         ) {
             $rows = Get-Rows -Setting $defaults -Fact (New-Fact -WebApplications $Count)
-            if ($null -eq $Status) { $rows.Count | Should -Be 0 } else { $rows.Count | Should -Be 1; $rows[0].Status | Should -Be $Status; $rows[0].Limit | Should -Be 'WebApplicationsPerFarm' }
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -WebApplications $Count)) -Limit 'WebApplicationsPerFarm'
+            if ($null -eq $Status) { $rows.Count | Should -Be 0; $verified.Count | Should -Be 1; $verified[0].Value | Should -Be $Count } else { $verified.Count | Should -Be 0; $rows.Count | Should -Be 1; $rows[0].Status | Should -Be $Status; $rows[0].Limit | Should -Be 'WebApplicationsPerFarm' }
         }
 
         It 'judges the managed paths of a web application and the host-named ones: <Expected> for <Count>' -ForEach @(
@@ -539,8 +589,15 @@ Describe 'Get-SPSLimitRow' {
             @{ Count = 21; Expected = 'Failure' }, @{ Count = 400; Expected = 'Failure' }
         ) {
             $rows = Get-Rows -Setting $defaults -Fact (New-Fact -Paths @([PSCustomObject]@{ Name = 'Intranet'; PathCount = $Count }) -HostNamed $Count)
-            if ($null -eq $Expected) { $rows.Count | Should -Be 0 }
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -Paths @([PSCustomObject]@{ Name = 'Intranet'; PathCount = $Count }) -HostNamed $Count)) -Limit 'ManagedPaths'
+            if ($null -eq $Expected) {
+                $rows.Count | Should -Be 0
+                $verified.Count | Should -Be 1
+                $verified[0].Object | Should -Be 'All objects judged'
+                $verified[0].Value | Should -Be $Count
+            }
             else {
+                $verified.Count | Should -Be 0
                 $rows.Count | Should -Be 2
                 @($rows | Where-Object -FilterScript { $_.Status -ne $Expected }).Count | Should -Be 0
                 @($rows.Object) | Should -Contain 'Intranet'
@@ -552,6 +609,8 @@ Describe 'Get-SPSLimitRow' {
             (Get-Rows -Setting $defaults -Fact (New-Fact -WebApplications 1 -Paths @([PSCustomObject]@{ Name = 'W'; PathCount = $null }) -HostNamed $null)).Count | Should -Be 0
             $fact = New-Fact; $fact.WebApplicationCount = $null
             (Get-Rows -Setting $defaults -Fact $fact).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $fact) -Limit 'WebApplicationsPerFarm').Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact (New-Fact -WebApplications 1 -Paths @([PSCustomObject]@{ Name = 'W'; PathCount = $null }) -HostNamed $null)) -Limit 'ManagedPaths').Count | Should -Be 0
         }
 
         It 'fails above 16 GB of memory for the Distributed Cache of a host (the section is in MB), and ignores a server that is not a cache host' {
@@ -562,6 +621,12 @@ Describe 'Get-SPSLimitRow' {
             $rows[0].Object | Should -Be 'B'
             $rows[0].Status | Should -Be 'Failure'
             $rows[0].Unit | Should -Be 'GB'
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $null -Cache @(
+                    [PSCustomObject]@{ Server = 'A'; Size = '16384' }, [PSCustomObject]@{ Server = 'B'; Size = '16385' }
+                    [PSCustomObject]@{ Server = 'C'; Size = '' }, [PSCustomObject]@{ Server = 'D'; Size = $null }, [PSCustomObject]@{ Server = 'E'; Size = 'n/a' })) -Limit 'DistributedCacheSize'
+            $verified.Count | Should -Be 1
+            $verified[0].Object | Should -Be 'Other objects judged'
+            $verified[0].Note | Should -Match '1 other cache host was judged'
         }
 
         It 'counts the application pools of each server: warning from 11, never a failure' -ForEach @(
@@ -569,17 +634,22 @@ Describe 'Get-SPSLimitRow' {
         ) {
             $pools = @(1..$Count | ForEach-Object { [PSCustomObject]@{ Server = 'WFE1'; ApplicationPool = "p$_" } }) + @(1..3 | ForEach-Object { [PSCustomObject]@{ Server = 'WFE2'; ApplicationPool = "q$_" } })
             $rows = Get-Rows -Setting $defaults -Fact $null -Pools $pools
-            if ($null -eq $Status) { $rows.Count | Should -Be 0 } else { $rows.Count | Should -Be 1; $rows[0].Object | Should -Be 'WFE1'; $rows[0].Status | Should -Be 'Warning' }
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $null -Pools $pools) -Limit 'ApplicationPoolsPerServer'
+            $verified.Count | Should -Be 1
+            if ($null -eq $Status) { $rows.Count | Should -Be 0; $verified[0].Object | Should -Be 'All objects judged'; $verified[0].Value | Should -Be $Count }
+            else { $rows.Count | Should -Be 1; $rows[0].Object | Should -Be 'WFE1'; $rows[0].Status | Should -Be 'Warning'; $verified[0].Object | Should -Be 'Other objects judged'; $verified[0].Value | Should -Be 3 }
         }
 
         It 'ignores a pool row that has no server (an unreachable server is another check)' {
             $pools = @(1..20 | ForEach-Object { [PSCustomObject]@{ Server = ''; ApplicationPool = "p$_" } })
             (Get-Rows -Setting $defaults -Fact $null -Pools $pools).Count | Should -Be 0
+            (Get-AllRows -Setting $defaults -Fact $null -Pools $pools).Count | Should -Be 0
         }
 
         It 'gives the same objects whatever the farm does with the other sections' {
             $rows = Get-Rows -Setting $defaults -Fact (New-Fact -Databases @(New-Db -Sites 6000)) -Sql $null -Status $null -Cache $null -Pools $null -Topology $null
             $rows.Count | Should -Be 1
+            @(Get-AllRows -Setting $defaults -Fact (New-Fact -Databases @(New-Db -Sites 6000)) -Sql $null -Status $null -Cache $null -Pools $null -Topology $null).Count | Should -Be 1 -Because 'the only kind judged is the one with a finding'
         }
     }
 
@@ -596,12 +666,20 @@ Describe 'Get-SPSLimitRow' {
             $rows[0].Status | Should -Be 'Failure'
             $rows[0].Limit | Should -Be 'SearchTopology'
             $rows[0].Object | Should -Be "APP1 ($Expected)"
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $null -Topology @(1..$Count | ForEach-Object { [PSCustomObject]@{ ComponentHost = 'APP1'; ComponentName = "$Component$_" } })) -Limit 'SearchTopology')[0].Object | Should -Be 'Other objects judged'
         }
 
         It 'allows what it allows: one of each, and four index components, on a server' {
             $topology = @(1..4 | ForEach-Object { [PSCustomObject]@{ ComponentHost = 'APP1'; ComponentName = "IndexComponent$_" } }) + @(
                 'CrawlComponent1', 'ContentProcessingComponent1', 'QueryProcessingComponent1', 'AnalyticsProcessingComponent1', 'AdminComponent1' | ForEach-Object { [PSCustomObject]@{ ComponentHost = 'APP1'; ComponentName = $_ } })
             (Get-Rows -Setting $defaults -Fact $null -Topology $topology).Count | Should -Be 0
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $null -Topology $topology) -Limit 'SearchTopology'
+            $verified.Count | Should -Be 1
+            $verified[0].Object | Should -Be 'All objects judged'
+            $verified[0].Value | Should -Be 4
+            $verified[0].Failure | Should -Be 4 -Because 'the thresholds are the ones of the object with the highest value'
+            $verified[0].Warning | Should -BeNullOrEmpty
+            $verified[0].Note | Should -Match 'none exceeds its limit'
         }
 
         It 'counts a component of each server separately, and ignores the rows that are not on a server' {
@@ -609,6 +687,11 @@ Describe 'Get-SPSLimitRow' {
                 [PSCustomObject]@{ ComponentHost = 'APP1'; ComponentName = 'CrawlComponent1' }, [PSCustomObject]@{ ComponentHost = 'APP2'; ComponentName = 'CrawlComponent2' }
                 [PSCustomObject]@{ ComponentHost = 'NotApplicable'; ComponentName = 'CrawlComponent3' }, [PSCustomObject]@{ ComponentHost = ''; ComponentName = 'CrawlComponent4' })
             (Get-Rows -Setting $defaults -Fact $null -Topology $topology).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $null -Topology $topology) -Limit 'SearchTopology').Count | Should -Be 1
+        }
+
+        It 'does not judge an empty topology, which was not read' {
+            (Get-AllRows -Setting $defaults -Fact $null -Topology @()).Count | Should -Be 0
         }
 
         It 'fails above the totals of the application: 16 crawl components, 25 partitions' {
@@ -617,14 +700,19 @@ Describe 'Get-SPSLimitRow' {
             $rows = Get-Rows -Setting $defaults -Fact $null -Topology ($crawl + $partitions)
             @($rows.Object | Sort-Object) | Should -Be @('F (crawl components)', 'F (index partitions)')
             (Get-Rows -Setting $defaults -Fact $null -Topology ($crawl | Select-Object -First 16)).Count | Should -Be 0
+            (Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $null -Topology ($crawl | Select-Object -First 16)) -Limit 'SearchTopology').Count | Should -Be 1
         }
 
         It 'is off when the check is off, and an exception can name one server' {
             $off = Get-Setting -Config @{ Limits = @{ Disabled = @('SearchTopology') } }
             $two = @(1..2 | ForEach-Object { [PSCustomObject]@{ ComponentHost = 'APP1'; ComponentName = "CrawlComponent$_" } })
             (Get-Rows -Setting $off -Fact $null -Topology $two).Count | Should -Be 0
+            (Get-AllRows -Setting $off -Fact $null -Topology $two).Count | Should -Be 0
             $exempt = Get-Setting -Config @{ Limits = @{ Exceptions = @(@{ Limit = 'SearchTopology'; Object = 'APP1 (crawl components)'; Exempt = $true }) } }
             (Get-Rows -Setting $exempt -Fact $null -Topology $two).Count | Should -Be 0
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $exempt -Fact $null -Topology $two) -Limit 'SearchTopology'
+            $verified.Count | Should -Be 1 -Because 'the totals of the application are still judged'
+            $verified[0].Value | Should -Be 2
         }
     }
 

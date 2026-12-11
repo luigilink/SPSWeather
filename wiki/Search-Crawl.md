@@ -16,7 +16,7 @@ follows the points of these pages that SPSWeather can read and judge:
   priority and crawl scheduling. A source holds one type of content only, so a SharePoint source and a file share source cannot be merged.
 
 It only **reads**: SPSWeather never changes a content source, a schedule or a crawl. The recommendation of a row names the setting to change, nothing
-else. The check is **on by default**, and a farm with **no Search service application** adds nothing to the report.
+else. The check is **on by default**, and a farm with **no Search service application** adds nothing to the report. A content source that passes its checks gets a **`Verified` row** (and so does each type of content source that is within `MaxContentSourcesPerType`, when the count is whole: not when the sources were read in part, or when a source of that type has no start address that could be read), so that what passed is counted; a source that has a finding, even one that an exception hides, gets none.
 
 ## What is read
 

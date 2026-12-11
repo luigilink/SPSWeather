@@ -342,9 +342,10 @@ Describe 'Get-SPSIisDriftStatus' {
         Remove-Variable -Name IisStatusTest, IisStatusSetting, IisStatusServers -Scope Global -ErrorAction SilentlyContinue
     }
 
-    It 'gives no row when SharePoint and IIS agree, so that the run does not change' {
+    It 'gives no finding, only a Verified row for each server, when SharePoint and IIS agree' {
         $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) }
-        $rows.Count | Should -Be 0
+        @($rows | Where-Object -FilterScript { $_.Check -ne 'Verified' }).Count | Should -Be 0
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE1/Verified', 'WFE2/Verified')
         $global:IisStatusTest.FactCalls | Should -Be 1
         $global:IisStatusTest.SiteCalls.Count | Should -Be 2
     }
@@ -357,7 +358,9 @@ Describe 'Get-SPSIisDriftStatus' {
 
     It 'reports what differs, with the farm and the columns of the section' {
         $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite -Pool 'Other')) }
-        $rows.Count | Should -Be 1
+        $rows.Count | Should -Be 2
+        $rows[1].Check | Should -Be 'Verified'
+        $rows[1].Server | Should -Be 'WFE1'
         $rows[0].Farm | Should -Be 'CONTENT'
         $rows[0].Server | Should -Be 'WFE2'
         $rows[0].Check | Should -Be 'PoolMismatch'
@@ -367,12 +370,15 @@ Describe 'Get-SPSIisDriftStatus' {
     It 'follows MinRole: a server that does not host the site and has none is not an anomaly' {
         $fact = New-Fact -Server @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'APP1'; Web = $false; Admin = $false })
         $rows = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)); APP1 = @() } -Servers @('WFE1', 'APP1')
-        $rows.Count | Should -Be 0
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE1/Verified')
     }
 
     It 'gives an Unreachable failure for a server that should host a site and could not be read, and does not judge it' {
         $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)) } -Unreachable @('WFE2')
-        $rows.Count | Should -Be 1
+        $rows.Count | Should -Be 2
+        @($rows | Where-Object -FilterScript { $_.Server -eq 'WFE2' }).Count | Should -Be 1
+        $rows[1].Check | Should -Be 'Verified'
+        $rows[1].Server | Should -Be 'WFE1'
         $rows[0].Server | Should -Be 'WFE2'
         $rows[0].Check | Should -Be 'Unreachable'
         $rows[0].IsInfo | Should -BeFalse
@@ -384,12 +390,12 @@ Describe 'Get-SPSIisDriftStatus' {
     It 'says nothing of a server that does not host a site and could not be read' {
         $fact = New-Fact -Server @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'APP1'; Web = $false; Admin = $false })
         $rows = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)) } -Servers @('WFE1', 'APP1') -Unreachable @('APP1')
-        $rows.Count | Should -Be 0
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE1/Verified')
     }
 
     It 'leaves out a server that SharePoint does not list' {
         $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)); X = @() } -Servers @('WFE1', 'WFE2', 'X')
-        $rows.Count | Should -Be 0
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE1/Verified', 'WFE2/Verified')
         $global:IisStatusTest.SiteCalls.Count | Should -Be 2
     }
 
@@ -404,9 +410,12 @@ Describe 'Get-SPSIisDriftStatus' {
     It 'applies the configuration: a check that is off and an exception' {
         $sites = @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite -Pool 'Other')) }
         $off = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @('PoolMismatch') } }
-        (Invoke-Status -Fact (New-Fact) -Sites $sites -Setting $off).Count | Should -Be 0
+        $offRows = Invoke-Status -Fact (New-Fact) -Sites $sites -Setting $off
+        @($offRows | Where-Object -FilterScript { $_.Check -ne 'Verified' }).Count | Should -Be 0
+        @($offRows | ForEach-Object -Process { $_.Detail }) | Should -Not -Match 'pool'
         $except = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = 'PoolMismatch'; Server = 'WFE2' }) } }
-        (Invoke-Status -Fact (New-Fact) -Sites $sites -Setting $except).Count | Should -Be 0
+        $exceptRows = Invoke-Status -Fact (New-Fact) -Sites $sites -Setting $except
+        @($exceptRows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE1/Verified')
     }
 
     It 'leaves the check out, with a warning, when SharePoint cannot be read (<Name>)' -ForEach @(
@@ -431,7 +440,7 @@ Describe 'Get-SPSIisDriftStatus' {
     It 'reads only the entry point when no server is given' {
         $fact = New-Fact -Server @(@{ Name = 'WFE1'; Web = $true; Admin = $false })
         $rows = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)) } -Servers @()
-        $rows.Count | Should -Be 0
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE1/Verified')
         $global:IisStatusTest.SiteCalls.Count | Should -Be 1
     }
 }

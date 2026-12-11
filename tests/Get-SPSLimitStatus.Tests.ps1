@@ -278,7 +278,7 @@ Describe 'Get-SPSLimitStatus' {
                 [PSCustomObject]@{ Name = 'AT'; SqlServer = 'SQL1'; DataSizeMB = 150 * 1024 }
                 [PSCustomObject]@{ Name = 'BIG'; SqlServer = 'SQL1'; DataSizeMB = 210 * 1024 })
             $setting = Get-SPSWeatherLimitSetting -Config @{}
-            $rows = @(Get-SPSLimitStatus -Server 'APP1' -InstallAccount $Cred -Farm 'F' -Setting $setting -SqlDatabase $sql)
+            $rows = @(Get-SPSLimitStatus -Server 'APP1' -InstallAccount $Cred -Farm 'F' -Setting $setting -SqlDatabase $sql | Where-Object -FilterScript { $_.Status -ne 'Verified' })
             Should -Invoke Get-SPSContentDatabaseUsedSize -Times 1 -Exactly
             @($script:asked | Sort-Object) | Should -Be @('AT', 'BIG')
             $rows.Count | Should -Be 1
@@ -329,7 +329,7 @@ Describe 'Get-SPSLimitStatus' {
             param($Cred)
             Mock Get-SPSLimitFact { [PSCustomObject]@{ Error = ''; WebApplicationCount = 1; WebApplications = @(); HostNamedManagedPathCount = 0; ContentDatabases = @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; SiteCount = 1; Rbs = $false }) } }
             Mock Get-SPSContentDatabaseUsedSize { throw 'sql is down' }
-            $rows = @(Get-SPSLimitStatus -Server 'APP1' -InstallAccount $Cred -Farm 'F' -Setting (Get-SPSWeatherLimitSetting -Config @{}) -SqlDatabase @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; DataSizeMB = 210 * 1024 }) -WarningVariable w -WarningAction SilentlyContinue)
+            $rows = @(Get-SPSLimitStatus -Server 'APP1' -InstallAccount $Cred -Farm 'F' -Setting (Get-SPSWeatherLimitSetting -Config @{}) -SqlDatabase @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; DataSizeMB = 210 * 1024 }) -WarningVariable w -WarningAction SilentlyContinue | Where-Object -FilterScript { $_.Status -ne 'Verified' })
             $rows.Count | Should -Be 1
             $rows[0].Status | Should -Be 'Failure'
             $rows[0].Recommendation | Should -Match '\(allocated\)'
@@ -352,12 +352,14 @@ Describe 'Get-SPSLimitStatus' {
         }
     }
 
-    It 'gives a farm below every threshold no row, with real reads simulated' {
+    It 'gives a farm below every threshold no warning and no failure, only Verified rows, with real reads simulated' {
         InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
             param($Cred)
             Mock Get-SPSLimitFact { [PSCustomObject]@{ Error = ''; WebApplicationCount = 3; WebApplications = @(); HostNamedManagedPathCount = 0; ContentDatabases = @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; SiteCount = 5; Rbs = $false }) } }
             Mock Get-SPSContentDatabaseUsedSize { throw 'must not be called' }
-            @(Get-SPSLimitStatus -Server 'APP1' -InstallAccount $Cred -Farm 'F' -Setting (Get-SPSWeatherLimitSetting -Config @{}) -SqlDatabase @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; DataSizeMB = 1024 })).Count | Should -Be 0
+            $rows = @(Get-SPSLimitStatus -Server 'APP1' -InstallAccount $Cred -Farm 'F' -Setting (Get-SPSWeatherLimitSetting -Config @{}) -SqlDatabase @([PSCustomObject]@{ Name = 'DB'; SqlServer = 'SQL1'; DataSizeMB = 1024 }))
+            @($rows | Where-Object -FilterScript { $_.Status -ne 'Verified' }).Count | Should -Be 0
+            @($rows.Limit) | Should -Be @('ContentDatabaseSize', 'ContentDatabasesPerFarm', 'ManagedPaths', 'SiteCountPerDatabase', 'WebApplicationsPerFarm')
         }
     }
 }

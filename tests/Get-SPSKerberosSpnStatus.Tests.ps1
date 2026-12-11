@@ -60,9 +60,10 @@ AfterAll {
 }
 
 Describe 'Get-SPSKerberosSpnStatus: what it reads' {
-    It 'gives no row when the name is registered on the account of the application pool, so that the run does not change' {
-        $rows = Invoke-Status
-        $rows.Count | Should -Be 0
+    It 'gives only a verified row when the name is registered on the account of the application pool, and no finding' {
+        $rows = @(Invoke-Status)
+        $rows.Count | Should -Be 1
+        $rows[0].Check | Should -Be 'Verified'
         $global:SpnStatusTest.FactCalls | Should -Be 1
         $global:SpnStatusTest.DirectoryCalls.Count | Should -Be 1
     }
