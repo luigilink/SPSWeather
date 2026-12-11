@@ -66,7 +66,7 @@ Describe 'Get-SPSSearchCrawlRow Verified: the row' {
 
     It 'says so for a source with continuous crawl whose last crawl is old: that date does not follow a continuous crawl' {
         $source = New-Source -Continuous $true -Completed ([datetime]'2026-09-28T13:04:00')
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source))) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source))) -Name 'Local SharePoint sites'
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'Verified'
         $rows[0].Detail | Should -Not -Match 'last crawl'
@@ -81,14 +81,14 @@ Describe 'Get-SPSSearchCrawlRow Verified: the row' {
 
     It 'speaks of the last crawl only, for the People source, which has no schedule check' {
         $people = New-Source -Name 'SharePoint Profiles' -Incremental $true -Start @('sps3s://sharepoint.contoso.com')
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($people))) -Name 'SharePoint Profiles'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($people))) -Name 'SharePoint Profiles'
         $rows.Count | Should -Be 1
         $rows[0].Detail | Should -BeExactly 'This source finished its last crawl on 2026-12-02, 1 days ago (within the 7 days allowed).'
     }
 
     It 'speaks of continuous crawl only, for a source that is not a SharePoint sites source' {
         $files = New-Source -Name 'Shares' -Type 'File' -Continuous $true -Start @('\\files\share')
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($files))) -Name 'Shares'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($files))) -Name 'Shares'
         $rows.Count | Should -Be 1
         $rows[0].Detail | Should -BeExactly 'This source uses continuous crawl, which keeps it up to date.'
     }
@@ -105,13 +105,13 @@ Describe 'Get-SPSSearchCrawlRow Verified: a source with a finding, or that was n
     It 'gives no Verified row for a stale source: the finding is the answer' {
         $source = New-Source -Incremental $true -Completed ([datetime]'2026-09-28T13:04:00') -Start @('https://extranet.fabrikam.com')
         $setting = Get-Setting @{ Disabled = @('ContinuousCrawlOff') }
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source)) -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source)) -Setting $setting) -Name 'Local SharePoint sites'
         @($rows.Check) | Should -Be @('StaleCrawl')
     }
 
     It 'gives no Verified row for a stale People source' {
         $people = New-Source -Name 'SharePoint Profiles' -Completed ([datetime]'2026-09-28T13:04:00') -Start @('sps3s://sharepoint.contoso.com')
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($people))) -Name 'SharePoint Profiles'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($people))) -Name 'SharePoint Profiles'
         @($rows.Check) | Should -Be @('StaleCrawl')
     }
 
@@ -121,17 +121,17 @@ Describe 'Get-SPSSearchCrawlRow Verified: a source with a finding, or that was n
     ) {
         $source = New-Source -Continuous $false -Incremental $true -Completed $Completed
         $setting = Get-Setting @{ Disabled = @('ContinuousCrawlOff') }
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source)) -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source)) -Setting $setting) -Name 'Local SharePoint sites'
         @($rows.Check) | Should -Be @('StaleCrawl')
     }
 
     It 'gives no Verified row for a sites source with neither continuous crawl nor a schedule' {
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source))) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source))) -Name 'Local SharePoint sites'
         @($rows.Check) | Should -Be @('NoCrawlSchedule')
     }
 
     It 'gives no Verified row for a sites source with an incremental schedule: it has the ContinuousCrawlOff information' {
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source -Incremental $true))) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source -Incremental $true))) -Name 'Local SharePoint sites'
         @($rows.Check) | Should -Be @('ContinuousCrawlOff')
     }
 
@@ -144,7 +144,7 @@ Describe 'Get-SPSSearchCrawlRow Verified: a source with a finding, or that was n
     ) {
         $source = New-Source -Incremental $true -State $State -Completed ([datetime]'2026-09-28T13:04:00')
         $setting = Get-Setting @{ Disabled = @('ContinuousCrawlOff') }
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source)) -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($source)) -Setting $setting) -Name 'Local SharePoint sites'
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'Verified'
         $rows[0].Detail | Should -BeExactly 'This source has an incremental crawl schedule.'
@@ -162,7 +162,7 @@ Describe 'Get-SPSSearchCrawlRow Verified: a source with a finding, or that was n
 
     It 'gives no Verified row for a source whose start addresses could not be read, except for the last crawl' {
         $unknown = New-Source -Name 'SharePoint Profiles' -Start @()
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($unknown))) -Name 'SharePoint Profiles'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($unknown))) -Name 'SharePoint Profiles'
         $rows.Count | Should -Be 1
         $rows[0].Detail | Should -Not -Match 'schedule|continuous'
     }
@@ -175,21 +175,21 @@ Describe 'Get-SPSSearchCrawlRow Verified: a check that is turned off never says 
 
     It 'says both things when the checks are on (ContinuousCrawlOff is off, so that the source has no finding)' {
         $setting = Get-Setting @{ Disabled = @('ContinuousCrawlOff') }
-        $rows = Select-Source -Rows (Get-Rows -Fact $fresh -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact $fresh -Setting $setting) -Name 'Local SharePoint sites'
         $rows[0].Detail | Should -Match 'incremental crawl schedule'
         $rows[0].Detail | Should -Match 'finished its last crawl'
     }
 
     It 'says nothing about the schedule when NoCrawlSchedule is turned off' {
         $setting = Get-Setting @{ Disabled = @('NoCrawlSchedule', 'ContinuousCrawlOff') }
-        $rows = Select-Source -Rows (Get-Rows -Fact $fresh -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact $fresh -Setting $setting) -Name 'Local SharePoint sites'
         $rows.Count | Should -Be 1
         $rows[0].Detail | Should -BeExactly 'This source finished its last crawl on 2026-12-02, 1 days ago (within the 7 days allowed).'
     }
 
     It 'does not say that a source with no schedule has one when NoCrawlSchedule is turned off' {
         $setting = Get-Setting @{ Disabled = @('NoCrawlSchedule') }
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source)) -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source)) -Setting $setting) -Name 'Local SharePoint sites'
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'Verified'
         $rows[0].Detail | Should -Not -Match 'schedule|continuous'
@@ -197,20 +197,20 @@ Describe 'Get-SPSSearchCrawlRow Verified: a check that is turned off never says 
 
     It 'says nothing about the last crawl when StaleCrawl is turned off' {
         $setting = Get-Setting @{ Disabled = @('StaleCrawl', 'ContinuousCrawlOff') }
-        $rows = Select-Source -Rows (Get-Rows -Fact $fresh -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact $fresh -Setting $setting) -Name 'Local SharePoint sites'
         $rows.Count | Should -Be 1
         $rows[0].Detail | Should -BeExactly 'This source has an incremental crawl schedule.'
     }
 
     It 'says nothing about the continuous crawl keeping the source up to date when StaleCrawl is turned off' {
         $setting = Get-Setting @{ Disabled = @('StaleCrawl') }
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true)) -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true)) -Setting $setting) -Name 'Local SharePoint sites'
         $rows[0].Detail | Should -BeExactly 'This source has continuous crawl on.'
     }
 
     It 'says nothing about the schedule of a continuous source when NoCrawlSchedule is turned off' {
         $setting = Get-Setting @{ Disabled = @('NoCrawlSchedule') }
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true)) -Setting $setting) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(New-Source -Continuous $true)) -Setting $setting) -Name 'Local SharePoint sites'
         $rows[0].Detail | Should -BeExactly 'This source uses continuous crawl, which keeps it up to date.'
     }
 
@@ -234,12 +234,12 @@ Describe 'Get-SPSSearchCrawlRow Verified: a check that is turned off never says 
 
 Describe 'Get-SPSSearchCrawlRow Verified: an exception is not a pass' {
     It 'gives no row for a source whose finding an exception drops (<Check>)' -ForEach @(
-        @{ Check = 'NoCrawlSchedule'; Source = (New-Source) ; Setting = @{ Disabled = @() } }
-        @{ Check = 'ContinuousCrawlOff'; Source = (New-Source -Incremental $true); Setting = @{ Disabled = @() } }
-        @{ Check = 'StaleCrawl'; Source = (New-Source -Incremental $true -Completed ([datetime]'2026-09-28T13:04:00')); Setting = @{ Disabled = @('ContinuousCrawlOff') } }
+        @{ Check = 'NoCrawlSchedule'; Source = { New-Source }; Setting = @{ Disabled = @() } }
+        @{ Check = 'ContinuousCrawlOff'; Source = { New-Source -Incremental $true }; Setting = @{ Disabled = @() } }
+        @{ Check = 'StaleCrawl'; Source = { New-Source -Incremental $true -Completed ([datetime]'2026-09-28T13:04:00') }; Setting = @{ Disabled = @('ContinuousCrawlOff') } }
     ) {
         $block = @{ Disabled = $Setting.Disabled; Exceptions = @(@{ Check = $Check; Source = 'local sharepoint SITES' }) }
-        $rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @($Source)) -Setting (Get-Setting $block)) -Name 'Local SharePoint sites'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact (New-Fact -Sources @(& $Source)) -Setting (Get-Setting $block)) -Name 'Local SharePoint sites'
         $rows.Count | Should -Be 0
     }
 
@@ -267,7 +267,7 @@ Describe 'Get-SPSSearchCrawlRow Verified: an exception is not a pass' {
 Describe 'Get-SPSSearchCrawlRow Verified: TooManyContentSources' {
     It 'says how many sources of a type there are, within the limit' {
         $fact = New-Fact -Sources @((New-Source -Name 'S1' -Continuous $true), (New-Source -Name 'S2' -Continuous $true))
-        $rows = Select-Source -Rows (Get-Rows -Fact $fact -Setting (Get-Setting @{ MaxContentSourcesPerType = 3 })) -Name 'type SharePoint'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact $fact -Setting (Get-Setting @{ MaxContentSourcesPerType = 3 })) -Name 'type SharePoint'
         $rows.Count | Should -Be 1
         $rows[0].Check | Should -Be 'Verified'
         $rows[0].SearchService | Should -Be 'SVCSearchService'
@@ -287,13 +287,13 @@ Describe 'Get-SPSSearchCrawlRow Verified: TooManyContentSources' {
 
     It 'gives the finding and no Verified row for a type that is over the limit' {
         $fact = New-Fact -Sources @((New-Source -Name 'S1' -Continuous $true), (New-Source -Name 'S2' -Continuous $true))
-        $rows = Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint'
         @($rows.Check) | Should -Be @('TooManyContentSources')
     }
 
     It 'does not count the People source or a source whose start addresses could not be read' {
         $fact = New-Fact -Sources @((New-Source -Name 'Sites' -Continuous $true), (New-Source -Name 'SharePoint Profiles' -Start @('sps3s://sharepoint.contoso.com')), (New-Source -Name 'Unknown' -Start @()))
-        $rows = Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint'
+        [array]$rows = Select-Source -Rows (Get-Rows -Fact $fact) -Name 'type SharePoint'
         $rows[0].Detail | Should -Match '^There is 1 content source'
     }
 

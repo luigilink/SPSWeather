@@ -610,12 +610,12 @@ Describe 'Get-SPSKerberosSpnRow: Verified' {
     }
 
     It 'is not given for a name that has a finding (<Check>), and the other names keep theirs' -ForEach @(
-        @{ Check = 'SpnMissing'; Holders = @() }
-        @{ Check = 'SpnOnOtherAccount'; Holders = @((New-Holder -Sam 'svcother' -Sid $script:sidOther)) }
-        @{ Check = 'SpnDuplicate'; Holders = @((New-Holder), (New-Holder -Sam 'svcother' -Sid $script:sidOther)) }
+        @{ Check = 'SpnMissing'; Holders = { @() } }
+        @{ Check = 'SpnOnOtherAccount'; Holders = { @((New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
+        @{ Check = 'SpnDuplicate'; Holders = { @((New-Holder), (New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
     ) {
         $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @('a.contoso.com', 'b.contoso.com')))))
-        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders $Holders), (New-Entry -Spn 'HTTP/b.contoso.com'))
+        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders @(& $Holders)), (New-Entry -Spn 'HTTP/b.contoso.com'))
         $rows = Get-Rows -Fact $fact -Directory $dir
         $rows.Count | Should -Be 2
         @($rows | Where-Object -FilterScript { $_.Spn -eq 'HTTP/a.contoso.com' }).Check | Should -Be $Check
@@ -664,12 +664,12 @@ Describe 'Get-SPSKerberosSpnRow: Verified' {
     }
 
     It 'is not given for a name whose finding an exception drops, and the exception does not drop another name (<Check>)' -ForEach @(
-        @{ Check = 'SpnMissing'; Holders = @() }
-        @{ Check = 'SpnOnOtherAccount'; Holders = @((New-Holder -Sam 'svcother' -Sid $script:sidOther)) }
-        @{ Check = 'SpnDuplicate'; Holders = @((New-Holder), (New-Holder -Sam 'svcother' -Sid $script:sidOther)) }
+        @{ Check = 'SpnMissing'; Holders = { @() } }
+        @{ Check = 'SpnOnOtherAccount'; Holders = { @((New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
+        @{ Check = 'SpnDuplicate'; Holders = { @((New-Holder), (New-Holder -Sam 'svcother' -Sid $script:sidOther)) } }
     ) {
         $fact = New-Fact -WebApplications @((New-WebApp -Zones @((New-Zone -Names @('a.contoso.com', 'b.contoso.com')))))
-        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders $Holders), (New-Entry -Spn 'HTTP/b.contoso.com'))
+        $dir = New-Dir -Spn @((New-Entry -Spn 'HTTP/a.contoso.com' -Holders @(& $Holders)), (New-Entry -Spn 'HTTP/b.contoso.com'))
         $setting = Get-Setting -Config @{ KerberosSpn = @{ Exceptions = @(@{ Check = $Check; Spn = 'HTTP/a.contoso.com' }) } }
         $rows = Get-Rows -Fact $fact -Directory $dir -Setting $setting
         @($rows | Where-Object -FilterScript { $_.Spn -eq 'HTTP/a.contoso.com' }).Count | Should -Be 0
