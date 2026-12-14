@@ -18,8 +18,10 @@
 
         Returns Enabled (false when the history is turned off or its folder does not exist: that is a state, not an error), Versions
         (oldest first, the live configuration last, named 'live'; none when the history is not enabled, since the live
-        configuration alone dates nothing), Skipped (the names of the version folders that could not be read, never fatal) and
-        Error ('' when the read worked). A failure to read the whole thing is thrown, so that the caller can tell it from an empty history.
+        configuration alone dates nothing; the same when the folder has no copy) and Error ('' when the read worked). A failure to read
+        the whole thing is thrown, so that the caller can tell it from an empty history: the settings of the history that cannot be read
+        (a value that is not set is the default of IIS), the live file, and any copy of the history that cannot be read or parsed (a gap
+        would let a change be dated across the missing copy); the names of the copies are in the message.
 
         .PARAMETER Server
         FQDN of the server to read.
@@ -66,18 +68,16 @@
             $apphost = 'MACHINE/WEBROOT/APPHOST'
             $identityTypes = @('LocalSystem', 'LocalService', 'NetworkService', 'SpecificUser', 'ApplicationPoolIdentity')
 
-            # An attribute of the configuration comes as its value, or as an object that holds it
+            # An attribute of the configuration comes as its value, or as an object that holds it. A read that fails is not
+            # answered with a default: the error is the one of the whole read. Only a value that is not set means the default of IIS.
             $readSetting = {
                 param([string]$Name)
-                try {
-                    if (-not (Get-Command -Name Get-WebConfigurationProperty -ErrorAction SilentlyContinue)) {
-                        Import-Module -Name WebAdministration -DisableNameChecking
-                    }
-                    $value = Get-WebConfigurationProperty -PSPath $apphost -Filter $section -Name $Name -ErrorAction Stop
-                    if ($null -ne $value -and $value -isnot [System.ValueType] -and $value -isnot [System.String] -and $null -ne $value.PSObject.Properties['Value']) { $value = $value.Value }
-                    return $value
+                if (-not (Get-Command -Name Get-WebConfigurationProperty -ErrorAction SilentlyContinue)) {
+                    Import-Module -Name WebAdministration -DisableNameChecking
                 }
-                catch { return $null }
+                $value = Get-WebConfigurationProperty -PSPath $apphost -Filter $section -Name $Name -ErrorAction Stop
+                if ($null -ne $value -and $value -isnot [System.ValueType] -and $value -isnot [System.String] -and $null -ne $value.PSObject.Properties['Value']) { $value = $value.Value }
+                return $value
             }
 
             $historyPath = "$($params.HistoryPath)"
@@ -90,16 +90,16 @@
             $configPath = "$($params.ConfigPath)"
             if ([string]::IsNullOrWhiteSpace($configPath)) { $configPath = Join-Path -Path "$($env:windir)" -ChildPath 'System32\inetsrv\config\applicationHost.config' }
 
-            $folderExists = Test-Path -LiteralPath $historyPath -PathType Container
-            $enabled = $null
             $setting = & $readSetting 'enabled'
-            if ($setting -is [System.Boolean]) { $enabled = $setting }
-            elseif ("$setting" -ieq 'true') { $enabled = $true }
-            elseif ("$setting" -ieq 'false') { $enabled = $false }
-            # A setting that cannot be read is not a disabled history: it is enabled when its folder is there
-            if ($null -eq $enabled) { $enabled = $folderExists }
-            if (-not $enabled -or -not $folderExists) {
-                return [PSCustomObject]@{ Enabled = $false; Versions = @(); Skipped = @(); Error = '' }
+            $enabled = $true
+            if ($null -ne $setting -and "$setting" -ne '') {
+                if ($setting -is [System.Boolean]) { $enabled = $setting }
+                elseif ("$setting" -ieq 'true') { $enabled = $true }
+                elseif ("$setting" -ieq 'false') { $enabled = $false }
+                else { throw "the value '$setting' of the history setting 'enabled' is not a boolean" }
+            }
+            if (-not $enabled -or -not (Test-Path -LiteralPath $historyPath -PathType Container)) {
+                return [PSCustomObject]@{ Enabled = $false; Versions = @(); Error = '' }
             }
 
             # No DTD and no external entity: a file that has a DOCTYPE is refused
@@ -117,12 +117,16 @@
 
                 $defaultType = "$($document.SelectSingleNode('/configuration/system.applicationHost/applicationPools/applicationPoolDefaults/processModel/@identityType').Value)"
                 if ([string]::IsNullOrEmpty($defaultType)) { $defaultType = 'ApplicationPoolIdentity' }
+                $defaultUser = "$($document.SelectSingleNode('/configuration/system.applicationHost/applicationPools/applicationPoolDefaults/processModel/@userName').Value)"
                 $defaultPool = "$($document.SelectSingleNode('/configuration/system.applicationHost/sites/applicationDefaults/@applicationPool').Value)"
                 if ([string]::IsNullOrEmpty($defaultPool)) { $defaultPool = 'DefaultAppPool' }
 
                 $sites = New-Object -TypeName System.Collections.ArrayList
                 foreach ($node in @($document.SelectNodes('/configuration/system.applicationHost/sites/site'))) {
-                    $pool = $node.SelectSingleNode("application[@path='/']/@applicationPool")
+                    # The pool of the root application, else the default of the site, else the default of all the sites
+                    $pool = "$($node.SelectSingleNode("application[@path='/']/@applicationPool").Value)"
+                    if ([string]::IsNullOrEmpty($pool)) { $pool = "$($node.SelectSingleNode('applicationDefaults/@applicationPool').Value)" }
+                    if ([string]::IsNullOrEmpty($pool)) { $pool = $defaultPool }
                     $bindings = New-Object -TypeName System.Collections.ArrayList
                     foreach ($binding in @($node.SelectNodes('bindings/binding'))) {
                         $protocol = "$($binding.GetAttribute('protocol'))".ToLowerInvariant()
@@ -132,7 +136,7 @@
                     [void]$sites.Add([PSCustomObject]@{
                             Name     = "$($node.GetAttribute('name'))"
                             Id       = "$($node.GetAttribute('id'))"
-                            Pool     = $(if ($null -ne $pool) { "$($pool.Value)" } else { $defaultPool })
+                            Pool     = $pool
                             Bindings = [System.String[]]@($bindings)
                         })
                 }
@@ -142,12 +146,16 @@
                     $model = $node.SelectSingleNode('processModel')
                     $type = ''
                     $user = ''
-                    if ($null -ne $model) { $type = "$($model.GetAttribute('identityType'))" }
+                    $ownUser = $null
+                    if ($null -ne $model) {
+                        $type = "$($model.GetAttribute('identityType'))"
+                        if ($model.HasAttribute('userName')) { $ownUser = "$($model.GetAttribute('userName'))" }
+                    }
                     if ([string]::IsNullOrEmpty($type)) { $type = $defaultType }
                     $number = 0
                     if ([int]::TryParse($type, [ref]$number) -and $number -ge 0 -and $number -lt $identityTypes.Count) { $type = $identityTypes[$number] }
-                    # Only the user name is read, never the password
-                    if ($type -eq 'SpecificUser' -and $null -ne $model) { $user = "$($model.GetAttribute('userName'))" }
+                    # Only the user name is read (the one of the pool, else the one of the defaults), never the password
+                    if ($type -eq 'SpecificUser') { $user = $(if ($null -ne $ownUser) { $ownUser } else { $defaultUser }) }
                     [void]$pools.Add([PSCustomObject]@{ Name = "$($node.GetAttribute('name'))"; IdentityType = $type; User = $user })
                 }
                 [PSCustomObject]@{ Name = $Name; Time = $time; Sites = @($sites); Pools = @($pools) }
@@ -157,23 +165,27 @@
             # The order is the one of the number of the version, whatever the number of digits: fewer digits (leading zeros left out) is a smaller number
             $ordered = @($folders | Sort-Object -Property @{ Expression = { ($_.Name -replace '^CFGHISTORY_0*', '').Length } }, @{ Expression = { $_.Name -replace '^CFGHISTORY_0*', '' } }, @{ Expression = { $_.Name } })
 
+            # A history with no copy dates nothing, and the live configuration alone does not either
+            if ($ordered.Count -eq 0) { return [PSCustomObject]@{ Enabled = $true; Versions = @(); Error = '' } }
+
             $live = & $readVersion 'live' $configPath
             $versions = New-Object -TypeName System.Collections.ArrayList
-            $skipped = New-Object -TypeName System.Collections.ArrayList
+            $failed = New-Object -TypeName System.Collections.ArrayList
             foreach ($folder in $ordered) {
-                try {
-                    $version = & $readVersion $folder.Name ([System.IO.Path]::Combine($folder.FullName, 'applicationHost.config'))
-                    if ($version.Time.Ticks -eq $live.Time.Ticks) { continue }
-                    [void]$versions.Add($version)
-                }
-                catch { [void]$skipped.Add("$($folder.Name)") }
+                $file = [System.IO.Path]::Combine($folder.FullName, 'applicationHost.config')
+                # The copy that has the time of the live file is the live file: it is not read
+                if ([System.IO.File]::GetLastWriteTime($file).Ticks -eq $live.Time.Ticks) { continue }
+                try { [void]$versions.Add((& $readVersion $folder.Name $file)) }
+                catch { [void]$failed.Add("$($folder.Name) ($($_.Exception.Message))") }
             }
+            # A copy that is missing would let a change be dated across the gap: the read fails
+            if ($failed.Count -gt 0) { throw "$($failed -join '; ')" }
             [void]$versions.Add($live)
 
-            return [PSCustomObject]@{ Enabled = $true; Versions = @($versions); Skipped = @($skipped); Error = '' }
+            return [PSCustomObject]@{ Enabled = $true; Versions = @($versions); Error = '' }
         }
         catch {
-            return [PSCustomObject]@{ Enabled = $false; Versions = @(); Skipped = @(); Error = "$($_.Exception.Message)" }
+            return [PSCustomObject]@{ Enabled = $false; Versions = @(); Error = "$($_.Exception.Message)" }
         }
     }
 

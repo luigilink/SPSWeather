@@ -70,21 +70,21 @@ A part of a site that **could not be read** (the account or the identity of a po
 
 ### Since when
 
-IIS keeps, in `%SystemDrive%\inetpub\history`, a **copy of its configuration each time it changes** (10 by default). Each copy is dated with the moment that its content was **written**, which is the moment of the change. For a finding about something that changed, SPSWeather reads these copies on **that server only** and says since when the state is so:
+IIS keeps, in `%SystemDrive%\inetpub\history`, a **copy of its configuration each time it changes** (10 by default). Each copy is dated with the moment that its content was **last written**. IIS looks for a change **every 2 minutes** (`period`) and then keeps a copy, so a change is dated **about** that time: it was made then, or in the minutes just before. SPSWeather never gives a more exact time than that. For a finding about something that changed, it reads these copies on **that server only** and says since when the state is so:
 
 | Finding | What the `Detail` says |
 |---|---|
-| `UnknownBinding` | `(added 2026-12-10 14:15)` after each binding, or `(there since at least 2026-12-01 08:00)` when the oldest copy that IIS kept already has it |
-| `MissingBinding` | `(removed 2026-12-10 14:15)`, or `(not in any of the 4 IIS configurations kept since 2026-12-01 08:00)` when it was never there |
-| `PoolMismatch` | `The pool has been 'PoolOther' since 2026-12-10 14:15 (before: 'Pool80').` |
-| `MissingSite` | `The site was removed at 2026-12-10 14:15 (it was there at 2026-12-05 10:30).` |
-| `UnexpectedSite` | `The site has been in IIS since 2026-12-10 14:15.` |
-| `PoolIdentity` | `The identity of the pool has been 'CONTOSO\svcother' since 2026-12-10 14:15 (before: 'CONTOSO\svcapp').` The account only, never a password. |
+| `UnknownBinding` | `(added about 2026-12-10 14:15)` after each binding, or `(there since at least 2026-12-01 08:00)` when the oldest copy that IIS kept already has it |
+| `MissingBinding` | `(removed about 2026-12-10 14:15)`, or `(not in any of the 4 IIS configurations kept since 2026-12-01 08:00)` when it was never there |
+| `PoolMismatch` | `The pool has been 'PoolOther' since about 2026-12-10 14:15 (before: 'Pool80').` |
+| `MissingSite` | `The site was removed about 2026-12-10 14:15 (it was there at 2026-12-05 10:30).` |
+| `UnexpectedSite` | `The site has been in IIS since about 2026-12-10 14:15.` |
+| `PoolIdentity` | `The identity of the pool has been 'CONTOSO\svcother' since about 2026-12-10 14:15 (before: 'CONTOSO\svcapp').` The account only, never a password. |
 
 - **`since at least`** means that the change is **older than the history**: IIS keeps a limited number of copies (`maxHistories`), so the date of an older change is lost. The cockpit then says since when the **row** has been reported, from the snapshots of the runs.
 - The dates are the **local time of the server**, written `yyyy-MM-dd HH:mm`.
 - Nothing is read on a server that has **no finding to date**: a farm with no difference reads nothing more than before. The history is read with the account of the run, read-only: only the sites, their bindings and application pools, and the identity of the pools are taken from the files, never a password.
-- When IIS history is **turned off**, or the server has **no copy**, no date is added and nothing is said: that is a state, not an error. When the history **could not be read**, the row says so.
+- When IIS history is **turned off**, or the server has **no copy**, no date is added and nothing is said: that is a state, not an error. When the history **could not be read**, the row says so. That includes a **single copy that cannot be read** (or a setting of the history that cannot be read): the dates of a history with a gap would claim more than is known, so none is given and the server has one `NotChecked` row that names the copy.
 - **Who** made the change is not said: that needs the IIS configuration audit log, which is turned off by default ([#187](https://github.com/luigilink/SPSWeather/issues/187)).
 - The certificate, the authentication, the URLs of the alternate access mappings and the loopback settings are **not dated**: the history file does not hold them.
 

@@ -564,6 +564,38 @@ Describe 'Get-SPSIisDriftStatus: the configuration history, read only for a find
         $script:twoSites = @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) }
     }
 
+    It 'reads nothing when every check but ConfigurationHistory is off, whether or not ConfigurationHistory is off too (<Name>)' -ForEach @(
+        @{ Name = 'ConfigurationHistory on'; Also = $false }
+        @{ Name = 'ConfigurationHistory off'; Also = $true }
+    ) {
+        $setting = Get-SPSWeatherIisDriftSetting -Config $null
+        $others = @($setting.Checks | Where-Object -FilterScript { $_ -ne 'ConfigurationHistory' })
+        $others.Count | Should -Be 12
+        $setting.Checks | Should -Contain 'ConfigurationHistory'
+        $setting.Disabled = $(if ($Also) { @($others) + @('ConfigurationHistory') } else { $others })
+        $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Setting $setting -Judge { param($Call) New-Row -Server 'WFE2' -Check 'PoolMismatch' }
+        $rows.Count | Should -Be 0
+        $global:IisStatusTest.FactCalls | Should -Be 0
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 0
+        $global:IisStatusTest.HistoryCalls.Count | Should -Be 0
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 0
+    }
+
+    It 'runs when one check besides ConfigurationHistory is still on (<Name>)' -ForEach @(
+        @{ Name = 'ConfigurationHistory on'; Also = $false }
+        @{ Name = 'ConfigurationHistory off'; Also = $true }
+    ) {
+        $setting = Get-SPSWeatherIisDriftSetting -Config $null
+        $others = @($setting.Checks | Where-Object -FilterScript { $_ -ne 'ConfigurationHistory' })
+        $off = @($others | Select-Object -Skip 1)
+        $off.Count | Should -Be 11
+        $setting.Disabled = $(if ($Also) { @($off) + @('ConfigurationHistory') } else { $off })
+        $null = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Setting $setting -Judge { param($Call) New-Row -Server 'WFE2' -Check 'Verified' }
+        $global:IisStatusTest.FactCalls | Should -Be 1
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 2
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 1
+    }
+
     It 'reads no history, judges once and gives the first judgement as it is when nothing differs' {
         $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge { param($Call) New-Row -Server 'WFE1' -Check 'Verified'; New-Row -Server 'WFE2' -Check 'Verified' }
         $global:IisStatusTest.HistoryCalls.Count | Should -Be 0

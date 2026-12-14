@@ -64,8 +64,10 @@
     if (-not $Servers) { $Servers = @($Server) }
     if ($null -eq $Setting) { $Setting = Get-SPSWeatherIisDriftSetting -Config $null }
 
-    # Nothing to read when every check is off
-    if (@($Setting.Disabled).Count -ge @($Setting.Checks).Count) { return @() }
+    # Nothing to read when every check is off. ConfigurationHistory gives no finding of its own, it only dates the others: it does not count.
+    $judging = @($Setting.Checks | Where-Object -FilterScript { "$_" -ine 'ConfigurationHistory' })
+    $judgingOff = @($Setting.Disabled | Where-Object -FilterScript { "$_" -ine 'ConfigurationHistory' })
+    if ($judgingOff.Count -ge $judging.Count) { return @() }
 
     $fact = $null
     try {

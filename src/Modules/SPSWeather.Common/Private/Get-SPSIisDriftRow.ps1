@@ -59,8 +59,11 @@
         has a history, the findings that are about something that changed in IIS (UnknownBinding, MissingBinding, PoolMismatch,
         MissingSite, UnexpectedSite and PoolIdentity) say when it changed. The dates come from the IIS configuration versions of the
         server (oldest first, the live configuration last) and are added to the Detail after the exceptions, never to another check and never
-        changing a row, its severity or its recommendation: a binding is dated in its note, the others at the end of the Detail. A state
-        that holds in every version is said to be there 'since at least' the oldest one. A finding that the history does not confirm
+        changing a row, its severity or its recommendation: a binding is dated in its note, the others at the end of the Detail. The
+        versions are copies that IIS makes some time after a change (it looks for one every 2 minutes by default) and the time of a copy is
+        the last write before it: a change is therefore dated 'about' that time (it happened then, or a few minutes before), never more
+        precisely, and the date of the previous copy is not an interval of it. A state that holds in every version is said to be there
+        'since at least' the oldest one. A finding that the history does not confirm
         (the state is not the one of the last version, or the site is in no version) gets no date. When the history of a server could not be
         read, one NotChecked row of the server says so.
 
@@ -779,6 +782,8 @@
 
     # When did it change: the findings about a value of IIS that is left after the exceptions are dated from the history of the server.
     # A version is the content of applicationHost.config as it was written at its Time; the last one is the live configuration
+    # The copy is made some time after the change (IIS looks for one every 2 minutes by default) and its Time is the last write before it, so
+    # the date of a change is said 'about'; the lower bounds ('at least', 'kept since') are true as written
     function Format-HistoryTime {
         param([System.DateTime]$Time)
         return $Time.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
@@ -822,7 +827,7 @@
                     $bindingText = $binding.Text
                     $since = Get-HoldsSince -Versions $versionList -Holds { param($version) $found = Get-HistorySite -Version $version -Name $siteName; return (($null -ne $found) -and (@($found.Bindings) -contains $bindingText)) }
                     if ($since -lt 0) { continue }
-                    $note = if ($since -eq 0) { "there since at least $oldest" } else { "added $(Format-HistoryTime -Time $versionList[$since].Time)" }
+                    $note = if ($since -eq 0) { "there since at least $oldest" } else { "added about $(Format-HistoryTime -Time $versionList[$since].Time)" }
                     $binding.Note = if ($binding.Note) { "$($binding.Note); $note" } else { $note }
                 }
             }
@@ -831,7 +836,7 @@
                     $bindingText = $binding.Text
                     $last = Get-LastHolding -Versions $versionList -Holds { param($version) $found = Get-HistorySite -Version $version -Name $siteName; return (($null -ne $found) -and (@($found.Bindings) -contains $bindingText)) }
                     if ($last -eq $lastIndex) { continue }
-                    $note = if ($last -lt 0) { "not in any of the $count IIS configurations kept since $oldest" } else { "removed $(Format-HistoryTime -Time $versionList[$last + 1].Time)" }
+                    $note = if ($last -lt 0) { "not in any of the $count IIS configurations kept since $oldest" } else { "removed about $(Format-HistoryTime -Time $versionList[$last + 1].Time)" }
                     $binding.Note = if ($binding.Note) { "$($binding.Note); $note" } else { $note }
                 }
             }
@@ -844,19 +849,19 @@
                 else {
                     $before = Get-HistorySite -Version $versionList[$since - 1] -Name $siteName
                     $beforeText = if ($null -ne $before) { " (before: '$($before.Pool)')" } else { '' }
-                    $Finding.Since = "The pool has been '$poolName' since $(Format-HistoryTime -Time $versionList[$since].Time)$beforeText."
+                    $Finding.Since = "The pool has been '$poolName' since about $(Format-HistoryTime -Time $versionList[$since].Time)$beforeText."
                 }
             }
             'MissingSite' {
                 if ($null -ne (Get-HistorySite -Version $versionList[$lastIndex] -Name $siteName)) { return }
                 $last = Get-LastHolding -Versions $versionList -Holds { param($version) return ($null -ne (Get-HistorySite -Version $version -Name $siteName)) }
                 if ($last -lt 0) { $Finding.Since = "The site is in none of the $count IIS configurations kept since $oldest." }
-                else { $Finding.Since = "The site was removed at $(Format-HistoryTime -Time $versionList[$last + 1].Time) (it was there at $(Format-HistoryTime -Time $versionList[$last].Time))." }
+                else { $Finding.Since = "The site was removed about $(Format-HistoryTime -Time $versionList[$last + 1].Time) (it was there at $(Format-HistoryTime -Time $versionList[$last].Time))." }
             }
             'UnexpectedSite' {
                 $since = Get-HoldsSince -Versions $versionList -Holds { param($version) return ($null -ne (Get-HistorySite -Version $version -Name $siteName)) }
                 if ($since -lt 0) { return }
-                $Finding.Since = if ($since -eq 0) { "The site has been in IIS since at least $oldest." } else { "The site has been in IIS since $(Format-HistoryTime -Time $versionList[$since].Time)." }
+                $Finding.Since = if ($since -eq 0) { "The site has been in IIS since at least $oldest." } else { "The site has been in IIS since about $(Format-HistoryTime -Time $versionList[$since].Time)." }
             }
             'PoolIdentity' {
                 $poolName = $Pool
@@ -875,7 +880,7 @@
                 else {
                     $before = Get-HistoryPool -Version $versionList[$since - 1] -Name $poolName
                     $beforeText = if ($null -ne $before) { " (before: '$($before.Text)')" } else { '' }
-                    $Finding.Since = "The identity of the pool has been '$($now.Text)' since $(Format-HistoryTime -Time $versionList[$since].Time)$beforeText."
+                    $Finding.Since = "The identity of the pool has been '$($now.Text)' since about $(Format-HistoryTime -Time $versionList[$since].Time)$beforeText."
                 }
             }
         }

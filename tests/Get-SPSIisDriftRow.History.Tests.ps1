@@ -15,53 +15,53 @@ BeforeDiscovery {
     # Suffix: what the date adds to the Detail of the finding without a history; $null when nothing is added. Unrelated: the history
     # knows other names than the ones of the finding
     $scenarios = @(
-        @{ Check = 'UnknownBinding'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = ' (added 2026-12-10 14:15)' }
+        @{ Check = 'UnknownBinding'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = ' (added about 2026-12-10 14:15)' }
         @{ Check = 'UnknownBinding'; Name = 'in every version'; States = @($true, $true, $true, $true); Unrelated = $false; Suffix = ' (there since at least 2026-12-01 08:00)' }
-        @{ Check = 'UnknownBinding'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = ' (added 2026-12-10 14:15)' }
-        @{ Check = 'UnknownBinding'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = ' (added 2026-12-12 09:45)' }
+        @{ Check = 'UnknownBinding'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = ' (added about 2026-12-10 14:15)' }
+        @{ Check = 'UnknownBinding'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = ' (added about 2026-12-12 09:45)' }
         @{ Check = 'UnknownBinding'; Name = 'one version, there'; States = @($true); Unrelated = $false; Suffix = ' (there since at least 2026-12-01 08:00)' }
         @{ Check = 'UnknownBinding'; Name = 'not in the last version'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = $null }
         @{ Check = 'UnknownBinding'; Name = 'in no version'; States = @($false, $false, $false, $false); Unrelated = $false; Suffix = $null }
         @{ Check = 'UnknownBinding'; Name = 'the site is in no version'; States = @($true, $true, $true, $true); Unrelated = $true; Suffix = $null }
 
-        @{ Check = 'MissingBinding'; Name = 'removed in the middle'; States = @($true, $true, $false, $false); Unrelated = $false; Suffix = ' (removed 2026-12-10 14:15)' }
-        @{ Check = 'MissingBinding'; Name = 'removed after the first version'; States = @($true, $false, $false, $false); Unrelated = $false; Suffix = ' (removed 2026-12-05 10:30)' }
-        @{ Check = 'MissingBinding'; Name = 'removed in the live configuration'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = ' (removed 2026-12-12 09:45)' }
-        @{ Check = 'MissingBinding'; Name = 'there, gone, back, gone'; States = @($true, $false, $true, $false); Unrelated = $false; Suffix = ' (removed 2026-12-12 09:45)' }
+        @{ Check = 'MissingBinding'; Name = 'removed in the middle'; States = @($true, $true, $false, $false); Unrelated = $false; Suffix = ' (removed about 2026-12-10 14:15)' }
+        @{ Check = 'MissingBinding'; Name = 'removed after the first version'; States = @($true, $false, $false, $false); Unrelated = $false; Suffix = ' (removed about 2026-12-05 10:30)' }
+        @{ Check = 'MissingBinding'; Name = 'removed in the live configuration'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = ' (removed about 2026-12-12 09:45)' }
+        @{ Check = 'MissingBinding'; Name = 'there, gone, back, gone'; States = @($true, $false, $true, $false); Unrelated = $false; Suffix = ' (removed about 2026-12-12 09:45)' }
         @{ Check = 'MissingBinding'; Name = 'never there'; States = @($false, $false, $false, $false); Unrelated = $false; Suffix = ' (not in any of the 4 IIS configurations kept since 2026-12-01 08:00)' }
         @{ Check = 'MissingBinding'; Name = 'never there, one version'; States = @($false); Unrelated = $false; Suffix = ' (not in any of the 1 IIS configurations kept since 2026-12-01 08:00)' }
         @{ Check = 'MissingBinding'; Name = 'in the last version'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = $null }
         @{ Check = 'MissingBinding'; Name = 'the site is in no version'; States = @($true, $true, $false, $false); Unrelated = $true; Suffix = $null }
 
-        @{ Check = 'PoolMismatch'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since 2026-12-10 14:15 (before: 'Pool80')." }
+        @{ Check = 'PoolMismatch'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since about 2026-12-10 14:15 (before: 'Pool80')." }
         @{ Check = 'PoolMismatch'; Name = 'in every version'; States = @($true, $true, $true, $true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since at least 2026-12-01 08:00." }
-        @{ Check = 'PoolMismatch'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since 2026-12-10 14:15 (before: 'Pool80')." }
-        @{ Check = 'PoolMismatch'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since 2026-12-12 09:45 (before: 'Pool80')." }
+        @{ Check = 'PoolMismatch'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since about 2026-12-10 14:15 (before: 'Pool80')." }
+        @{ Check = 'PoolMismatch'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since about 2026-12-12 09:45 (before: 'Pool80')." }
         @{ Check = 'PoolMismatch'; Name = 'one version, there'; States = @($true); Unrelated = $false; Suffix = ". The pool has been 'PoolOther' since at least 2026-12-01 08:00." }
         @{ Check = 'PoolMismatch'; Name = 'not in the last version'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = $null }
         @{ Check = 'PoolMismatch'; Name = 'in no version'; States = @($false, $false, $false, $false); Unrelated = $false; Suffix = $null }
         @{ Check = 'PoolMismatch'; Name = 'the site is in no version'; States = @($true, $true, $true, $true); Unrelated = $true; Suffix = $null }
 
-        @{ Check = 'MissingSite'; Name = 'removed in the middle'; States = @($true, $true, $false, $false); Unrelated = $false; Suffix = '. The site was removed at 2026-12-10 14:15 (it was there at 2026-12-05 10:30).' }
-        @{ Check = 'MissingSite'; Name = 'removed after the first version'; States = @($true, $false, $false, $false); Unrelated = $false; Suffix = '. The site was removed at 2026-12-05 10:30 (it was there at 2026-12-01 08:00).' }
-        @{ Check = 'MissingSite'; Name = 'removed in the live configuration'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = '. The site was removed at 2026-12-12 09:45 (it was there at 2026-12-10 14:15).' }
-        @{ Check = 'MissingSite'; Name = 'there, gone, back, gone'; States = @($true, $false, $true, $false); Unrelated = $false; Suffix = '. The site was removed at 2026-12-12 09:45 (it was there at 2026-12-10 14:15).' }
+        @{ Check = 'MissingSite'; Name = 'removed in the middle'; States = @($true, $true, $false, $false); Unrelated = $false; Suffix = '. The site was removed about 2026-12-10 14:15 (it was there at 2026-12-05 10:30).' }
+        @{ Check = 'MissingSite'; Name = 'removed after the first version'; States = @($true, $false, $false, $false); Unrelated = $false; Suffix = '. The site was removed about 2026-12-05 10:30 (it was there at 2026-12-01 08:00).' }
+        @{ Check = 'MissingSite'; Name = 'removed in the live configuration'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = '. The site was removed about 2026-12-12 09:45 (it was there at 2026-12-10 14:15).' }
+        @{ Check = 'MissingSite'; Name = 'there, gone, back, gone'; States = @($true, $false, $true, $false); Unrelated = $false; Suffix = '. The site was removed about 2026-12-12 09:45 (it was there at 2026-12-10 14:15).' }
         @{ Check = 'MissingSite'; Name = 'never there'; States = @($false, $false, $false, $false); Unrelated = $false; Suffix = '. The site is in none of the 4 IIS configurations kept since 2026-12-01 08:00.' }
         @{ Check = 'MissingSite'; Name = 'the name is in no version'; States = @($true, $true, $true, $true); Unrelated = $true; Suffix = '. The site is in none of the 4 IIS configurations kept since 2026-12-01 08:00.' }
         @{ Check = 'MissingSite'; Name = 'in the last version'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = $null }
 
-        @{ Check = 'UnexpectedSite'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = '. The site has been in IIS since 2026-12-10 14:15.' }
+        @{ Check = 'UnexpectedSite'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = '. The site has been in IIS since about 2026-12-10 14:15.' }
         @{ Check = 'UnexpectedSite'; Name = 'in every version'; States = @($true, $true, $true, $true); Unrelated = $false; Suffix = '. The site has been in IIS since at least 2026-12-01 08:00.' }
-        @{ Check = 'UnexpectedSite'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = '. The site has been in IIS since 2026-12-10 14:15.' }
-        @{ Check = 'UnexpectedSite'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = '. The site has been in IIS since 2026-12-12 09:45.' }
+        @{ Check = 'UnexpectedSite'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = '. The site has been in IIS since about 2026-12-10 14:15.' }
+        @{ Check = 'UnexpectedSite'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = '. The site has been in IIS since about 2026-12-12 09:45.' }
         @{ Check = 'UnexpectedSite'; Name = 'one version, there'; States = @($true); Unrelated = $false; Suffix = '. The site has been in IIS since at least 2026-12-01 08:00.' }
         @{ Check = 'UnexpectedSite'; Name = 'not in the last version'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = $null }
         @{ Check = 'UnexpectedSite'; Name = 'the name is in no version'; States = @($true, $true, $true, $true); Unrelated = $true; Suffix = $null }
 
-        @{ Check = 'PoolIdentity'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since 2026-12-10 14:15 (before: 'CONTOSO\svcapp')." }
+        @{ Check = 'PoolIdentity'; Name = 'changed in the middle'; States = @($false, $false, $true, $true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since about 2026-12-10 14:15 (before: 'CONTOSO\svcapp')." }
         @{ Check = 'PoolIdentity'; Name = 'in every version'; States = @($true, $true, $true, $true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since at least 2026-12-01 08:00." }
-        @{ Check = 'PoolIdentity'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since 2026-12-10 14:15 (before: 'CONTOSO\svcapp')." }
-        @{ Check = 'PoolIdentity'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since 2026-12-12 09:45 (before: 'CONTOSO\svcapp')." }
+        @{ Check = 'PoolIdentity'; Name = 'there, gone, back'; States = @($true, $false, $true, $true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since about 2026-12-10 14:15 (before: 'CONTOSO\svcapp')." }
+        @{ Check = 'PoolIdentity'; Name = 'only in the live configuration'; States = @($false, $false, $false, $true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since about 2026-12-12 09:45 (before: 'CONTOSO\svcapp')." }
         @{ Check = 'PoolIdentity'; Name = 'one version, there'; States = @($true); Unrelated = $false; Suffix = ". The identity of the pool has been 'CONTOSO\svcother' since at least 2026-12-01 08:00." }
         @{ Check = 'PoolIdentity'; Name = 'the last version has another identity than IIS now'; States = @($true, $true, $true, $false); Unrelated = $false; Suffix = $null }
         @{ Check = 'PoolIdentity'; Name = 'the site is in no version'; States = @($true, $true, $true, $true); Unrelated = $true; Suffix = $null }
@@ -76,6 +76,8 @@ BeforeAll {
     $script:sixChecks = @('UnknownBinding', 'MissingBinding', 'PoolMismatch', 'MissingSite', 'UnexpectedSite', 'PoolIdentity')
     # The states of the versions in which the thing that the check is about changed in the middle: it is in the last two, but for the checks about a thing that is missing
     $script:changed = @{ UnknownBinding = @($false, $false, $true, $true); MissingBinding = @($true, $true, $false, $false); PoolMismatch = @($false, $false, $true, $true); MissingSite = @($true, $true, $false, $false); UnexpectedSite = @($false, $false, $true, $true); PoolIdentity = @($false, $false, $true, $true) }
+    # The states of the versions in which the check is about something that is there (or missing) in every version: a lower bound
+    $script:lowerBound = @{ UnknownBinding = @($true, $true, $true, $true); MissingBinding = @($false, $false, $false, $false); PoolMismatch = @($true, $true, $true, $true); MissingSite = @($false, $false, $false, $false); UnexpectedSite = @($true, $true, $true, $true); PoolIdentity = @($true, $true, $true, $true) }
     $script:columns = @('Farm', 'Server', 'Check', 'Site', 'Detail', 'Recommendation', 'IsInfo')
     # What the finding of each check says before the history is read
     $script:leads = @{
@@ -273,6 +275,18 @@ Describe 'the date of a change, from the history of the IIS configuration' {
         ConvertTo-Text -Rows $empty | Should -BeExactly (ConvertTo-Text -Rows $without)
     }
 
+    It 'says about for the date of a change, and not for a lower bound (<Check>)' -ForEach $dated {
+        $lead = $script:leads[$Check]
+        $changed = Get-CheckRow -Rows (Get-CaseRows -Check $Check -History (New-History -Versions (New-CaseVersions -Check $Check -States $script:changed[$Check]))) -Check $Check
+        $bound = Get-CheckRow -Rows (Get-CaseRows -Check $Check -History (New-History -Versions (New-CaseVersions -Check $Check -States $script:lowerBound[$Check]))) -Check $Check
+        $changed[0].Detail | Should -BeLike "$lead*"
+        $bound[0].Detail | Should -BeLike "$lead*"
+        $changed[0].Detail.Substring($lead.Length) | Should -Match '\babout 20\d\d-\d\d-\d\d \d\d:\d\d'
+        $bound[0].Detail.Length | Should -BeGreaterThan $lead.Length
+        $bound[0].Detail.Substring($lead.Length) | Should -Match '20\d\d-\d\d-\d\d \d\d:\d\d'
+        $bound[0].Detail.Substring($lead.Length) | Should -Not -Match 'about'
+    }
+
     It 'changes nothing of the row but its Detail (<Check>)' -ForEach $dated {
         $versions = New-CaseVersions -Check $Check -States $script:changed[$Check]
         $without = Get-CheckRow -Rows (Get-CaseRows -Check $Check -WithHistory $false) -Check $Check
@@ -323,7 +337,7 @@ Describe 'the dates: what is compared, and how it is written' {
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[3]) -Sites @((New-HSite -Pool 'pooLOTHER')))
         )
         $rows = Get-CaseRows -Check 'PoolMismatch' -History (New-History -Versions $versions)
-        (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -BeExactly "$($script:leads['PoolMismatch']). The pool has been 'PoolOther' since 2026-12-10 14:15 (before: 'PoolB')."
+        (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -BeExactly "$($script:leads['PoolMismatch']). The pool has been 'PoolOther' since about 2026-12-10 14:15 (before: 'PoolB')."
     }
 
     It 'says no previous pool when the site was not there before it' {
@@ -333,7 +347,7 @@ Describe 'the dates: what is compared, and how it is written' {
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[2]) -Sites @((New-HSite -Pool 'PoolOther')))
         )
         $rows = Get-CaseRows -Check 'PoolMismatch' -History (New-History -Versions $versions)
-        (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -BeExactly "$($script:leads['PoolMismatch']). The pool has been 'PoolOther' since 2026-12-05 10:30."
+        (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -BeExactly "$($script:leads['PoolMismatch']). The pool has been 'PoolOther' since about 2026-12-05 10:30."
     }
 
     It 'shows the identity that was before the change, the type when there is no user' {
@@ -343,13 +357,13 @@ Describe 'the dates: what is compared, and how it is written' {
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[2]) -Sites @((New-HSite)) -Pools @((New-HPool -User 'contoso\SVCOTHER')))
         )
         $rows = Get-CaseRows -Check 'PoolIdentity' -History (New-History -Versions $versions)
-        (Get-CheckRow -Rows $rows -Check 'PoolIdentity')[0].Detail | Should -BeExactly "$($script:leads['PoolIdentity']). The identity of the pool has been 'contoso\SVCOTHER' since 2026-12-10 14:15 (before: 'CONTOSO\svcapp')."
+        (Get-CheckRow -Rows $rows -Check 'PoolIdentity')[0].Detail | Should -BeExactly "$($script:leads['PoolIdentity']). The identity of the pool has been 'contoso\SVCOTHER' since about 2026-12-10 14:15 (before: 'CONTOSO\svcapp')."
         $first = @(
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[0]) -Sites @((New-HSite)) -Pools @((New-HPool -IdentityType 'NetworkService' -User '')))
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[1]) -Sites @((New-HSite)) -Pools @((New-HPool -User 'CONTOSO\svcother')))
         )
         $rows = Get-CaseRows -Check 'PoolIdentity' -History (New-History -Versions $first)
-        (Get-CheckRow -Rows $rows -Check 'PoolIdentity')[0].Detail | Should -BeExactly "$($script:leads['PoolIdentity']). The identity of the pool has been 'CONTOSO\svcother' since 2026-12-05 10:30 (before: 'NetworkService')."
+        (Get-CheckRow -Rows $rows -Check 'PoolIdentity')[0].Detail | Should -BeExactly "$($script:leads['PoolIdentity']). The identity of the pool has been 'CONTOSO\svcother' since about 2026-12-05 10:30 (before: 'NetworkService')."
     }
 
     It 'compares the identity by type and user, whatever the case, and says nothing when the pool is not in the versions' {
@@ -376,7 +390,7 @@ Describe 'the dates: what is compared, and how it is written' {
         )
         $rows = Get-CaseRows -Check 'PoolIdentity' -History (New-History -Versions $versions)
         $detail = (Get-CheckRow -Rows $rows -Check 'PoolIdentity')[0].Detail
-        $detail | Should -Match 'since 2026-12-05 10:30 \(before: ''CONTOSO\\svcapp''\)\.$'
+        $detail | Should -Match 'since about 2026-12-05 10:30 \(before: ''CONTOSO\\svcapp''\)\.$'
         ConvertTo-Text -Rows $rows | Should -Not -Match 'S3cr3t'
         $detail | Should -Not -Match 'password|pwd'
     }
@@ -399,7 +413,7 @@ Describe 'the dates: what is compared, and how it is written' {
         $detail = (Get-CheckRow -Rows $rows -Check 'PoolIdentity')[0].Detail
         if ($Dated) {
             $shown = $(if ($HistoryUser) { $HistoryUser } else { $HistoryType })
-            $detail | Should -Match "The identity of the pool has been '$([regex]::Escape($shown))' since 2026-12-05 10:30 \(before: 'CONTOSO\\svcapp'\)\.$"
+            $detail | Should -Match "The identity of the pool has been '$([regex]::Escape($shown))' since about 2026-12-05 10:30 \(before: 'CONTOSO\\svcapp'\)\.$"
         }
         else { $detail | Should -Not -Match '20\d\d-\d\d-\d\d' }
     }
@@ -416,7 +430,7 @@ Describe 'the dates: what is compared, and how it is written' {
         $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites $sites -Extra @{ History = (New-History -Versions $versions) }))
         $found = Get-CheckRow -Rows $rows -Check 'UnknownBinding'
         @($found).Count | Should -Be 1
-        $found[0].Detail | Should -BeExactly 'In IIS, not known to SharePoint: http *:8080:probe.contoso.com (added 2026-12-10 14:15); http *:8090:warm.contoso.com (there since at least 2026-12-01 08:00); http *:8100:new.contoso.com'
+        $found[0].Detail | Should -BeExactly 'In IIS, not known to SharePoint: http *:8080:probe.contoso.com (added about 2026-12-10 14:15); http *:8090:warm.contoso.com (there since at least 2026-12-01 08:00); http *:8100:new.contoso.com'
     }
 
     It 'dates each binding of MissingBinding on its own' {
@@ -429,7 +443,7 @@ Describe 'the dates: what is compared, and how it is written' {
         $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Extra @{ History = (New-History -Versions $versions) }))
         $found = Get-CheckRow -Rows $rows -Check 'MissingBinding'
         @($found).Count | Should -Be 1
-        $found[0].Detail | Should -BeExactly 'Expected by SharePoint, missing in IIS: http *:8081:app.contoso.com (removed 2026-12-10 14:15); http *:8082:old.contoso.com (removed 2026-12-05 10:30); http *:8083:never.contoso.com (not in any of the 3 IIS configurations kept since 2026-12-01 08:00)'
+        $found[0].Detail | Should -BeExactly 'Expected by SharePoint, missing in IIS: http *:8081:app.contoso.com (removed about 2026-12-10 14:15); http *:8082:old.contoso.com (removed about 2026-12-05 10:30); http *:8083:never.contoso.com (not in any of the 3 IIS configurations kept since 2026-12-01 08:00)'
     }
 
     It 'compares a binding as IIS and the facts write it, whatever the address and the case (<Text>)' -ForEach @(
@@ -443,7 +457,7 @@ Describe 'the dates: what is compared, and how it is written' {
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[1]) -Sites @((New-HSite -Bindings @('http :80:portal.contoso.com', $Text))))
         )
         $rows = Get-CaseRows -Check 'UnknownBinding' -History (New-History -Versions $versions)
-        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added 2026-12-05 10:30)"
+        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added about 2026-12-05 10:30)"
     }
 
     It 'does not take another binding for the one of the finding (<Text>)' -ForEach @(
@@ -466,13 +480,13 @@ Describe 'the dates: what is compared, and how it is written' {
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[1]) -Sites @((New-HSite -Name 'sharepoint - 80' -Bindings @('http :80:portal.contoso.com', 'http :8080:probe.contoso.com'))))
         )
         $rows = Get-CaseRows -Check 'UnknownBinding' -History (New-History -Versions $versions)
-        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added 2026-12-05 10:30)"
+        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added about 2026-12-05 10:30)"
         $gone = @(
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[0]) -Sites @((New-HSite -Name 'SHAREPOINT - 80')))
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[1]) -Sites @())
         )
         $rows = Get-CaseRows -Check 'MissingSite' -History (New-History -Versions $gone)
-        (Get-CheckRow -Rows $rows -Check 'MissingSite')[0].Detail | Should -BeExactly "$($script:leads['MissingSite']). The site was removed at 2026-12-05 10:30 (it was there at 2026-12-01 08:00)."
+        (Get-CheckRow -Rows $rows -Check 'MissingSite')[0].Detail | Should -BeExactly "$($script:leads['MissingSite']). The site was removed about 2026-12-05 10:30 (it was there at 2026-12-01 08:00)."
     }
 
     It 'takes a time that is a text as well as a date (<Text>)' -ForEach @(
@@ -485,13 +499,13 @@ Describe 'the dates: what is compared, and how it is written' {
             (New-HVersion -Time $Text -Sites @((New-HSite -Bindings @('http :80:portal.contoso.com', 'http :8080:probe.contoso.com'))))
         )
         $rows = Get-CaseRows -Check 'UnknownBinding' -History (New-History -Versions $versions)
-        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added 2026-12-10 14:15)"
+        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added about 2026-12-10 14:15)"
     }
 
     It 'dates every check from a history whose times are text (<Check>)' -ForEach @(
-        @{ Check = 'UnknownBinding'; Suffix = ' (added 2026-12-10 14:15)' }
-        @{ Check = 'PoolMismatch'; Suffix = ". The pool has been 'PoolOther' since 2026-12-10 14:15 (before: 'Pool80')." }
-        @{ Check = 'MissingSite'; Suffix = '. The site was removed at 2026-12-10 14:15 (it was there at 2026-12-05 10:30).' }
+        @{ Check = 'UnknownBinding'; Suffix = ' (added about 2026-12-10 14:15)' }
+        @{ Check = 'PoolMismatch'; Suffix = ". The pool has been 'PoolOther' since about 2026-12-10 14:15 (before: 'Pool80')." }
+        @{ Check = 'MissingSite'; Suffix = '. The site was removed about 2026-12-10 14:15 (it was there at 2026-12-05 10:30).' }
     ) {
         $states = $(if ($Check -eq 'MissingSite') { @($true, $true, $false, $false) } else { @($false, $false, $true, $true) })
         $versions = New-CaseVersions -Check $Check -States $states -AsText $true
@@ -518,10 +532,10 @@ Describe 'the dates: what is compared, and how it is written' {
             [System.Globalization.CultureInfo]::CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
             $versions = New-CaseVersions -Check 'UnknownBinding' -States @($false, $false, $true, $true)
             $rows = Get-CaseRows -Check 'UnknownBinding' -History (New-History -Versions $versions)
-            (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added 2026-12-10 14:15)"
+            (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly "$($script:leads['UnknownBinding']) (added about 2026-12-10 14:15)"
             $removed = New-CaseVersions -Check 'MissingSite' -States @($true, $true, $false, $false) -AsText $true
             $rows = Get-CaseRows -Check 'MissingSite' -History (New-History -Versions $removed)
-            (Get-CheckRow -Rows $rows -Check 'MissingSite')[0].Detail | Should -BeExactly "$($script:leads['MissingSite']). The site was removed at 2026-12-10 14:15 (it was there at 2026-12-05 10:30)."
+            (Get-CheckRow -Rows $rows -Check 'MissingSite')[0].Detail | Should -BeExactly "$($script:leads['MissingSite']). The site was removed about 2026-12-10 14:15 (it was there at 2026-12-05 10:30)."
         }
         finally { [System.Globalization.CultureInfo]::CurrentCulture = $previous }
     }
@@ -560,9 +574,9 @@ Describe 'the dates, the exceptions and the findings that are not about a change
         $rows = Get-Rows -Want @($want) -Servers $servers -Setting (Get-Excepting -Exception @{ Check = 'UnknownBinding'; Binding = '*:8080:probe.contoso.com' })
         $found = Get-CheckRow -Rows $rows -Check 'UnknownBinding'
         @($found).Count | Should -Be 1
-        $found[0].Detail | Should -BeExactly 'In IIS, not known to SharePoint: http *:8090:warm.contoso.com (added 2026-12-10 14:15)'
+        $found[0].Detail | Should -BeExactly 'In IIS, not known to SharePoint: http *:8090:warm.contoso.com (added about 2026-12-10 14:15)'
         $rows = Get-Rows -Want @($want) -Servers $servers -Setting (Get-Excepting -Exception @{ Check = 'UnknownBinding'; Binding = '*:8090:warm.contoso.com' })
-        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly 'In IIS, not known to SharePoint: http *:8080:probe.contoso.com (added 2026-12-05 10:30)'
+        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -BeExactly 'In IIS, not known to SharePoint: http *:8080:probe.contoso.com (added about 2026-12-05 10:30)'
     }
 
     It 'dates the finding that an exception does not reach (another site, another server, another check)' {
@@ -573,7 +587,7 @@ Describe 'the dates, the exceptions and the findings that are not about a change
                 @{ Check = 'UnexpectedSite'; Site = 'SharePoint - 80' }
             )) {
             $rows = Get-CaseRows -Check 'PoolMismatch' -History $history -Setting (Get-Excepting -Exception $exception)
-            (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -Match 'since 2026-12-10 14:15 \(before: ''Pool80''\)\.$'
+            (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -Match 'since about 2026-12-10 14:15 \(before: ''Pool80''\)\.$'
         }
     }
 
@@ -587,7 +601,7 @@ Describe 'the dates, the exceptions and the findings that are not about a change
         $rows = Get-CaseRows -Check 'PoolMismatch' -History $history -Setting (Get-Excepting -Exception $Exception)
         $found = Get-CheckRow -Rows $rows -Check 'PoolMismatch'
         @($found).Count | Should -Be 1
-        if ($Dated) { $found[0].Detail | Should -Match 'since 2026-12-10' }
+        if ($Dated) { $found[0].Detail | Should -Match 'since about 2026-12-10' }
         else { $found[0].Detail | Should -BeExactly $script:leads['PoolMismatch'] }
     }
 
@@ -667,8 +681,8 @@ Describe 'the dates, the exceptions and the findings that are not about a change
         $rows = Get-Rows -Want @((New-Want)) -Servers $servers
         $found = Get-CheckRow -Rows $rows -Check 'PoolMismatch'
         @($found).Count | Should -Be 4
-        ($found | Where-Object -FilterScript { $_.Server -eq 'SRVWFE1' }).Detail | Should -Match 'since 2026-12-10 14:15 \(before: ''Pool80''\)\.$'
-        ($found | Where-Object -FilterScript { $_.Server -eq 'SRVWFE2' }).Detail | Should -Match 'since 2026-12-12 09:45 \(before: ''Pool80''\)\.$'
+        ($found | Where-Object -FilterScript { $_.Server -eq 'SRVWFE1' }).Detail | Should -Match 'since about 2026-12-10 14:15 \(before: ''Pool80''\)\.$'
+        ($found | Where-Object -FilterScript { $_.Server -eq 'SRVWFE2' }).Detail | Should -Match 'since about 2026-12-12 09:45 \(before: ''Pool80''\)\.$'
         ($found | Where-Object -FilterScript { $_.Server -eq 'SRVWFE3' }).Detail | Should -BeExactly $script:leads['PoolMismatch']
         ($found | Where-Object -FilterScript { $_.Server -eq 'SRVWFE4' }).Detail | Should -BeExactly $script:leads['PoolMismatch']
     }
@@ -693,8 +707,8 @@ Describe 'the dates, the exceptions and the findings that are not about a change
             (New-HVersion -Time (ConvertTo-Time -Text $script:stamps[2]) -Sites @((New-HSite -Pool 'PoolOther' -Bindings @('http :80:portal.contoso.com', 'http :8080:probe.contoso.com'))))
         )
         $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($site) -Extra @{ History = (New-History -Versions $versions) }))
-        (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -Match "since 2026-12-05 10:30 \(before: 'Pool80'\)\.$"
-        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -Match '\(added 2026-12-10 14:15\)$'
+        (Get-CheckRow -Rows $rows -Check 'PoolMismatch')[0].Detail | Should -Match "since about 2026-12-05 10:30 \(before: 'Pool80'\)\.$"
+        (Get-CheckRow -Rows $rows -Check 'UnknownBinding')[0].Detail | Should -Match '\(added about 2026-12-10 14:15\)$'
         @($rows | Where-Object -FilterScript { $_.Check -ne 'Verified' }).Count | Should -Be 2
     }
 }
@@ -724,6 +738,15 @@ Describe 'the history that could not be read' {
         $found[0].Recommendation | Should -Match 'not a finding about IIS'
         $found[0].Recommendation | Should -Match 'inetpub\\history'
         @($found[0].PSObject.Properties.Name) | Should -Be $script:columns
+    }
+
+    It 'shows the copy that could not be read when the reason names it' {
+        $reason = 'CFGHISTORY_0000000012: the copy could not be read (Access is denied)'
+        $found = Get-NotChecked -Rows (Get-UnreadRows -Unread @((New-Unread -Component 'ConfigurationHistory' -Reason $reason)))
+        @($found).Count | Should -Be 1
+        $found[0].Site | Should -BeExactly ''
+        $found[0].Detail | Should -BeExactly "Could not be read: the IIS configuration history ($reason): the dates of the changes were not added for this server."
+        $found[0].Detail | Should -Match 'CFGHISTORY_0000000012'
     }
 
     It 'leaves the reason out when there is none (<Name>)' -ForEach @(
