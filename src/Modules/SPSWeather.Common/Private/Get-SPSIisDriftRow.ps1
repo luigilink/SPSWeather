@@ -18,15 +18,23 @@
         AmbiguousBinding (failure): two started sites of a server have the same address, port and host header. Warning: a site that
         SharePoint does not manage answers any host header on a port that a SharePoint site uses with one.
         ServerDifference (warning): a binding has another certificate on a server than on the others.
-        PoolIdentity (warning): the pool of the site runs as another account than the one SharePoint holds for the web application.
+        PoolIdentity (warning): the pool of the site runs as another account than the one SharePoint holds for the web application. The
+        accounts are compared by SID, never by their names; a pool that is not a specific user (Network Service, the pool identity) is not
+        the domain account that SharePoint holds.
         AuthenticationMismatch (warning; failure when SharePoint needs Windows authentication and IIS has it off): the authentication of
         the IIS site is not the one of the zone in SharePoint (Windows, anonymous, Basic, the Windows providers). A claims zone has
         anonymous authentication on in IIS: that is how SharePoint configures it, and never a finding.
-        CertificateCoverage (warning; failure when the certificate of a binding is not in the store of the server): the certificate of an
-        https binding does not cover the host name that the binding serves (subject alternative names, wildcards of one label included).
+        CertificateCoverage (warning; failure when the certificate of a binding is not in the store of the server, an empty store being
+        My): the certificate of an https binding does not cover the host name that the binding serves (subject alternative names,
+        wildcards of one label included). A binding with no host header serves the https URLs of its port that no other binding of the
+        site serves by name.
         UrlNotBound (warning): a URL of the alternate access mappings of the zone is not served by any binding of the site.
         LoopbackCheck (warning, one row for the server, with no site): a host name of the farm that resolves to the server is in neither
         BackConnectionHostNames nor covered by DisableLoopbackCheck = 1.
+        NotChecked (warning, information): what a collector could not read (the Unread entries of the expected site, of the site in IIS
+        and of the server) is never silent: for each site (or, for the loopback, each server) one row says which checks were not done.
+        It is about the read, not about IIS: it can be neither turned off nor excepted (only the components of a check that is turned off
+        are left out), and a site that has one gets no Verified row.
 
         A site that is fine is not silent: a Verified row (information, no recommendation, so it counts as healthy and never as an alert)
         says what was judged and found fine for each site that a server read should host and that is in its IIS. It says only what an
@@ -56,15 +64,16 @@
         .PARAMETER Expected
         What SharePoint expects, one entry for each site: Name, Kind (WebApplication or CentralAdministration), Pool and Bindings (the
         protocol, the address, the port and the host header of each). Optional, a property that is missing or $null was not read and
-        nothing is judged or verified for it: PoolAccount (the account of the pool, no password), Authentication (Windows, Anonymous,
-        Basic, Claims and NtlmOnly) and Urls (the URLs of the alternate access mappings of the zone).
+        nothing is judged or verified for it: PoolAccount (the account of the pool, no password) and PoolAccountSid, Authentication
+        (Windows, Anonymous, Basic, Claims and NtlmOnly), Urls (the URLs of the alternate access mappings of the zone) and Unread (what
+        could not be read: Component and Reason of each).
 
         .PARAMETER Server
         The servers: Name, Read, WebApplicationOnline, CentralAdministrationOnline and Sites (Name, Id, State, Pool and Bindings, with
-        the thumbprint and the store of the certificate of a secure binding). Optional, as above: on each site PoolIdentity (Type and
-        User) and Authentication (Anonymous, Windows, Basic and Providers); on the server Certificates (Thumbprint, Store, Found,
-        Subject and Names of the certificates of the bindings) and Loopback (DisableLoopbackCheck, BackConnectionHostNames and Hosts, each
-        with Name and ResolvesToServer).
+        the thumbprint and the store of the certificate of a secure binding). Optional, as above: on each site PoolIdentity (Type, User and
+        Sid), Authentication (Anonymous, Windows, Basic and Providers, an empty list being read and empty) and Unread; on the server
+        Certificates (Thumbprint, Store, Found, Subject and Names of the certificates of the bindings, an empty store being My),
+        Loopback (DisableLoopbackCheck, BackConnectionHostNames and Hosts, each with Name and ResolvesToServer) and Unread.
 
         .EXAMPLE
         Get-SPSIisDriftRow -Farm 'CONTENT' -Setting $iisDriftSetting -Expected $expected -Server $servers
@@ -120,7 +129,7 @@
             Port       = $port
             HostHeader = $parts.Groups['host'].Value
             Thumbprint = "$(Get-Fact -Object $Binding -Name 'Thumbprint')".Trim().ToUpperInvariant()
-            Store      = "$(Get-Fact -Object $Binding -Name 'Store')".Trim()
+            Store      = $(if ("$(Get-Fact -Object $Binding -Name 'Store')".Trim().Length -gt 0) { "$(Get-Fact -Object $Binding -Name 'Store')".Trim() } else { 'My' })
             Note       = ''
         }
     }
@@ -146,37 +155,6 @@
         if ($null -eq $value) { return $null }
         return [bool]$value
     }
-    function Get-AccountPart {
-        param([string]$Account)
-        $text = "$Account".Trim()
-        $user = $text
-        $domain = ''
-        $isUpn = $false
-        $slash = $text.IndexOf('\')
-        if ($slash -ge 0) {
-            $domain = $text.Substring(0, $slash)
-            $user = $text.Substring($slash + 1)
-        }
-        else {
-            $at = $text.LastIndexOf('@')
-            if ($at -gt 0) {
-                $user = $text.Substring(0, $at)
-                $domain = $text.Substring($at + 1)
-                $isUpn = $true
-            }
-        }
-        [PSCustomObject]@{ User = $user; Domain = $domain; IsUpn = $isUpn }
-    }
-    # DOMAIN\user is user@domain.fqdn (the NetBIOS domain is the first label of the suffix), and an account with no domain has any
-    function Test-SameAccount {
-        param($Left, $Right)
-        $a = Get-AccountPart -Account $Left
-        $b = Get-AccountPart -Account $Right
-        if ($a.User -ine $b.User) { return $false }
-        if ($a.Domain.Length -eq 0 -or $b.Domain.Length -eq 0) { return $true }
-        if ($a.IsUpn -and $b.IsUpn) { return ($a.Domain -ieq $b.Domain) }
-        return (($a.Domain -split '\.')[0] -ieq ($b.Domain -split '\.')[0])
-    }
     function Get-BuiltinAccount {
         param([string]$Type)
         switch ($Type.ToLowerInvariant()) {
@@ -185,6 +163,28 @@
             'localsystem' { return 'NT AUTHORITY\SYSTEM' }
             default { return '' }
         }
+    }
+    function Get-BuiltinSid {
+        param([string]$Type)
+        switch ($Type.ToLowerInvariant()) {
+            'networkservice' { return 'S-1-5-20' }
+            'localservice' { return 'S-1-5-19' }
+            'localsystem' { return 'S-1-5-18' }
+            default { return '' }
+        }
+    }
+    # What a collector could not read: the component and, when it says, why. Never an error, whatever the fact is
+    function Get-UnreadList {
+        param($Object)
+        $list = New-Object -TypeName System.Collections.ArrayList
+        foreach ($entry in @(Get-Fact -Object $Object -Name 'Unread')) {
+            if ($null -eq $entry) { continue }
+            $component = if ($entry -is [System.String]) { $entry.Trim() } else { "$(Get-Fact -Object $entry -Name 'Component')".Trim() }
+            if ($component.Length -eq 0) { continue }
+            $reason = if ($entry -is [System.String]) { '' } else { "$(Get-Fact -Object $entry -Name 'Reason')".Trim() }
+            [void]$list.Add([PSCustomObject]@{ Component = $component; Reason = $reason })
+        }
+        return , $list
     }
     function Get-UrlFact {
         param($Url)
@@ -228,6 +228,8 @@
                 Pool     = "$(Get-Fact -Object $item -Name 'Pool')".Trim()
                 Bindings = (Get-BindingList -Binding (Get-Fact -Object $item -Name 'Bindings'))
                 PoolAccount    = "$(Get-Fact -Object $item -Name 'PoolAccount')".Trim()
+                PoolAccountSid = "$(Get-Fact -Object $item -Name 'PoolAccountSid')".Trim()
+                Unread         = (Get-UnreadList -Object $item)
                 Authentication = (Get-Fact -Object $item -Name 'Authentication')
                 Urls     = @(@(Get-Fact -Object $item -Name 'Urls') | ForEach-Object -Process { Get-UrlFact -Url $_ } | Where-Object -FilterScript { $null -ne $_ } | Group-Object -Property Url | ForEach-Object -Process { $_.Group[0] })
             })
@@ -249,6 +251,7 @@
                     Pool     = "$(Get-Fact -Object $site -Name 'Pool')".Trim()
                     Bindings = (Get-BindingList -Binding (Get-Fact -Object $site -Name 'Bindings'))
                     PoolIdentity   = (Get-Fact -Object $site -Name 'PoolIdentity')
+                    Unread         = (Get-UnreadList -Object $site)
                     Authentication = (Get-Fact -Object $site -Name 'Authentication')
                 })
         }
@@ -260,7 +263,7 @@
             $certificates = @(foreach ($certificate in @($certificateFact)) {
                     [PSCustomObject]@{
                         Thumbprint = "$(Get-Fact -Object $certificate -Name 'Thumbprint')".Trim().ToUpperInvariant()
-                        Store      = "$(Get-Fact -Object $certificate -Name 'Store')".Trim()
+                        Store      = $(if ("$(Get-Fact -Object $certificate -Name 'Store')".Trim().Length -gt 0) { "$(Get-Fact -Object $certificate -Name 'Store')".Trim() } else { 'My' })
                         Found      = (Get-Flag -Object $certificate -Name 'Found')
                         Subject    = "$(Get-Fact -Object $certificate -Name 'Subject')".Trim()
                         Names      = @(@(Get-Fact -Object $certificate -Name 'Names') | ForEach-Object -Process { "$_".Trim() } | Where-Object -FilterScript { $_.Length -gt 0 })
@@ -289,6 +292,7 @@
                 Administration = [bool](Get-Fact -Object $item -Name 'CentralAdministrationOnline')
                 Sites         = @($sites)
                 Certificates  = $certificates
+                Unread        = (Get-UnreadList -Object $item)
                 Loopback      = $loopback
             })
     }
@@ -299,6 +303,35 @@
         param([string]$Check, [string]$Severity, [string]$ServerName, [string]$Site, [string]$Lead, $Binding = $null, [string]$Subject = '')
         if ($disabled -contains $Check) { return }
         [void]$findings.Add([PSCustomObject]@{ Check = $Check; Severity = $Severity; Server = $ServerName; Site = $Site; Lead = $Lead; Binding = $Binding; HasBinding = ($null -ne $Binding); Subject = $Subject })
+    }
+    # What could not be read is never silent: one NotChecked row for each site (or server) says which checks were not done. It is
+    # about the read, not about IIS, so it can be neither turned off nor excepted; only the components of a check that is turned off are left out
+    $unreadChecks = @{
+        'PoolAccount'             = @('PoolIdentity', 'the account of the pool in SharePoint')
+        'PoolAccountSid'          = @('PoolIdentity', 'the SID of the account of the pool in SharePoint')
+        'PoolIdentity'            = @('PoolIdentity', 'the identity of the pool in IIS')
+        'PoolIdentitySid'         = @('PoolIdentity', 'the SID of the identity of the pool in IIS')
+        'Authentication'          = @('AuthenticationMismatch', 'the authentication')
+        'AuthenticationProviders' = @('AuthenticationMismatch', 'the Windows providers of the authentication')
+        'Urls'                    = @('UrlNotBound', 'the URLs of the alternate access mappings')
+        'Certificates'            = @('CertificateCoverage', 'the certificates of the bindings')
+        'Loopback'                = @('LoopbackCheck', 'the loopback settings')
+    }
+    function Add-NotChecked {
+        param([string]$ServerName, [string]$Site, $Unread, [string]$Scope)
+        $what = New-Object -TypeName System.Collections.ArrayList
+        $checks = New-Object -TypeName System.Collections.ArrayList
+        foreach ($entry in @($Unread)) {
+            $known = $unreadChecks["$($entry.Component)"]
+            if ($null -eq $known -or $disabled -contains $known[0]) { continue }
+            $text = if ($entry.Reason.Length -gt 0) { "$($known[1]) ($($entry.Reason))" } else { $known[1] }
+            if ($what -contains $text) { continue }
+            [void]$what.Add($text)
+            if ($checks -notcontains $known[0]) { [void]$checks.Add($known[0]) }
+        }
+        if ($what.Count -eq 0) { return }
+        $done = if ($checks.Count -eq 1) { "the check $($checks[0]) was" } else { "the checks $(@($checks)[0..($checks.Count - 2)] -join ', ') and $($checks[$checks.Count - 1]) were" }
+        [void]$findings.Add([PSCustomObject]@{ Check = 'NotChecked'; Severity = 'warn'; Server = $ServerName; Site = $Site; Lead = "Could not be read: $(@($what) -join ', '): $done not done for this $Scope."; Binding = $null; HasBinding = $false; Subject = '' })
     }
     function Copy-Binding {
         param($Binding, [string]$Note = '')
@@ -339,25 +372,36 @@
             $label = $srv.Name.Trim().ToLowerInvariant() + '|' + $site.Name.Trim().ToLowerInvariant()
             if (-not $statements.ContainsKey($label)) { $statements[$label] = New-Object -TypeName System.Collections.ArrayList }
 
-            # The account of the pool: SharePoint holds it for the web application, IIS gets it from there
-            if ($disabled -notcontains 'PoolIdentity' -and $want.PoolAccount.Length -gt 0 -and $null -ne $site.PoolIdentity) {
+            # The account of the pool: SharePoint holds it for the web application, IIS gets it from there. Two accounts are the same
+            # when they have the same SID, never because their names look alike (a local svcapp is not CONTOSO\svcapp, and a UPN suffix
+            # can be any name). A pool that is not a specific user (Network Service, the pool identity...) cannot be the domain account
+            if ($disabled -notcontains 'PoolIdentity' -and $null -ne $site.PoolIdentity) {
                 $identityType = "$(Get-Fact -Object $site.PoolIdentity -Name 'Type')".Trim()
                 $identityUser = "$(Get-Fact -Object $site.PoolIdentity -Name 'User')".Trim()
+                $identitySid = "$(Get-Fact -Object $site.PoolIdentity -Name 'Sid')".Trim()
                 $judged = $false
                 $same = $false
                 $runsAs = ''
+                $wantName = $want.PoolAccount
                 if ($identityType.Length -gt 0 -and $identityType -ine 'SpecificUser') {
-                    $judged = $true
-                    $runsAs = $identityType
-                    $builtin = Get-BuiltinAccount -Type $identityType
-                    $same = ($builtin.Length -gt 0 -and (Test-SameAccount -Left $builtin -Right $want.PoolAccount))
+                    if ($want.PoolAccount.Length -gt 0) {
+                        $judged = $true
+                        $runsAs = $identityType
+                        $builtin = Get-BuiltinAccount -Type $identityType
+                        $builtinSid = Get-BuiltinSid -Type $identityType
+                        $same = ($builtin.Length -gt 0 -and $builtin -ieq $want.PoolAccount) -or ($builtinSid.Length -gt 0 -and $builtinSid -ieq $want.PoolAccountSid)
+                    }
                 }
-                elseif ($identityType -ieq 'SpecificUser' -and $identityUser.Length -gt 0) {
+                elseif ($want.PoolAccountSid.Length -gt 0 -and $identitySid.Length -gt 0) {
                     $judged = $true
-                    $runsAs = $identityUser
-                    $same = Test-SameAccount -Left $identityUser -Right $want.PoolAccount
+                    $runsAs = if ($identityUser.Length -gt 0) { $identityUser } else { $identitySid }
+                    $wantName = if ($want.PoolAccount.Length -gt 0) { $want.PoolAccount } else { $want.PoolAccountSid }
+                    $same = ($identitySid -ieq $want.PoolAccountSid)
                 }
-                if ($judged -and -not $same) { Add-Finding -Check 'PoolIdentity' -Severity 'warn' -ServerName $srv.Name -Site $site.Name -Lead "The pool runs as $runsAs, not as $($want.PoolAccount), the account SharePoint holds for the web application" }
+                if ($judged -and -not $same) {
+                    $sidText = if ($runsAs -ieq $wantName) { ' (two different accounts: their SIDs differ)' } else { '' }
+                    Add-Finding -Check 'PoolIdentity' -Severity 'warn' -ServerName $srv.Name -Site $site.Name -Lead "The pool runs as $runsAs, not as $wantName, the account SharePoint holds for the web application$sidText"
+                }
                 elseif ($judged) { [void]$statements[$label].Add("its pool runs as $runsAs, the one SharePoint holds") }
             }
 
@@ -375,6 +419,8 @@
                 $wantClaims = Get-Flag -Object $wantAuth -Name 'Claims'
                 $wantNtlmOnly = Get-Flag -Object $wantAuth -Name 'NtlmOnly'
                 $haveProviders = @(@(Get-Fact -Object $haveAuth -Name 'Providers') | ForEach-Object -Process { "$_".Trim() } | Where-Object -FilterScript { $_.Length -gt 0 })
+                $providersProperty = $haveAuth.PSObject.Properties['Providers']
+                $providersRead = ($null -ne $providersProperty -and $null -ne $providersProperty.Value)
                 $judgedAuth = 0
 
                 if ($null -ne $wantWindows -and $null -ne $haveWindows) {
@@ -398,11 +444,11 @@
                         elseif ($wantAnonymous -and -not $haveAnonymous) { Add-Finding -Check 'AuthenticationMismatch' -Severity 'warn' -ServerName $srv.Name -Site $site.Name -Lead 'Anonymous authentication is off in IIS, and SharePoint allows anonymous access to this zone' }
                     }
                 }
-                if ($wantWindows -and $haveWindows -and $null -ne $wantNtlmOnly -and $haveProviders.Count -gt 0) {
+                if ($wantWindows -and $haveWindows -and $null -ne $wantNtlmOnly -and $providersRead) {
                     $judgedAuth++
                     $wantProviders = if ($wantNtlmOnly) { @('NTLM') } else { @('Negotiate', 'NTLM') }
                     $differs = (@($haveProviders | Where-Object -FilterScript { $wantProviders -notcontains $_ }).Count -gt 0) -or (@($wantProviders | Where-Object -FilterScript { $haveProviders -notcontains $_ }).Count -gt 0)
-                    if ($differs) { Add-Finding -Check 'AuthenticationMismatch' -Severity 'warn' -ServerName $srv.Name -Site $site.Name -Lead "The Windows providers are $(Join-NameList -Name $haveProviders) in IIS, and SharePoint expects $(Join-NameList -Name $wantProviders) ($(if ($wantNtlmOnly) { 'NTLM only' } else { 'Kerberos allowed' }))" }
+                    if ($differs) { Add-Finding -Check 'AuthenticationMismatch' -Severity 'warn' -ServerName $srv.Name -Site $site.Name -Lead "$(if ($haveProviders.Count -gt 0) { "The Windows providers are $(Join-NameList -Name $haveProviders) in IIS" } else { 'IIS has no Windows providers' }), and SharePoint expects $(Join-NameList -Name $wantProviders) ($(if ($wantNtlmOnly) { 'NTLM only' } else { 'Kerberos allowed' }))" }
                 }
                 if ($judgedAuth -gt 0) {
                     $parts = New-Object -TypeName System.Collections.ArrayList
@@ -421,14 +467,20 @@
                 $coveredNames = New-Object -TypeName System.Collections.ArrayList
                 $coveringCertificates = @{}
                 foreach ($binding in @($site.Bindings | Where-Object -FilterScript { $_.Protocol -eq 'https' -and $_.Thumbprint.Length -gt 0 })) {
-                    $certificate = @($srv.Certificates | Where-Object -FilterScript { $_.Thumbprint -eq $binding.Thumbprint -and ($binding.Store.Length -eq 0 -or $_.Store -ieq $binding.Store) })[0]
+                    $certificate = @($srv.Certificates | Where-Object -FilterScript { $_.Thumbprint -eq $binding.Thumbprint -and $_.Store -ieq $binding.Store })[0]
                     if ($null -eq $certificate -or $null -eq $certificate.Found) { continue }
                     if (-not $certificate.Found) {
-                        $storeText = if ($binding.Store.Length -gt 0) { "the store $($binding.Store)" } else { 'the certificate stores' }
+                        $storeText = "the store $($binding.Store)"
                         Add-Finding -Check 'CertificateCoverage' -Severity 'fail' -ServerName $srv.Name -Site $site.Name -Lead "The certificate $($binding.Thumbprint) of the binding is not in $storeText of the server" -Binding @(Copy-Binding -Binding $binding)
                         continue
                     }
-                    $names = if ($binding.HostHeader.Length -gt 0) { @($binding.HostHeader) } else { @($httpsUrls | Where-Object -FilterScript { $_.Port -eq $binding.Port } | ForEach-Object -Process { $_.Host } | Select-Object -Unique) }
+                    # A binding with no host header serves the https URLs of its port, except the hosts that another binding of the site serves
+                    # by name on that port (SNI sends them there, with their own certificate)
+                    if ($binding.HostHeader.Length -gt 0) { $names = @($binding.HostHeader) }
+                    else {
+                        $named = @($site.Bindings | Where-Object -FilterScript { $_.Protocol -eq 'https' -and $_.Port -eq $binding.Port -and $_.HostHeader.Length -gt 0 } | ForEach-Object -Process { $_.HostHeader })
+                        $names = @($httpsUrls | Where-Object -FilterScript { $_.Port -eq $binding.Port } | ForEach-Object -Process { $_.Host } | Select-Object -Unique | Where-Object -FilterScript { $named -notcontains $_ })
+                    }
                     $names = @($names | Where-Object -FilterScript { -not (Test-IpName -Name $_) })
                     if ($names.Count -eq 0) { continue }
                     $uncovered = @($names | Where-Object -FilterScript { -not (Test-NameCovered -Name $_ -Pattern $certificate.Names) })
@@ -454,7 +506,7 @@
                 foreach ($url in $want.Urls) {
                     $served = @($site.Bindings | Where-Object -FilterScript { $_.Protocol -eq $url.Scheme -and $_.Port -eq $url.Port -and ($_.HostHeader.Length -eq 0 -or $_.HostHeader -ieq $url.Host) }).Count -gt 0
                     if ($served) { continue }
-                    $reportedMissing = ($disabled -notcontains 'MissingBinding') -and (@($missingFull | Where-Object -FilterScript { $_.Protocol -eq $url.Scheme -and $_.Port -eq $url.Port -and $_.HostHeader -ieq $url.Host }).Count -gt 0)
+                    $reportedMissing = ($disabled -notcontains 'MissingBinding') -and (@($missingFull | Where-Object -FilterScript { $_.Protocol -eq $url.Scheme -and $_.Port -eq $url.Port -and ($_.HostHeader.Length -eq 0 -or $_.HostHeader -ieq $url.Host) }).Count -gt 0)
                     if ($reportedMissing) { continue }
                     $key = Get-SPSIisBindingKey -Ip '' -Port $url.Port -HostName $url.Host
                     if (@($unbound | Where-Object -FilterScript { $_.Text -eq "$($url.Scheme) $key" }).Count -gt 0) { continue }
@@ -463,7 +515,17 @@
                 if ($unbound.Count -gt 0) { Add-Finding -Check 'UrlNotBound' -Severity 'warn' -ServerName $srv.Name -Site $site.Name -Lead 'A URL of the alternate access mappings of the zone is not served by any binding of the site' -Binding @($unbound) }
                 else { [void]$statements[$label].Add('every URL of the zone is served by a binding') }
             }
+
+            # What the collectors could not read: the checks that need it were not done for this site. The certificates are those of the
+            # server, and only a site with a secure binding that has one needs them
+            $unreadHere = New-Object -TypeName System.Collections.ArrayList
+            foreach ($entry in @($want.Unread) + @($site.Unread)) { [void]$unreadHere.Add($entry) }
+            $securedSite = @($site.Bindings | Where-Object -FilterScript { $_.Protocol -eq 'https' -and $_.Thumbprint.Length -gt 0 }).Count -gt 0
+            foreach ($entry in @($srv.Unread | Where-Object -FilterScript { $_.Component -ieq 'Certificates' })) { if ($securedSite) { [void]$unreadHere.Add($entry) } }
+            Add-NotChecked -ServerName $srv.Name -Site $site.Name -Unread @($unreadHere) -Scope 'site'
         }
+
+        Add-NotChecked -ServerName $srv.Name -Site '' -Unread @($srv.Unread | Where-Object -FilterScript { $_.Component -ieq 'Loopback' }) -Scope 'server'
 
         # The host names of the farm that resolve to this server: a call through one of them from the server is refused (401) unless
         # it is in BackConnectionHostNames or the loopback check is off. A name that could not be resolved is never judged
@@ -609,6 +671,8 @@
     # The exceptions: by site, by server, and by binding (which takes the binding out of the row)
     $kept = New-Object -TypeName System.Collections.ArrayList
     foreach ($finding in $findings) {
+        # What could not be read is not a deliberate difference: no exception drops it
+        if ($finding.Check -eq 'NotChecked') { [void]$kept.Add($finding); continue }
         $drop = $false
         foreach ($exception in @($exceptions | Where-Object -FilterScript { $_.Check -ieq $finding.Check })) {
             if ($exception.Site.Length -gt 0 -and -not (Test-SameName -Left $exception.Site -Right $finding.Site)) { continue }
@@ -650,6 +714,7 @@
             }
             'UrlNotBound' { return 'A URL of the alternate access mappings of the zone is not served by any binding of the site on this server: a request to it does not reach the site. Add the URL in the alternate access mappings of SharePoint, or change the public URL or the host header of the zone, so that SharePoint writes the binding to IIS. A load balancer that offloads SSL or maps ports makes a URL legitimately unbound: then list the binding in IisDrift.Exceptions (Check UrlNotBound, with Binding). SPSWeather never changes IIS and never prints a secret.' }
             'LoopbackCheck' { return 'Windows refuses (401) a call from a server to a name that resolves to itself when the call uses NTLM, which is the usual cause of a failed crawl or health call. Add the host names to BackConnectionHostNames (a multi-string value in HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0) on this server and restart the IISAdmin service, or, less strictly, set DisableLoopbackCheck to 1 (HKLM\SYSTEM\CurrentControlSet\Control\Lsa) and restart the server. If it is deliberate, list it in IisDrift.Exceptions. SPSWeather never changes the registry and never prints a secret.' }
+            'NotChecked' { return 'This is not a finding about IIS: SPSWeather could not read what these checks need, so they were not done here. Check that the account of the run can read it (a farm administrator and a local administrator of the server can) and that the server answers over CredSSP. The checks are done again at the next run. SPSWeather never changes IIS and never prints a secret.' }
             default { return 'Changing a certificate is not a drift by itself: check that the certificate of this binding is valid, not expired and covers the public URL, then bind the same certificate on every server, or renew it everywhere.' }
         }
     }

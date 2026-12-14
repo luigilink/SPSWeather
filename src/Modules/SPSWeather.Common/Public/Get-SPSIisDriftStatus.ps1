@@ -117,6 +117,7 @@
                     Sites                       = @($siteFact.Sites)
                     Certificates                = $siteFact.Certificates
                     Loopback                    = $siteFact.Loopback
+                    Unread                      = @($siteFact.Unread | Where-Object -FilterScript { $null -ne $_ })
                 })
         }
         catch {

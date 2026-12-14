@@ -25,6 +25,8 @@ BeforeAll {
             ServerAddress  = @('192.0.2.10', 'fe80::1%12')
             ServerAddressThrows = $false
             Dns            = @{}
+            Sids           = @{ 'CONTOSO\svcspsiisapp' = 'S-1-5-21-1-2-3-1001'; 'svcspsiisapp@contoso.com' = 'S-1-5-21-1-2-3-1001'; 'CONTOSO\leftover' = 'S-1-5-21-1-2-3-1002' }
+            SidCalls       = New-Object -TypeName System.Collections.ArrayList
             DnsCalls       = New-Object -TypeName System.Collections.ArrayList
             AddressCalls   = 0
         }
@@ -100,6 +102,15 @@ BeforeAll {
         @($answer)
     }
 
+    # The remote block defines a function with this name when none exists: it is the replaceable part of the resolution of an account
+    function global:Get-SPSAccountSid {
+        param([System.String]$Account)
+        [void]$global:IisSiteEnv.SidCalls.Add($Account)
+        $sid = $global:IisSiteEnv.Sids[$Account]
+        if ($null -eq $sid) { throw 'Some or all identity references could not be translated.' }
+        $sid
+    }
+
     function script:New-IisBinding { param([string]$Protocol = 'https', [string]$Info = '*:443:intranet.contoso.com', [string]$Hash = 'ab12', [string]$Store = 'My', $SslFlags = 1) [PSCustomObject]@{ protocol = $Protocol; bindingInformation = $Info; certificateHash = $Hash; certificateStoreName = $Store; sslFlags = $SslFlags } }
     function script:New-IisSite {
         param([string]$Name = 'SharePoint', [int]$Id = 100, [string]$Pool = 'PoolIntranet', $Bindings = $null)
@@ -168,7 +179,7 @@ BeforeAll {
 }
 
 AfterAll {
-    foreach ($name in 'Get-Website', 'Get-ItemProperty', 'Get-WebConfigurationProperty', 'Get-ChildItem', 'Get-NetIPAddress', 'Get-SPSHostAddress') { Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue }
+    foreach ($name in 'Get-Website', 'Get-ItemProperty', 'Get-WebConfigurationProperty', 'Get-ChildItem', 'Get-NetIPAddress', 'Get-SPSHostAddress', 'Get-SPSAccountSid') { Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue }
     Remove-Variable -Name IisSiteEnv, IisSiteCaptured -Scope Global -ErrorAction SilentlyContinue
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
 }
@@ -193,7 +204,7 @@ Describe 'Get-SPSIisSiteFact: the identity of the pool' {
         $fact = Invoke-SiteFact -Env (New-GoodEnv)
         $fact.Sites[0].PoolIdentity.Type | Should -Be 'SpecificUser'
         $fact.Sites[0].PoolIdentity.User | Should -Be 'CONTOSO\svcspsiisapp'
-        @($fact.Sites[0].PoolIdentity.PSObject.Properties.Name) | Should -Be @('Type', 'User')
+        @($fact.Sites[0].PoolIdentity.PSObject.Properties.Name) | Should -Be @('Type', 'User', 'Sid')
         ($fact | ConvertTo-Json -Depth 8) | Should -Not -Match 'S3cret|password'
     }
 
@@ -257,12 +268,25 @@ Describe 'Get-SPSIisSiteFact: the authentication of the site' {
         @($authentication.PSObject.Properties.Name) | Should -Be @('Anonymous', 'Windows', 'Basic', 'Providers')
     }
 
-    It 'gives an empty array of providers when Windows authentication is off, and an array for a single provider' {
+    It 'gives an empty array of providers, not $null, when the read worked and the collection is empty, whatever Windows authentication says (<Name>)' -ForEach @(
+        @{ Name = 'Windows on'; Windows = $true }
+        @{ Name = 'Windows off'; Windows = $false }
+    ) {
+        $env = New-GoodEnv
+        $env.Auth['SharePoint'] = (New-Auth -Windows $Windows -Providers @())
+        $authentication = (Invoke-SiteFact -Env $env).Sites[0].Authentication
+        $null -ne $authentication.Providers | Should -BeTrue
+        $authentication.Providers -is [System.Array] | Should -BeTrue
+        @($authentication.Providers).Count | Should -Be 0
+        @((Invoke-SiteFact -Env $env).Sites[0].Unread).Count | Should -Be 0
+    }
+
+    It 'reads the providers even when Windows authentication is off, and an array for a single provider' {
         $env = New-GoodEnv
         $env.Auth['SharePoint'] = (New-Auth -Windows $false -Providers @('NTLM'))
         $off = (Invoke-SiteFact -Env $env).Sites[0].Authentication
-        $null -ne $off.Providers | Should -BeTrue
-        @($off.Providers).Count | Should -Be 0
+        $off.Windows | Should -BeFalse
+        @($off.Providers) | Should -Be @('NTLM')
         $env.Auth['SharePoint'] = (New-Auth -Providers @('NTLM'))
         $one = (Invoke-SiteFact -Env $env).Sites[0].Authentication.Providers
         $one -is [System.Array] | Should -BeTrue
@@ -283,7 +307,6 @@ Describe 'Get-SPSIisSiteFact: the authentication of the site' {
         @{ Name = 'anonymous'; Throw = 'anonymousAuthentication$' }
         @{ Name = 'Windows'; Throw = 'windowsAuthentication$' }
         @{ Name = 'basic'; Throw = 'basicAuthentication$' }
-        @{ Name = 'the providers'; Throw = 'providers$' }
     ) {
         $env = New-GoodEnv
         $env.AuthThrow = $Throw
@@ -294,11 +317,165 @@ Describe 'Get-SPSIisSiteFact: the authentication of the site' {
         @($fact.Sites[0].Bindings).Count | Should -Be 1
     }
 
-    It 'does not need the providers of a site that has no Windows authentication' {
+    It 'gives $null providers, never an empty array, when only the providers cannot be read (<Name>), and keeps the three settings' -ForEach @(
+        @{ Name = 'Windows on'; Windows = $true }
+        @{ Name = 'Windows off'; Windows = $false }
+    ) {
         $env = New-GoodEnv
-        $env.Auth['SharePoint'] = (New-Auth -Anonymous $true -Windows $false -Providers @())
+        $env.Auth['SharePoint'] = (New-Auth -Anonymous $true -Windows $Windows -Basic $false)
         $env.AuthThrow = 'providers$'
-        (Invoke-SiteFact -Env $env).Sites[0].Authentication.Anonymous | Should -BeTrue
+        $site = (Invoke-SiteFact -Env $env).Sites[0]
+        $site.Authentication.Anonymous | Should -BeTrue
+        $site.Authentication.Windows | Should -Be $Windows
+        $site.Authentication.Basic | Should -BeFalse
+        $null -eq $site.Authentication.Providers | Should -BeTrue
+        @($site.Unread).Count | Should -Be 1
+        $site.Unread[0].Component | Should -Be 'AuthenticationProviders'
+        $site.Unread[0].Reason | Should -Match 'cannot be read'
+    }
+}
+
+Describe 'Get-SPSIisSiteFact: the SID of the user of a pool' {
+    It 'resolves the user of a specific user on that server (<Name>)' -ForEach @(
+        @{ Name = 'DOMAIN\user'; User = 'CONTOSO\svcspsiisapp' }
+        @{ Name = 'a UPN'; User = 'svcspsiisapp@contoso.com' }
+    ) {
+        $env = New-GoodEnv
+        $env.Pools['PoolIntranet'] = (New-Pool -User $User)
+        $site = (Invoke-SiteFact -Env $env).Sites[0]
+        $site.PoolIdentity.User | Should -Be $User
+        $site.PoolIdentity.Sid | Should -Be 'S-1-5-21-1-2-3-1001'
+        $env.SidCalls | Should -Be @($User)
+        @($site.Unread).Count | Should -Be 0
+    }
+
+    It 'gives an empty SID, and says so, when the user is not resolved, and keeps the type and the user' {
+        $env = New-GoodEnv
+        $env.Pools['PoolIntranet'] = (New-Pool -User 'CONTOSO\nobody')
+        $site = (Invoke-SiteFact -Env $env).Sites[0]
+        $site.PoolIdentity.Type | Should -Be 'SpecificUser'
+        $site.PoolIdentity.User | Should -Be 'CONTOSO\nobody'
+        $site.PoolIdentity.Sid | Should -Be ''
+        @($site.Unread).Count | Should -Be 1
+        $site.Unread[0].Component | Should -Be 'PoolIdentitySid'
+        $site.Unread[0].Reason | Should -Match 'SID'
+        $site.Unread[0].Reason | Should -Match 'could not be translated'
+    }
+
+    It 'resolves nothing, and says nothing, for a pool that is not a specific user (<Type>)' -ForEach @(
+        @{ Type = 'ApplicationPoolIdentity' }
+        @{ Type = 'NetworkService' }
+    ) {
+        $env = New-GoodEnv
+        $env.Pools['PoolIntranet'] = (New-Pool -Type $Type -User 'CONTOSO\svcspsiisapp')
+        $site = (Invoke-SiteFact -Env $env).Sites[0]
+        $site.PoolIdentity.Sid | Should -Be ''
+        $env.SidCalls.Count | Should -Be 0
+        @($site.Unread).Count | Should -Be 0
+    }
+
+    It 'resolves the account by itself on a server where nothing replaces the function (the SID of an account that cannot exist is not found)' {
+        Remove-Item -Path 'Function:\Get-SPSAccountSid'
+        try {
+            $env = New-GoodEnv
+            $env.Pools['PoolIntranet'] = (New-Pool -User 'SPSWEATHERNODOMAIN\spsweather-nobody')
+            $site = (Invoke-SiteFact -Env $env).Sites[0]
+            $site.PoolIdentity.Sid | Should -Be ''
+            $site.Unread[0].Component | Should -Be 'PoolIdentitySid'
+        }
+        finally {
+            function global:Get-SPSAccountSid {
+                param([System.String]$Account)
+                [void]$global:IisSiteEnv.SidCalls.Add($Account)
+                $sid = $global:IisSiteEnv.Sids[$Account]
+                if ($null -eq $sid) { throw 'Some or all identity references could not be translated.' }
+                $sid
+            }
+        }
+    }
+}
+
+Describe 'Get-SPSIisSiteFact: what could not be read (Unread)' {
+    It 'is an empty array on the sites and on the server when everything was read' {
+        $fact = Invoke-SiteFact -Env (New-GoodEnv)
+        $fact.Unread -is [System.Array] | Should -BeTrue
+        @($fact.Unread).Count | Should -Be 0
+        $fact.Sites[0].Unread -is [System.Array] | Should -BeTrue
+        @($fact.Sites[0].Unread).Count | Should -Be 0
+    }
+
+    It 'says PoolIdentity, with the message, when the pool cannot be read, and only for that site' {
+        $env = New-GoodEnv
+        $env.Sites = @((New-IisSite -Name 'SharePoint' -Pool 'PoolIntranet'), (New-IisSite -Name 'Other' -Id 200 -Pool 'PoolGone'))
+        $env.Auth['Other'] = (New-Auth)
+        $fact = Invoke-SiteFact -Env $env
+        @($fact.Sites[0].Unread).Count | Should -Be 0
+        @($fact.Sites[1].Unread).Count | Should -Be 1
+        $fact.Sites[1].Unread[0].Component | Should -Be 'PoolIdentity'
+        $fact.Sites[1].Unread[0].Reason | Should -Match "'PoolGone' cannot be read"
+        @($fact.Sites[1].Unread[0].PSObject.Properties.Name) | Should -Be @('Component', 'Reason')
+    }
+
+    It 'says PoolIdentity, and why, when IIS gives no type' {
+        $env = New-GoodEnv
+        $env.Pools['PoolIntranet'] = (New-Pool -Type '' -User 'CONTOSO\x')
+        $site = (Invoke-SiteFact -Env $env).Sites[0]
+        $site.Unread[0].Component | Should -Be 'PoolIdentity'
+        $site.Unread[0].Reason | Should -Not -BeNullOrEmpty
+    }
+
+    It 'says Authentication, with the message, when a setting cannot be read (<Name>), and not the providers' -ForEach @(
+        @{ Name = 'anonymous'; Throw = 'anonymousAuthentication$' }
+        @{ Name = 'Windows'; Throw = 'windowsAuthentication$' }
+        @{ Name = 'basic'; Throw = 'basicAuthentication$' }
+    ) {
+        $env = New-GoodEnv
+        $env.AuthThrow = $Throw
+        $site = (Invoke-SiteFact -Env $env).Sites[0]
+        @($site.Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('Authentication')
+        $site.Unread[0].Reason | Should -Match 'cannot be read'
+    }
+
+    It 'says each part that cannot be read, once' {
+        $env = New-GoodEnv
+        $env.Pools.Remove('PoolIntranet')
+        $env.AuthThrow = 'Authentication'
+        $site = (Invoke-SiteFact -Env $env).Sites[0]
+        @($site.Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('PoolIdentity', 'Authentication')
+    }
+
+    It 'says Certificates, with the message, when a store cannot be read, and keeps the rest' {
+        $env = New-GoodEnv
+        $env.StoreErrors['My'] = 'Access to the store is denied.'
+        $fact = Invoke-SiteFact -Env $env
+        @($fact.Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('Certificates')
+        $fact.Unread[0].Reason | Should -Match 'denied'
+        @($fact.Sites[0].Unread).Count | Should -Be 0
+    }
+
+    It 'says Loopback when either registry key cannot be read (<Key>)' -ForEach @(
+        @{ Key = 'Lsa'; Throw = 'Lsa$' }
+        @{ Key = 'MSV1_0'; Throw = 'MSV1_0$' }
+    ) {
+        $env = New-GoodEnv
+        $env.RegistryThrow = $Throw
+        $fact = Invoke-SiteFact -Env $env
+        @($fact.Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('Loopback')
+        $fact.Unread[0].Reason | Should -Match 'registry'
+    }
+
+    It 'says both when the certificates and the loopback check cannot be read' {
+        $env = New-GoodEnv
+        $env.StoreErrors['My'] = 'denied'
+        $env.RegistryThrow = 'Lsa'
+        @((Invoke-SiteFact -Env $env).Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('Certificates', 'Loopback')
+    }
+
+    It 'does not say anything of a host name that cannot be resolved, which stays $null' {
+        $env = New-GoodEnv
+        $fact = Invoke-SiteFact -Env $env -HostName @('unknown.contoso.com')
+        $null -eq $fact.Loopback.Hosts[0].ResolvesToServer | Should -BeTrue
+        @($fact.Unread).Count | Should -Be 0
     }
 }
 
@@ -577,7 +754,7 @@ Describe 'Get-SPSIisSiteFact: the loopback check' {
 Describe 'Get-SPSIisSiteFact: what does not change' {
     It 'keeps Sites and Error, and adds Certificates and Loopback' {
         $fact = Invoke-SiteFact -Env (New-GoodEnv)
-        @($fact.PSObject.Properties.Name) | Should -Be @('Sites', 'Error', 'Certificates', 'Loopback')
+        @($fact.PSObject.Properties.Name) | Should -Be @('Sites', 'Error', 'Certificates', 'Loopback', 'Unread')
         $fact.Error | Should -Be ''
         $fact.Sites[0].Name | Should -Be 'SharePoint'
         $fact.Sites[0].Bindings[0].Host | Should -Be 'intranet.contoso.com'

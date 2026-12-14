@@ -11,10 +11,12 @@
 
         What is read on top of the sites, each on its own and read-only, is $null when it cannot be read (never an error and never an
         empty value that would look fine): for each site the identity of its pool (the type and the user name, never the password) and its
-        authentication (anonymous, Windows with its providers, basic); for the server the certificates that the secure bindings use (the
+        authentication (anonymous, Windows with its providers, basic; the providers are read even when Windows authentication is off, an
+        empty collection is an empty array and one that cannot be read is $null); the SID of the user of a pool, resolved on the server; for the server the certificates that the secure bindings use (the
         subject and the DNS names of the subject alternative name, or the CN when there is none; Found is false when a certificate is not
         in its store) and the loopback check (DisableLoopbackCheck, BackConnectionHostNames and, for each host name asked, whether it
-        resolves to this server). A failure to read the sites is thrown, so that the caller can tell a server that could not be read from
+        resolves to this server). Unread, on each site and on the answer, is an array that is empty when everything was read and that says
+        which part could not be read (Component) and why when there is a message (Reason). A failure to read the sites is thrown, so that the caller can tell a server that could not be read from
         one that has no site.
 
         .PARAMETER Server
@@ -50,6 +52,14 @@
         -Server $Server `
         -ScriptBlock {
         $params = $args[0]
+        # Resolving an account is a function that a test can replace: nothing of this module exists here
+        if (-not (Get-Command -Name Get-SPSAccountSid -CommandType Function -ErrorAction SilentlyContinue)) {
+            function Get-SPSAccountSid {
+                param([System.String]$Account)
+                [System.Security.Principal.NTAccount]::new($Account).Translate([System.Security.Principal.SecurityIdentifier]).Value
+            }
+        }
+        $unreadServer = New-Object -TypeName System.Collections.ArrayList
         try {
             $ErrorActionPreference = 'Stop'
             if (-not (Get-Command -Name Get-Website -ErrorAction SilentlyContinue)) {
@@ -67,6 +77,7 @@
             $identityTypes = @('LocalSystem', 'LocalService', 'NetworkService', 'SpecificUser', 'ApplicationPoolIdentity')
             $sites = New-Object -TypeName System.Collections.ArrayList
             foreach ($site in @(Get-Website -ErrorAction Stop)) {
+                $unread = New-Object -TypeName System.Collections.ArrayList
                 $bindings = New-Object -TypeName System.Collections.ArrayList
                 foreach ($binding in @($site.Bindings.Collection)) {
                     $protocol = "$($binding.protocol)".ToLowerInvariant()
@@ -98,9 +109,17 @@
                     if ([string]::IsNullOrEmpty($type)) { throw 'the identity type of the pool is empty' }
                     $user = ''
                     if ($type -eq 'SpecificUser') { $user = "$($model.userName)" }
-                    $poolIdentity = [PSCustomObject]@{ Type = $type; User = $user }
+                    $sid = ''
+                    if ($user) {
+                        try {
+                            $sid = "$(Get-SPSAccountSid -Account $user)"
+                            if (-not $sid) { throw 'no SID' }
+                        }
+                        catch { $sid = ''; [void]$unread.Add([PSCustomObject]@{ Component = 'PoolIdentitySid'; Reason = "the account could not be resolved to a SID: $($_.Exception.Message)" }) }
+                    }
+                    $poolIdentity = [PSCustomObject]@{ Type = $type; User = $user; Sid = $sid }
                 }
-                catch { $poolIdentity = $null }
+                catch { $poolIdentity = $null; [void]$unread.Add([PSCustomObject]@{ Component = 'PoolIdentity'; Reason = "$($_.Exception.Message)" }) }
 
                 $authentication = $null
                 try {
@@ -109,18 +128,23 @@
                     $anonymous = [System.Boolean](& $toBoolean (Get-WebConfigurationProperty -PSPath $path -Filter "$($filter)anonymousAuthentication" -Name enabled -ErrorAction Stop))
                     $windows = [System.Boolean](& $toBoolean (Get-WebConfigurationProperty -PSPath $path -Filter "$($filter)windowsAuthentication" -Name enabled -ErrorAction Stop))
                     $basic = [System.Boolean](& $toBoolean (Get-WebConfigurationProperty -PSPath $path -Filter "$($filter)basicAuthentication" -Name enabled -ErrorAction Stop))
-                    $providers = New-Object -TypeName System.Collections.ArrayList
-                    if ($windows) {
+                    # The providers are read whatever the state of Windows authentication: a collection that is read and empty is data
+                    # (IIS lets it be cleared), one that cannot be read is $null
+                    $providers = $null
+                    try {
+                        $list = New-Object -TypeName System.Collections.ArrayList
                         $collection = Get-WebConfigurationProperty -PSPath $path -Filter "$($filter)windowsAuthentication/providers" -Name Collection -ErrorAction Stop
                         foreach ($provider in @($collection)) {
                             if ($null -eq $provider) { continue }
                             $value = if ($null -ne $provider.PSObject.Properties['Value']) { "$($provider.Value)" } else { "$provider" }
-                            if (-not [string]::IsNullOrWhiteSpace($value)) { [void]$providers.Add($value.Trim()) }
+                            if (-not [string]::IsNullOrWhiteSpace($value)) { [void]$list.Add($value.Trim()) }
                         }
+                        $providers = [System.String[]]@($list)
                     }
-                    $authentication = [PSCustomObject]@{ Anonymous = $anonymous; Windows = $windows; Basic = $basic; Providers = [System.String[]]@($providers) }
+                    catch { $providers = $null; [void]$unread.Add([PSCustomObject]@{ Component = 'AuthenticationProviders'; Reason = "$($_.Exception.Message)" }) }
+                    $authentication = [PSCustomObject]@{ Anonymous = $anonymous; Windows = $windows; Basic = $basic; Providers = $providers }
                 }
-                catch { $authentication = $null }
+                catch { $authentication = $null; [void]$unread.Add([PSCustomObject]@{ Component = 'Authentication'; Reason = "$($_.Exception.Message)" }) }
 
                 [void]$sites.Add([PSCustomObject]@{
                         Name           = "$($site.Name)"
@@ -130,6 +154,7 @@
                         Bindings       = @($bindings)
                         PoolIdentity   = $poolIdentity
                         Authentication = $authentication
+                        Unread         = @($unread)
                     })
             }
 
@@ -220,7 +245,7 @@
                 }
                 $certificates = @($found)
             }
-            catch { $certificates = $null }
+            catch { $certificates = $null; [void]$unreadServer.Add([PSCustomObject]@{ Component = 'Certificates'; Reason = "$($_.Exception.Message)" }) }
 
             # The loopback check: a value that is missing is a value that is not set, a key that cannot be read is a read that failed
             $loopback = $null
@@ -286,12 +311,12 @@
                     Hosts                   = @($hostFact)
                 }
             }
-            catch { $loopback = $null }
+            catch { $loopback = $null; [void]$unreadServer.Add([PSCustomObject]@{ Component = 'Loopback'; Reason = "$($_.Exception.Message)" }) }
 
-            return [PSCustomObject]@{ Sites = @($sites); Error = ''; Certificates = $certificates; Loopback = $loopback }
+            return [PSCustomObject]@{ Sites = @($sites); Error = ''; Certificates = $certificates; Loopback = $loopback; Unread = @($unreadServer) }
         }
         catch {
-            return [PSCustomObject]@{ Sites = @(); Error = "$($_.Exception.Message)"; Certificates = $null; Loopback = $null }
+            return [PSCustomObject]@{ Sites = @(); Error = "$($_.Exception.Message)"; Certificates = $null; Loopback = $null; Unread = @() }
         }
     }
 

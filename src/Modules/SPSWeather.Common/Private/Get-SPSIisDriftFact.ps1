@@ -16,7 +16,9 @@
         Each entry also has the zone, the account that SharePoint holds for the application pool of the web application (its name only,
         never its password), the authentication of the zone and the URLs of the alternate access mappings of that zone. Each of these is
         read on its own: one that cannot be read is '' (the account) or $null (the authentication and the URLs), which the judge takes as
-        not read, and never stops the others. A failure to read anything is returned as an Error text, never thrown.
+        not read, and never stops the others. The SID of the account is resolved here (PoolAccountSid, '' when it cannot be). Unread
+        is an array, empty when everything was read, that says which component could not be read (PoolAccount, PoolAccountSid,
+        Authentication, Urls) and why when there is a message. A failure to read anything is returned as an Error text, never thrown.
 
         .PARAMETER Server
         FQDN of the farm entry point, where the read runs once.
@@ -49,6 +51,13 @@
         -Server $Server `
         -ScriptBlock {
         $params = $args[0]
+        # Resolving an account is a function that a test can replace: nothing of this module exists here
+        if (-not (Get-Command -Name Get-SPSAccountSid -CommandType Function -ErrorAction SilentlyContinue)) {
+            function Get-SPSAccountSid {
+                param([System.String]$Account)
+                [System.Security.Principal.NTAccount]::new($Account).Translate([System.Security.Principal.SecurityIdentifier]).Value
+            }
+        }
         try {
             # The cmdlets of SharePoint report many failures as non-terminating errors: every read stops on the first, so that an incomplete read
             # is an Error and never a farm with no server that hosts a site
@@ -91,8 +100,20 @@
                 $isAdministration = [System.Boolean]$webApplication.IsAdministrationWebApplication
                 $pool = ''
                 try { $pool = "$($webApplication.ApplicationPool.Name)" } catch { $pool = '' }
+                # What could not be read is said in Unread, with the message of the error when there is one (PowerShell hands back $null for
+                # a getter that throws: the reason is then empty)
                 $poolAccount = ''
-                try { $poolAccount = "$($webApplication.ApplicationPool.Username)" } catch { $poolAccount = '' }
+                $poolAccountReason = ''
+                try { $poolAccount = "$($webApplication.ApplicationPool.Username)" } catch { $poolAccount = ''; $poolAccountReason = "$($_.Exception.Message)" }
+                $poolAccountSid = ''
+                $poolAccountSidReason = ''
+                if ($poolAccount) {
+                    try {
+                        $poolAccountSid = "$(Get-SPSAccountSid -Account $poolAccount)"
+                        if (-not $poolAccountSid) { throw 'no SID' }
+                    }
+                    catch { $poolAccountSid = ''; $poolAccountSidReason = "the account could not be resolved to a SID: $($_.Exception.Message)" }
+                }
                 foreach ($zone in @($webApplication.IisSettings.Keys)) {
                     $settings = $webApplication.IisSettings[$zone]
                     $siteName = "$($settings.ServerComment)"
@@ -108,12 +129,15 @@
                     }
                     # PowerShell hands back $null for a property that does not exist and for a getter that throws: for a setting that is
                     # always a boolean, that is a read that failed, never a false
+                    $unread = New-Object -TypeName System.Collections.ArrayList
+                    if (-not $poolAccount) { [void]$unread.Add([PSCustomObject]@{ Component = 'PoolAccount'; Reason = $poolAccountReason }) }
+                    elseif (-not $poolAccountSid) { [void]$unread.Add([PSCustomObject]@{ Component = 'PoolAccountSid'; Reason = $poolAccountSidReason }) }
                     $authentication = $null
                     try {
                         $flag = {
                             param($Name)
                             $value = $settings.$Name
-                            if ($null -eq $value) { throw "the property $Name cannot be read" }
+                            if ($null -eq $value) { throw [System.InvalidOperationException]::new('') }
                             [System.Boolean]$value
                         }
                         $windows = (& $flag 'UseWindowsIntegratedAuthentication')
@@ -129,14 +153,14 @@
                             NtlmOnly  = (& $flag 'DisableKerberos')
                         }
                     }
-                    catch { $authentication = $null }
+                    catch { $authentication = $null; [void]$unread.Add([PSCustomObject]@{ Component = 'Authentication'; Reason = "$($_.Exception.Message)" }) }
                     $urls = $null
                     try {
                         $mappings = $webApplication.AlternateUrls
-                        if ($null -eq $mappings) { throw 'the alternate access mappings cannot be read' }
+                        if ($null -eq $mappings) { throw [System.InvalidOperationException]::new('') }
                         $list = New-Object -TypeName System.Collections.ArrayList
                         foreach ($mapping in @($mappings | Where-Object -FilterScript { $null -ne $_ -and "$($_.UrlZone)" -eq "$zone" })) {
-                            if ($null -eq $mapping.IncomingUrl -or $null -eq $mapping.PublicUrl) { throw 'an alternate access mapping cannot be read' }
+                            if ($null -eq $mapping.IncomingUrl -or $null -eq $mapping.PublicUrl) { throw [System.InvalidOperationException]::new('') }
                             foreach ($url in @("$($mapping.IncomingUrl)", "$($mapping.PublicUrl)")) {
                                 $clean = $url.Trim().TrimEnd('/')
                                 if ($clean -and -not (@($list | Where-Object -FilterScript { $_ -ieq $clean }).Count)) { [void]$list.Add($clean) }
@@ -144,7 +168,7 @@
                         }
                         $urls = [System.String[]]@($list)
                     }
-                    catch { $urls = $null }
+                    catch { $urls = $null; [void]$unread.Add([PSCustomObject]@{ Component = 'Urls'; Reason = "$($_.Exception.Message)" }) }
                     [void]$expected.Add([PSCustomObject]@{
                             Name           = $siteName
                             Kind           = $(if ($isAdministration) { 'CentralAdministration' } else { 'WebApplication' })
@@ -152,8 +176,10 @@
                             Bindings       = @($bindings)
                             Zone           = "$zone"
                             PoolAccount    = $poolAccount
+                            PoolAccountSid = $poolAccountSid
                             Authentication = $authentication
                             Urls           = $urls
+                            Unread         = @($unread)
                         })
                 }
             }

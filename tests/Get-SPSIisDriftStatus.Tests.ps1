@@ -315,7 +315,7 @@ Describe 'Get-SPSIisDriftStatus' {
                     if ($global:IisStatusTest.Unreachable -contains $short) { throw 'unreachable' }
                     $global:IisStatusTest.HostNames[$short] = @($HostName)
                     $extra = $global:IisStatusTest.Extra[$short]
-                    [PSCustomObject]@{ Sites = @($global:IisStatusTest.Sites[$short]); Certificates = $extra.Certificates; Loopback = $extra.Loopback }
+                    [PSCustomObject]@{ Sites = @($global:IisStatusTest.Sites[$short]); Certificates = $extra.Certificates; Loopback = $extra.Loopback; Unread = $extra.Unread }
                 }
                 if ($global:IisStatusTest.JudgeThrows) { Mock Get-SPSIisDriftRow { throw 'broken' } }
                 if ($global:IisStatusTest.CaptureJudge) { Mock Get-SPSIisDriftRow { $global:IisStatusTest.Judged = @($Server); @() } }
@@ -510,6 +510,25 @@ Describe 'Get-SPSIisDriftStatus: the host names of the loopback check, and what 
         $other.PSObject.Properties.Name | Should -Contain 'Loopback'
         $other.Certificates | Should -BeNullOrEmpty
         $other.Loopback | Should -BeNullOrEmpty
+    }
+
+    It 'copies what could not be read on a server into the fact of that server, as it is, without a warning of its own' {
+        $unread = @([PSCustomObject]@{ Component = 'Certificates'; Reason = 'denied' }, [PSCustomObject]@{ Component = 'Loopback'; Reason = '' })
+        $extra = @{ WFE1 = @{ Certificates = $null; Loopback = $null; Unread = $unread } }
+        $null = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) } -Extra $extra -CaptureJudge
+        $one = Get-JudgedServer -Name 'WFE1'
+        @($one.Unread | ForEach-Object -Process { "$($_.Component):$($_.Reason)" }) | Should -Be @('Certificates:denied', 'Loopback:')
+        @($global:IisStatusTest.Warnings).Count | Should -Be 0
+    }
+
+    It 'gives an empty array of Unread, never $null, for a server whose read gave none' {
+        $null = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) } -CaptureJudge
+        foreach ($name in 'WFE1', 'WFE2') {
+            $served = Get-JudgedServer -Name $name
+            $served.PSObject.Properties.Name | Should -Contain 'Unread'
+            $served.Unread -is [System.Array] | Should -BeTrue
+            @($served.Unread).Count | Should -Be 0
+        }
     }
 
     It 'keeps a read that gave no certificates and no loopback as not read, never as a list that is empty' {

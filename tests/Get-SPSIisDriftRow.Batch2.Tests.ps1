@@ -47,8 +47,8 @@ BeforeAll {
         [PSCustomObject]@{ Anonymous = $Anonymous; Windows = $Windows; Basic = $Basic; Providers = @($Providers) }
     }
     function script:New-Identity {
-        param([string]$Type = 'SpecificUser', [string]$User = 'CONTOSO\svcspsiisapp')
-        [PSCustomObject]@{ Type = $Type; User = $User }
+        param([string]$Type = 'SpecificUser', [string]$User = 'CONTOSO\svcspsiisapp', [string]$Sid = '')
+        [PSCustomObject]@{ Type = $Type; User = $User; Sid = $Sid }
     }
     function script:New-Cert {
         param([string]$Thumbprint = 'AAAA', [string]$Store = 'My', [bool]$Found = $true, [string]$Subject = 'CN=portal.contoso.com', [string[]]$Names = @('portal.contoso.com'))
@@ -83,7 +83,7 @@ BeforeAll {
         Get-Rows -Want @((New-Want -Bindings $Bindings -Extra $WantExtra)) -Servers @((New-Srv -Sites @((New-Site -Bindings $Bindings -Extra $SiteExtra)) -Extra $ServerExtra)) -Setting $Setting
     }
     function script:Get-Findings { param($Rows) @($Rows | Where-Object -FilterScript { $_.Check -ne 'Verified' }) }
-        function script:Get-Said {
+    function script:Get-Said {
         param($Rows)
         $fine = @($Rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Site.Length -gt 0 })
         if ($fine.Count -eq 0) { return '' }
@@ -102,29 +102,30 @@ AfterAll {
 }
 
 Describe 'PoolIdentity: the account of the pool' {
-    It 'finds nothing and says it is fine when the accounts are the same (<Iis> and <Want>)' -ForEach @(
-        @{ Iis = 'CONTOSO\svcspsiisapp'; Want = 'CONTOSO\svcspsiisapp' }
-        @{ Iis = 'contoso\SVCSPSIISAPP'; Want = 'CONTOSO\svcspsiisapp' }
-        @{ Iis = 'svcspsiisapp@contoso.com'; Want = 'CONTOSO\svcspsiisapp' }
-        @{ Iis = 'CONTOSO\svcspsiisapp'; Want = 'svcspsiisapp@contoso.com' }
-        @{ Iis = 'CONTOSO\svcspsiisapp'; Want = 'svcspsiisapp@contoso.local' }
-        @{ Iis = 'svcspsiisapp'; Want = 'CONTOSO\svcspsiisapp' }
-        @{ Iis = 'CONTOSO\svcspsiisapp'; Want = 'svcspsiisapp' }
-        @{ Iis = 'svcspsiisapp@contoso.com'; Want = 'SVCSPSIISAPP@CONTOSO.COM' }
+    It 'finds nothing and says it is fine when the SIDs are the same, whatever the names look like (<Name>)' -ForEach @(
+        @{ Name = 'the same names'; Iis = 'CONTOSO\svcspsiisapp'; Want = 'CONTOSO\svcspsiisapp' }
+        @{ Name = 'the case differs'; Iis = 'contoso\SVCSPSIISAPP'; Want = 'CONTOSO\svcspsiisapp' }
+        @{ Name = 'a UPN of an alternate suffix'; Iis = 'svcspsiisapp@fabrikam.net'; Want = 'CONTOSO\svcspsiisapp' }
+        @{ Name = 'a renamed account'; Iis = 'CONTOSO\svcrenamed'; Want = 'CONTOSO\svcspsiisapp' }
+        @{ Name = 'no domain on one side'; Iis = 'svcspsiisapp'; Want = 'CONTOSO\svcspsiisapp' }
     ) {
-        $rows = Get-CaseRows -WantExtra @{ PoolAccount = $Want } -SiteExtra @{ PoolIdentity = (New-Identity -User $Iis) }
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = $Want; PoolAccountSid = 'S-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = (New-Identity -User $Iis -Sid 'S-1-5-21-111-222-333-1104') }
         @(Get-Findings -Rows $rows).Count | Should -Be 0
         Get-Said -Rows $rows | Should -Match "its pool runs as $([regex]::Escape($Iis)), the one SharePoint holds"
     }
 
-    It 'finds a pool that runs as another account (<Name>) and says both accounts' -ForEach @(
+    It 'compares the SIDs without regard to case' {
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 's-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\svc' -Sid 'S-1-5-21-111-222-333-1104') }
+        @(Get-Findings -Rows $rows).Count | Should -Be 0
+    }
+
+    It 'finds a pool that runs as another account when the SIDs differ (<Name>) and says both accounts' -ForEach @(
         @{ Name = 'another user'; Iis = 'CONTOSO\svcother'; Want = 'CONTOSO\svcspsiisapp' }
         @{ Name = 'another domain'; Iis = 'FABRIKAM\svcspsiisapp'; Want = 'CONTOSO\svcspsiisapp' }
         @{ Name = 'a UPN of another domain'; Iis = 'svcspsiisapp@fabrikam.com'; Want = 'CONTOSO\svcspsiisapp' }
-        @{ Name = 'two UPN of another domain'; Iis = 'svcspsiisapp@fabrikam.com'; Want = 'svcspsiisapp@contoso.com' }
         @{ Name = 'a user that only starts the same'; Iis = 'CONTOSO\svcspsiisapp2'; Want = 'CONTOSO\svcspsiisapp' }
     ) {
-        $rows = Get-CaseRows -WantExtra @{ PoolAccount = $Want } -SiteExtra @{ PoolIdentity = (New-Identity -User $Iis) }
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = $Want; PoolAccountSid = 'S-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = (New-Identity -User $Iis -Sid 'S-1-5-21-111-222-333-1105') }
         @($rows).Count | Should -Be 1
         $rows[0].Check | Should -Be 'PoolIdentity'
         $rows[0].Detail | Should -BeExactly "The pool runs as $Iis, not as $Want, the account SharePoint holds for the web application"
@@ -134,7 +135,26 @@ Describe 'PoolIdentity: the account of the pool' {
         Get-Severity -Row $rows[0] | Should -Be 'warn'
     }
 
-    It 'finds a pool that runs as <Type> while a domain account is expected' -ForEach @(
+    It 'finds two accounts that have the same name and not the same SID (a local account is not the domain account)' {
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svcapp'; PoolAccountSid = 'S-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\svcapp' -Sid 'S-1-5-21-999-888-777-1001') }
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'PoolIdentity'
+        $rows[0].Detail | Should -BeExactly 'The pool runs as CONTOSO\svcapp, not as CONTOSO\svcapp, the account SharePoint holds for the web application (two different accounts: their SIDs differ)'
+    }
+
+    It 'shows the SID when the pool has no user name, and the SID of SharePoint when it holds no name' {
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = ''; PoolAccountSid = 'S-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = (New-Identity -User '' -Sid 'S-1-5-21-111-222-333-1105') }
+        @($rows).Count | Should -Be 1
+        $rows[0].Detail | Should -BeExactly 'The pool runs as S-1-5-21-111-222-333-1105, not as S-1-5-21-111-222-333-1104, the account SharePoint holds for the web application'
+    }
+
+    It 'judges by the SID when the type was not read' {
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = [PSCustomObject]@{ Type = ''; User = 'CONTOSO\svc'; Sid = 'S-1-5-21-111-222-333-1105' } }
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'PoolIdentity'
+    }
+
+    It 'finds a pool that runs as <Type> while a domain account is expected, with no SID needed' -ForEach @(
         @{ Type = 'NetworkService' }
         @{ Type = 'ApplicationPoolIdentity' }
         @{ Type = 'LocalService' }
@@ -146,21 +166,52 @@ Describe 'PoolIdentity: the account of the pool' {
         $rows[0].Detail | Should -BeExactly "The pool runs as $Type, not as CONTOSO\svcspsiisapp, the account SharePoint holds for the web application"
     }
 
-    It 'does not find Network Service when SharePoint holds Network Service' {
-        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'NT AUTHORITY\NETWORK SERVICE' } -SiteExtra @{ PoolIdentity = (New-Identity -Type 'NetworkService' -User '') }
+    It 'finds a pool that runs as <Type> with the SIDs of both accounts given' -ForEach @(
+        @{ Type = 'NetworkService' }
+        @{ Type = 'ApplicationPoolIdentity' }
+    ) {
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svcspsiisapp'; PoolAccountSid = 'S-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = (New-Identity -Type $Type -User '' -Sid 'S-1-5-21-111-222-333-1104') }
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'PoolIdentity'
+    }
+
+    It 'does not find Network Service when SharePoint holds Network Service (by name or by SID)' -ForEach @(
+        @{ Name = 'by name'; WantExtra = @{ PoolAccount = 'NT AUTHORITY\NETWORK SERVICE' } }
+        @{ Name = 'by SID'; WantExtra = @{ PoolAccount = 'Network Service'; PoolAccountSid = 'S-1-5-20' } }
+    ) {
+        $rows = Get-CaseRows -WantExtra $WantExtra -SiteExtra @{ PoolIdentity = (New-Identity -Type 'NetworkService' -User '') }
         @(Get-Findings -Rows $rows).Count | Should -Be 0
         Get-Said -Rows $rows | Should -Match 'its pool runs as NetworkService, the one SharePoint holds'
     }
 
-    It 'skips and says nothing when an account is empty or not read (<Name>)' -ForEach @(
-        @{ Name = 'SharePoint account empty'; WantExtra = @{ PoolAccount = '' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc' } } }
-        @{ Name = 'SharePoint account blank'; WantExtra = @{ PoolAccount = '  ' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc' } } }
-        @{ Name = 'SharePoint account $null'; WantExtra = @{ PoolAccount = $null }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc' } } }
-        @{ Name = 'SharePoint account missing'; WantExtra = @{}; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc' } } }
-        @{ Name = 'IIS identity $null'; WantExtra = @{ PoolAccount = 'CONTOSO\svc' }; SiteExtra = @{ PoolIdentity = $null } }
-        @{ Name = 'IIS identity missing'; WantExtra = @{ PoolAccount = 'CONTOSO\svc' }; SiteExtra = @{} }
-        @{ Name = 'IIS user empty'; WantExtra = @{ PoolAccount = 'CONTOSO\svc' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = '' } } }
-        @{ Name = 'IIS type empty'; WantExtra = @{ PoolAccount = 'CONTOSO\svc' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = ''; User = 'CONTOSO\other' } } }
+    It 'finds Network Service when SharePoint holds a domain account that has a SID' {
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-111-222-333-1104' } -SiteExtra @{ PoolIdentity = (New-Identity -Type 'NetworkService' -User '') }
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'PoolIdentity'
+    }
+
+    It 'judges nothing and says nothing by account when a SID is empty or not read, even when the names are the same (<Name>)' -ForEach @(
+        @{ Name = 'SharePoint SID empty'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = '' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc'; Sid = 'S-1-5-21-1-2-3-4' } } }
+        @{ Name = 'SharePoint SID blank'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = '  ' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\other'; Sid = 'S-1-5-21-1-2-3-4' } } }
+        @{ Name = 'SharePoint SID $null'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = $null }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc'; Sid = 'S-1-5-21-1-2-3-4' } } }
+        @{ Name = 'SharePoint SID missing'; WantExtra = @{ PoolAccount = 'CONTOSO\svc' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc'; Sid = 'S-1-5-21-1-2-3-4' } } }
+        @{ Name = 'IIS SID empty'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\other'; Sid = '' } } }
+        @{ Name = 'IIS SID $null'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc'; Sid = $null } } }
+        @{ Name = 'IIS SID missing'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc' } } }
+        @{ Name = 'no SID at all'; WantExtra = @{ PoolAccount = 'CONTOSO\svc' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'SpecificUser'; User = 'CONTOSO\svc' } } }
+    ) {
+        $rows = Get-CaseRows -WantExtra $WantExtra -SiteExtra $SiteExtra
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'PoolIdentity' }).Count | Should -Be 0
+        @(Get-Findings -Rows $rows).Count | Should -Be 0
+        Get-Said -Rows $rows | Should -Not -Match 'pool runs as'
+    }
+
+    It 'skips and says nothing when the identity or the account is not read (<Name>)' -ForEach @(
+        @{ Name = 'IIS identity $null'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' }; SiteExtra = @{ PoolIdentity = $null } }
+        @{ Name = 'IIS identity missing'; WantExtra = @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' }; SiteExtra = @{} }
+        @{ Name = 'a built-in type and no account in SharePoint'; WantExtra = @{ PoolAccount = '' }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'NetworkService'; User = ''; Sid = '' } } }
+        @{ Name = 'a built-in type and an account that is $null'; WantExtra = @{ PoolAccount = $null }; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'NetworkService'; User = ''; Sid = '' } } }
+        @{ Name = 'a built-in type and an account that is missing'; WantExtra = @{}; SiteExtra = @{ PoolIdentity = [PSCustomObject]@{ Type = 'NetworkService'; User = ''; Sid = '' } } }
     ) {
         $rows = Get-CaseRows -WantExtra $WantExtra -SiteExtra $SiteExtra
         @(Get-Findings -Rows $rows).Count | Should -Be 0
@@ -168,7 +219,7 @@ Describe 'PoolIdentity: the account of the pool' {
     }
 
     It 'says nothing about the pool identity when the check is off, even when the account differs' {
-        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other') } -Setting (Get-Disabled -Check 'PoolIdentity')
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other' -Sid 'S-1-5-21-1-2-3-5') } -Setting (Get-Disabled -Check 'PoolIdentity')
         @($rows).Count | Should -Be 1
         $rows[0].Check | Should -Be 'Verified'
         $rows[0].Detail | Should -Not -Match 'pool runs as'
@@ -179,19 +230,19 @@ Describe 'PoolIdentity: the account of the pool' {
         @{ Name = 'by server'; Exception = @{ Check = 'PoolIdentity'; Server = 'SRVWFE1' } }
         @{ Name = 'by both'; Exception = @{ Check = 'PoolIdentity'; Site = 'sharepoint - 80'; Server = 'srvwfe1.contoso.com' } }
     ) {
-        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other') } -Setting (Get-Excepting -Exception $Exception)
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other' -Sid 'S-1-5-21-1-2-3-5') } -Setting (Get-Excepting -Exception $Exception)
         @($rows).Count | Should -Be 0
     }
 
     It 'keeps the finding when the exception is for another site or server' {
         $setting = Get-Excepting -Exception @{ Check = 'PoolIdentity'; Server = 'SRVOTHER' }
-        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other') } -Setting $setting
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other' -Sid 'S-1-5-21-1-2-3-5') } -Setting $setting
         @($rows).Count | Should -Be 1
         $rows[0].Check | Should -Be 'PoolIdentity'
     }
 
     It 'has the columns of the other rows, a recommendation that says what to do and that nothing is changed or printed' {
-        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other') }
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' } -SiteExtra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other' -Sid 'S-1-5-21-1-2-3-5') }
         @($rows[0].PSObject.Properties.Name) | Should -Be $columns
         $rows[0].Farm | Should -Be 'CONTENT'
         $rows[0].Recommendation | Should -Match 'provision the site again'
@@ -200,12 +251,13 @@ Describe 'PoolIdentity: the account of the pool' {
     }
 
     It 'only judges a server that should host the site and has it' {
-        $want = @((New-Want -Extra @{ PoolAccount = 'CONTOSO\svc' }))
-        $off = Get-Rows -Want $want -Servers @((New-Srv -Web $false -Sites @((New-Site -Extra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other') }))))
+        $want = @((New-Want -Extra @{ PoolAccount = 'CONTOSO\svc'; PoolAccountSid = 'S-1-5-21-1-2-3-4' }))
+        $other = @{ PoolIdentity = (New-Identity -User 'CONTOSO\other' -Sid 'S-1-5-21-1-2-3-5') }
+        $off = Get-Rows -Want $want -Servers @((New-Srv -Web $false -Sites @((New-Site -Extra $other))))
         @($off | Where-Object -FilterScript { $_.Check -eq 'PoolIdentity' }).Count | Should -Be 0
-        $none = Get-Rows -Want $want -Servers @((New-Srv -Sites @((New-Site -Name 'Another site' -Extra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other') }))))
+        $none = Get-Rows -Want $want -Servers @((New-Srv -Sites @((New-Site -Name 'Another site' -Extra $other))))
         @($none | Where-Object -FilterScript { $_.Check -eq 'PoolIdentity' }).Count | Should -Be 0
-        $unread = Get-Rows -Want $want -Servers @((New-Srv -Read $false -Sites @((New-Site -Extra @{ PoolIdentity = (New-Identity -User 'CONTOSO\other') }))))
+        $unread = Get-Rows -Want $want -Servers @((New-Srv -Read $false -Sites @((New-Site -Extra $other))))
         @($unread).Count | Should -Be 0
     }
 }
@@ -309,11 +361,29 @@ Describe 'AuthenticationMismatch: the authentication of the zone and of the IIS 
         @(Get-Findings -Rows $rows).Count | Should -Be 0
     }
 
-    It 'does not judge the providers when IIS gave none, or when one side has no Windows authentication' {
-        $none = Get-CaseRows -WantExtra @{ Authentication = (New-WantAuth -NtlmOnly $true) } -SiteExtra @{ Authentication = (New-HaveAuth -Providers @()) }
+    It 'finds that IIS has no Windows provider when it was read and is empty, with Windows authentication on' {
+        $rows = Get-CaseRows -WantExtra @{ Authentication = (New-WantAuth -NtlmOnly $true) } -SiteExtra @{ Authentication = (New-HaveAuth -Providers @()) }
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'AuthenticationMismatch'
+        $rows[0].Detail | Should -BeExactly 'IIS has no Windows providers, and SharePoint expects NTLM (NTLM only)'
+        $rows[0].IsInfo | Should -BeTrue
+        $kerberos = Get-CaseRows -WantExtra @{ Authentication = (New-WantAuth -NtlmOnly $false) } -SiteExtra @{ Authentication = (New-HaveAuth -Providers @()) }
+        @($kerberos).Count | Should -Be 1
+        $kerberos[0].Detail | Should -BeExactly 'IIS has no Windows providers, and SharePoint expects Negotiate, NTLM (Kerberos allowed)'
+    }
+
+    It 'does not judge the providers when they were not read, or when one side has no Windows authentication' {
+        $unread = [PSCustomObject]@{ Anonymous = $true; Windows = $true; Basic = $false; Providers = $null }
+        $none = Get-CaseRows -WantExtra @{ Authentication = (New-WantAuth -NtlmOnly $true) } -SiteExtra @{ Authentication = $unread }
         @(Get-Findings -Rows $none).Count | Should -Be 0
+        $missing = [PSCustomObject]@{ Anonymous = $true; Windows = $true; Basic = $false }
+        $absent = Get-CaseRows -WantExtra @{ Authentication = (New-WantAuth -NtlmOnly $true) } -SiteExtra @{ Authentication = $missing }
+        @(Get-Findings -Rows $absent).Count | Should -Be 0
         $noWindows = Get-CaseRows -WantExtra @{ Authentication = (New-WantAuth -Windows $false -Claims $true) } -SiteExtra @{ Authentication = (New-HaveAuth -Windows $false -Providers @()) }
         @(Get-Findings -Rows $noWindows).Count | Should -Be 0
+        $unknown = [PSCustomObject]@{ Windows = $true; Claims = $true; Anonymous = $false; Basic = $false }
+        $noNtlm = Get-CaseRows -WantExtra @{ Authentication = $unknown } -SiteExtra @{ Authentication = (New-HaveAuth -Providers @()) }
+        @(Get-Findings -Rows $noNtlm).Count | Should -Be 0
     }
 
     It 'puts every difference in one row for the server and the site, the failure first' {
@@ -452,6 +522,38 @@ Describe 'CertificateCoverage: the certificate of a secure binding covers the na
         Get-Said -Rows $rows | Should -Match 'its certificate covers the host name portal.contoso.com'
     }
 
+    It 'treats an empty store as My on both sides of the binding and of the certificate' {
+        $bindings = @((New-Bind -Protocol 'https' -HostName 'portal.contoso.com' -Thumbprint 'AAAA' -Store ''))
+        $missing = Get-CaseRows -Bindings $bindings -ServerExtra @{ Certificates = @((New-Cert -Store '' -Found $false -Subject '' -Names @())) }
+        @($missing).Count | Should -Be 1
+        $missing[0].Detail | Should -BeExactly 'The certificate AAAA of the binding is not in the store My of the server: https *:443:portal.contoso.com'
+        $fine = Get-CaseRows -Bindings $bindings -ServerExtra @{ Certificates = @((New-Cert -Store 'My')) }
+        @(Get-Findings -Rows $fine).Count | Should -Be 0
+        $other = Get-CaseRows -Bindings $bindings -ServerExtra @{ Certificates = @((New-Cert -Store '')) }
+        @(Get-Findings -Rows $other).Count | Should -Be 0
+        Get-Said -Rows $other | Should -Match 'its certificate covers the host name portal.contoso.com'
+    }
+
+    It 'never matches a binding in WebHosting with a record of My for the same thumbprint, and the reverse (<Name>)' -ForEach @(
+        @{ Name = 'binding WebHosting, record My'; BindingStore = 'WebHosting'; RecordStore = 'My' }
+        @{ Name = 'binding default, record WebHosting'; BindingStore = ''; RecordStore = 'WebHosting' }
+    ) {
+        $bindings = @((New-Bind -Protocol 'https' -HostName 'portal.contoso.com' -Thumbprint 'AAAA' -Store $BindingStore))
+        $rows = Get-CaseRows -Bindings $bindings -ServerExtra @{ Certificates = @((New-Cert -Store $RecordStore -Found $false -Subject '' -Names @())) }
+        @(Get-Findings -Rows $rows).Count | Should -Be 0
+        Get-Said -Rows $rows | Should -Not -Match 'certificate'
+    }
+
+    It 'reports the failure of the binding of the default store when two bindings have the same thumbprint in two stores' {
+        $bindings = @((New-Bind -Protocol 'https' -HostName 'search.contoso.com' -Thumbprint 'AAAA' -Store 'WebHosting'), (New-Bind -Protocol 'https' -HostName 'portal.contoso.com' -Thumbprint 'AAAA' -Store ''))
+        $certs = @((New-Cert -Store 'WebHosting' -Names @('*.contoso.com')), (New-Cert -Store 'My' -Found $false -Subject '' -Names @()))
+        $rows = Get-CaseRows -Bindings $bindings -ServerExtra @{ Certificates = $certs }
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'CertificateCoverage'
+        $rows[0].Detail | Should -BeExactly 'The certificate AAAA of the binding is not in the store My of the server: https *:443:portal.contoso.com'
+        Get-Severity -Row $rows[0] | Should -Be 'fail'
+    }
+
     It 'serves the https URLs of the zone on the port of the binding when it has no host header' {
         $bindings = @((New-Bind -Protocol 'https' -HostName '' -Port 443 -Thumbprint 'AAAA'))
         $urls = @('https://portal.contoso.com', 'https://portal.contoso.com/', 'https://other.contoso.com:8443')
@@ -462,6 +564,41 @@ Describe 'CertificateCoverage: the certificate of a secure binding covers the na
         $rows = Get-CaseRows -Bindings $bindings -WantExtra @{ Urls = $urls } -ServerExtra @{ Certificates = @((New-Cert -Subject 'CN=intranet.contoso.com' -Names @('intranet.contoso.com'))) } -Setting (Get-Disabled -Check 'UrlNotBound')
         @($rows).Count | Should -Be 1
         $rows[0].Detail | Should -Match '^The certificate \(CN=intranet\.contoso\.com\) does not cover portal\.contoso\.com, served by the binding: https \*:443:$'
+    }
+
+    It 'does not give the default certificate the host that a named binding of the site serves (SNI)' {
+        $bindings = @((New-Bind -Protocol 'https' -HostName '' -Port 443 -Thumbprint 'AAAA'), (New-Bind -Protocol 'https' -HostName 'search.contoso.com' -Port 443 -Thumbprint 'BBBB'))
+        $certs = @((New-Cert -Thumbprint 'AAAA' -Subject 'CN=portal.contoso.com' -Names @('portal.contoso.com')), (New-Cert -Thumbprint 'BBBB' -Subject 'CN=search.contoso.com' -Names @('search.contoso.com')))
+        $urls = @('https://portal.contoso.com', 'https://search.contoso.com')
+        $rows = Get-CaseRows -Bindings $bindings -WantExtra @{ Urls = $urls } -ServerExtra @{ Certificates = $certs } -Setting (Get-Disabled -Check 'UrlNotBound')
+        @(Get-Findings -Rows $rows).Count | Should -Be 0
+        Get-Said -Rows $rows | Should -Match 'its certificates cover the host names portal.contoso.com, search.contoso.com'
+    }
+
+    It 'still makes the default binding cover the hosts that no named binding serves' {
+        $bindings = @((New-Bind -Protocol 'https' -HostName '' -Port 443 -Thumbprint 'AAAA'), (New-Bind -Protocol 'https' -HostName 'search.contoso.com' -Port 443 -Thumbprint 'BBBB'))
+        $certs = @((New-Cert -Thumbprint 'AAAA' -Subject 'CN=search.contoso.com' -Names @('search.contoso.com')), (New-Cert -Thumbprint 'BBBB' -Subject 'CN=search.contoso.com' -Names @('search.contoso.com')))
+        $urls = @('https://portal.contoso.com', 'https://search.contoso.com')
+        $rows = Get-CaseRows -Bindings $bindings -WantExtra @{ Urls = $urls } -ServerExtra @{ Certificates = $certs } -Setting (Get-Disabled -Check 'UrlNotBound')
+        @($rows).Count | Should -Be 1
+        $rows[0].Detail | Should -BeExactly 'The certificate (CN=search.contoso.com) does not cover portal.contoso.com, served by the binding: https *:443:'
+    }
+
+    It 'judges nothing for a default binding when every URL of its port is served by name, whatever the case of the host' {
+        $bindings = @((New-Bind -Protocol 'https' -HostName '' -Port 443 -Thumbprint 'AAAA'), (New-Bind -Protocol 'https' -HostName 'SEARCH.contoso.com' -Port 443 -Thumbprint 'BBBB'))
+        $certs = @((New-Cert -Thumbprint 'AAAA' -Subject 'CN=unrelated' -Names @('unrelated.fabrikam.com')), (New-Cert -Thumbprint 'BBBB' -Subject 'CN=search.contoso.com' -Names @('search.contoso.com')))
+        $rows = Get-CaseRows -Bindings $bindings -WantExtra @{ Urls = @('https://search.contoso.com') } -ServerExtra @{ Certificates = $certs } -Setting (Get-Disabled -Check 'UrlNotBound')
+        @(Get-Findings -Rows $rows).Count | Should -Be 0
+        Get-Said -Rows $rows | Should -Match 'its certificate covers the host name SEARCH.contoso.com'
+        Get-Said -Rows $rows | Should -Not -Match 'unrelated'
+    }
+
+    It 'does not take a host away from a default binding when the named binding is on another port or in http' {
+        $bindings = @((New-Bind -Protocol 'https' -HostName '' -Port 443 -Thumbprint 'AAAA'), (New-Bind -Protocol 'https' -HostName 'portal.contoso.com' -Port 8443 -Thumbprint 'BBBB'), (New-Bind -Protocol 'http' -HostName 'portal.contoso.com' -Port 443))
+        $certs = @((New-Cert -Thumbprint 'AAAA' -Subject 'CN=other' -Names @('other.contoso.com')), (New-Cert -Thumbprint 'BBBB' -Names @('portal.contoso.com')))
+        $rows = Get-CaseRows -Bindings $bindings -WantExtra @{ Urls = @('https://portal.contoso.com') } -ServerExtra @{ Certificates = $certs } -Setting (Get-Disabled -Check 'UrlNotBound')
+        @($rows).Count | Should -Be 1
+        $rows[0].Detail | Should -Match 'does not cover portal\.contoso\.com, served by the binding: https \*:443:$'
     }
 
     It 'uses the https URLs of the port of the binding, whichever port it is' {
@@ -617,6 +754,26 @@ Describe 'UrlNotBound: a URL of the zone that no binding serves' {
         $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($site)))
         @($rows).Count | Should -Be 1
         $rows[0].Check | Should -Be 'MissingBinding'
+    }
+
+    It 'does not report a URL that a missing hostless binding of the same protocol and port stands for' {
+        $bindings = @((New-Bind -Protocol 'http'), (New-Bind -Protocol 'https' -HostName '' -Port 443 -Thumbprint 'AAAA'))
+        $want = New-Want -Bindings $bindings -Extra @{ Urls = @('https://portal.contoso.com', 'https://search.contoso.com:443') }
+        $site = New-Site -Bindings @((New-Bind -Protocol 'http'))
+        $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($site)))
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'MissingBinding'
+    }
+
+    It 'reports a URL that the missing hostless binding does not stand for (<Name>)' -ForEach @(
+        @{ Name = 'another port'; Url = 'https://portal.contoso.com:8443' }
+        @{ Name = 'another protocol'; Url = 'http://portal.contoso.com:443' }
+    ) {
+        $bindings = @((New-Bind -Protocol 'http'), (New-Bind -Protocol 'https' -HostName '' -Port 443 -Thumbprint 'AAAA'))
+        $want = New-Want -Bindings $bindings -Extra @{ Urls = @($Url) }
+        $site = New-Site -Bindings @((New-Bind -Protocol 'http'))
+        $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($site)))
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'UrlNotBound' }).Count | Should -Be 1
     }
 
     It 'reports it when MissingBinding is off, since nothing else would' {
@@ -808,5 +965,197 @@ Describe 'LoopbackCheck: the host names of the farm that resolve to the server' 
         $rows = Get-Rows -Servers @((New-Srv -Sites @((New-Site -Pool 'Another pool')) -Extra @{ Loopback = $good }))
         @($rows | Where-Object -FilterScript { $_.Check -eq 'PoolMismatch' }).Count | Should -Be 1
         @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Site -eq '' }).Count | Should -Be 1
+    }
+}
+
+Describe 'NotChecked: what could not be read is never silent' {
+    BeforeAll {
+        function script:New-Unread {
+            param([string]$Component, [string]$Reason = '')
+            [PSCustomObject]@{ Component = $Component; Reason = $Reason }
+        }
+        function script:Get-NotChecked { param($Rows) @($Rows | Where-Object -FilterScript { $_.Check -eq 'NotChecked' }) }
+    }
+
+    It 'says which check was not done when <Component> could not be read (<Where>)' -ForEach @(
+        @{ Where = 'Want'; Component = 'PoolAccount'; Check = 'PoolIdentity'; Text = 'the account of the pool in SharePoint' }
+        @{ Where = 'Want'; Component = 'PoolAccountSid'; Check = 'PoolIdentity'; Text = 'the SID of the account of the pool in SharePoint' }
+        @{ Where = 'Site'; Component = 'PoolIdentity'; Check = 'PoolIdentity'; Text = 'the identity of the pool in IIS' }
+        @{ Where = 'Site'; Component = 'PoolIdentitySid'; Check = 'PoolIdentity'; Text = 'the SID of the identity of the pool in IIS' }
+        @{ Where = 'Want'; Component = 'Authentication'; Check = 'AuthenticationMismatch'; Text = 'the authentication' }
+        @{ Where = 'Site'; Component = 'Authentication'; Check = 'AuthenticationMismatch'; Text = 'the authentication' }
+        @{ Where = 'Site'; Component = 'AuthenticationProviders'; Check = 'AuthenticationMismatch'; Text = 'the Windows providers of the authentication' }
+        @{ Where = 'Want'; Component = 'Urls'; Check = 'UrlNotBound'; Text = 'the URLs of the alternate access mappings' }
+        @{ Where = 'Server'; Component = 'Certificates'; Check = 'CertificateCoverage'; Text = 'the certificates of the bindings' }
+    ) {
+        $unread = @{ Unread = @((New-Unread -Component $Component)) }
+        $rows = Get-CaseRows -Bindings $https -WantExtra $(if ($Where -eq 'Want') { $unread } else { @{} }) -SiteExtra $(if ($Where -eq 'Site') { $unread } else { @{} }) -ServerExtra $(if ($Where -eq 'Server') { $unread } else { @{} })
+        $found = Get-NotChecked -Rows $rows
+        @($found).Count | Should -Be 1
+        $found[0].Detail | Should -BeExactly "Could not be read: $Text`: the check $Check was not done for this site."
+        $found[0].Server | Should -Be 'SRVWFE1'
+        $found[0].Site | Should -Be 'SharePoint - 80'
+        $found[0].IsInfo | Should -BeTrue
+        Get-Severity -Row $found[0] | Should -Be 'warn'
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Count | Should -Be 0
+    }
+
+    It 'has the columns of the other rows and a recommendation that says what to check and that nothing is changed or printed' {
+        $rows = Get-CaseRows -WantExtra @{ Unread = @((New-Unread -Component 'Urls' -Reason 'access denied')) }
+        $found = Get-NotChecked -Rows $rows
+        @($found[0].PSObject.Properties.Name) | Should -Be $columns
+        $found[0].Farm | Should -Be 'CONTENT'
+        $found[0].Recommendation | Should -Match 'not a finding about IIS'
+        $found[0].Recommendation | Should -Match 'farm administrator and a local administrator of the server'
+        $found[0].Recommendation | Should -Match 'CredSSP'
+        $found[0].Recommendation | Should -Match 'again at the next run'
+        $found[0].Recommendation | Should -Match 'never changes IIS and never prints a secret'
+    }
+
+    It 'gives the reason only when there is one' {
+        $rows = Get-CaseRows -WantExtra @{ Unread = @((New-Unread -Component 'PoolAccount' -Reason '   '), (New-Unread -Component 'Urls' -Reason 'access denied')) }
+        $found = Get-NotChecked -Rows $rows
+        @($found).Count | Should -Be 1
+        $found[0].Detail | Should -BeExactly 'Could not be read: the account of the pool in SharePoint, the URLs of the alternate access mappings (access denied): the checks PoolIdentity and UrlNotBound were not done for this site.'
+    }
+
+    It 'merges the components of one site in one row, said once each, and names the checks (<Name>)' -ForEach @(
+        @{ Name = 'two checks'; Detail = 'Could not be read: the account of the pool in SharePoint, the authentication, the SID of the identity of the pool in IIS: the checks PoolIdentity and AuthenticationMismatch were not done for this site.' }
+    ) {
+        $want = @{ Unread = @((New-Unread -Component 'PoolAccount'), (New-Unread -Component 'Authentication')) }
+        $site = @{ Unread = @((New-Unread -Component 'PoolIdentitySid'), (New-Unread -Component 'Authentication')) }
+        $rows = Get-CaseRows -WantExtra $want -SiteExtra $site
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+        $rows[0].Detail | Should -BeExactly $Detail
+    }
+
+    It 'names three checks with commas and and' {
+        $want = @{ Unread = @((New-Unread -Component 'PoolAccount'), (New-Unread -Component 'Authentication'), (New-Unread -Component 'Urls')) }
+        $rows = Get-CaseRows -WantExtra $want
+        @($rows).Count | Should -Be 1
+        $rows[0].Detail | Should -Match 'the checks PoolIdentity, AuthenticationMismatch and UrlNotBound were not done for this site\.$'
+    }
+
+    It 'is never dropped by an exception, whatever it names (<Name>)' -ForEach @(
+        @{ Name = 'the check of the component'; Exception = @{ Check = 'PoolIdentity' } }
+        @{ Name = 'the site'; Exception = @{ Check = 'PoolIdentity'; Site = 'SharePoint - 80' } }
+        @{ Name = 'the server'; Exception = @{ Check = 'PoolIdentity'; Server = 'SRVWFE1' } }
+        @{ Name = 'NotChecked itself'; Exception = @{ Check = 'NotChecked' } }
+        @{ Name = 'NotChecked on the server and the site'; Exception = @{ Check = 'NotChecked'; Server = 'SRVWFE1'; Site = 'SharePoint - 80' } }
+    ) {
+        $rows = Get-CaseRows -WantExtra @{ Unread = @((New-Unread -Component 'PoolAccountSid')) } -Setting (Get-Excepting -Exception $Exception)
+        @($rows).Count | Should -Be 1
+        $rows[0].Check | Should -Be 'NotChecked'
+    }
+
+    It 'is not dropped by a setting that was built by hand and names NotChecked (turned off, or excepted)' {
+        $exception = [PSCustomObject]@{ Check = 'NotChecked'; Site = ''; Server = ''; Binding = '' }
+        $setting = [PSCustomObject]@{ Disabled = @('NotChecked'); Exceptions = @($exception) }
+        $rows = Get-CaseRows -WantExtra @{ Unread = @((New-Unread -Component 'PoolAccountSid')) } -Setting $setting
+        @(Get-NotChecked -Rows $rows).Count | Should -Be 1
+    }
+
+    It 'is not dropped by the turning off of another check, and not by the turning off of itself' -ForEach @(
+        @{ Disable = 'UrlNotBound' }
+        @{ Disable = 'PoolMismatch' }
+        @{ Disable = 'NotChecked' }
+    ) {
+        $rows = Get-CaseRows -WantExtra @{ Unread = @((New-Unread -Component 'PoolAccountSid')) } -Setting (Get-Disabled -Check $Disable)
+        @(Get-NotChecked -Rows $rows).Count | Should -Be 1
+    }
+
+    It 'leaves out the components of a check that is turned off, and writes no row when none is left' {
+        $both = @{ Unread = @((New-Unread -Component 'PoolAccount'), (New-Unread -Component 'Urls')) }
+        $some = Get-CaseRows -WantExtra $both -Setting (Get-Disabled -Check 'UrlNotBound')
+        @(Get-NotChecked -Rows $some).Count | Should -Be 1
+        (Get-NotChecked -Rows $some)[0].Detail | Should -BeExactly 'Could not be read: the account of the pool in SharePoint: the check PoolIdentity was not done for this site.'
+        $none = Get-CaseRows -WantExtra $both -Setting (Get-Disabled -Check 'UrlNotBound', 'PoolIdentity')
+        @(Get-NotChecked -Rows $none).Count | Should -Be 0
+        $sole = Get-CaseRows -WantExtra @{ Unread = @((New-Unread -Component 'Urls')) } -Setting (Get-Disabled -Check 'UrlNotBound')
+        @(Get-NotChecked -Rows $sole).Count | Should -Be 0
+    }
+
+    It 'takes the Verified row of the site away, as any finding does' {
+        $rows = Get-CaseRows -WantExtra @{ Unread = @((New-Unread -Component 'Urls')) }
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Count | Should -Be 0
+        $clean = Get-CaseRows
+        @($clean | Where-Object -FilterScript { $_.Check -eq 'Verified' }).Count | Should -Be 1
+    }
+
+    It 'stays silent for a property that is $null or missing without an Unread entry' {
+        $rows = Get-CaseRows -WantExtra @{ PoolAccount = $null; PoolAccountSid = $null; Authentication = $null; Urls = $null } -SiteExtra @{ PoolIdentity = $null; Authentication = $null } -ServerExtra @{ Certificates = $null; Loopback = $null; Unread = @() }
+        @($rows | Where-Object -FilterScript { $_.Check -ne 'Verified' }).Count | Should -Be 0
+        @(Get-NotChecked -Rows (Get-CaseRows)).Count | Should -Be 0
+    }
+
+    It 'says nothing about the certificates for a site that has no secure binding with a certificate (<Name>)' -ForEach @(
+        @{ Name = 'http only'; Port = 80; Protocol = 'http'; Thumbprint = '' }
+        @{ Name = 'https with no thumbprint'; Port = 443; Protocol = 'https'; Thumbprint = '' }
+    ) {
+        $bindings = @((New-Bind -Protocol $Protocol -Port $Port -Thumbprint $Thumbprint))
+        $rows = Get-CaseRows -Bindings $bindings -ServerExtra @{ Unread = @((New-Unread -Component 'Certificates')) }
+        @(Get-NotChecked -Rows $rows).Count | Should -Be 0
+    }
+
+    It 'gives one row for the server, with no site, when the loopback could not be read, whatever the number of sites' {
+        $sites = @((New-Site -Name 'SharePoint - 80'), (New-Site -Name 'SharePoint - 8080' -Id 200 -Bindings @((New-Bind -Port 8080))))
+        $wants = @((New-Want -Name 'SharePoint - 80'), (New-Want -Name 'SharePoint - 8080' -Bindings @((New-Bind -Port 8080))))
+        $rows = Get-Rows -Want $wants -Servers @((New-Srv -Sites $sites -Extra @{ Unread = @((New-Unread -Component 'Loopback' -Reason 'registry not reachable')) }))
+        $found = Get-NotChecked -Rows $rows
+        @($found).Count | Should -Be 1
+        $found[0].Site | Should -BeExactly ''
+        $found[0].Server | Should -Be 'SRVWFE1'
+        $found[0].Detail | Should -BeExactly 'Could not be read: the loopback settings (registry not reachable): the check LoopbackCheck was not done for this server.'
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Site.Length -gt 0 }).Count | Should -Be 2
+    }
+
+    It 'gives no row for the loopback when its check is off, and takes the Verified row of the server away when it was not read' {
+        $unread = @{ Unread = @((New-Unread -Component 'Loopback')) }
+        $off = Get-CaseRows -ServerExtra $unread -Setting (Get-Disabled -Check 'LoopbackCheck')
+        @(Get-NotChecked -Rows $off).Count | Should -Be 0
+        $loop = New-Loop -Disable 1 -Hosts @((New-LoopHost -Name 'portal.contoso.com'))
+        $rows = Get-CaseRows -ServerExtra @{ Loopback = $loop; Unread = @((New-Unread -Component 'Loopback')) }
+        @(Get-NotChecked -Rows $rows).Count | Should -Be 1
+        @($rows | Where-Object -FilterScript { $_.Check -eq 'Verified' -and $_.Site -eq '' }).Count | Should -Be 0
+    }
+
+    It 'gives one row for each server and each site' {
+        $servers = @((New-Srv -Name 'SRVWFE1'), (New-Srv -Name 'SRVWFE2'))
+        $rows = Get-Rows -Want @((New-Want -Extra @{ Unread = @((New-Unread -Component 'Urls')) })) -Servers $servers
+        $found = Get-NotChecked -Rows $rows
+        @($found).Count | Should -Be 2
+        @($found | ForEach-Object -Process { $_.Server } | Sort-Object) | Should -Be @('SRVWFE1', 'SRVWFE2')
+    }
+
+    It 'says nothing for a site that the server should not host, that is not in IIS, or a server that could not be read' {
+        $unread = @{ Unread = @((New-Unread -Component 'Urls')) }
+        $off = Get-Rows -Want @((New-Want -Extra $unread)) -Servers @((New-Srv -Web $false))
+        @(Get-NotChecked -Rows $off).Count | Should -Be 0
+        $none = Get-Rows -Want @((New-Want -Extra $unread)) -Servers @((New-Srv -Sites @((New-Site -Name 'Another site'))))
+        @(Get-NotChecked -Rows $none).Count | Should -Be 0
+        $unreadServer = Get-Rows -Want @((New-Want -Extra $unread)) -Servers @((New-Srv -Read $false -Extra @{ Unread = @((New-Unread -Component 'Loopback')) }))
+        @($unreadServer).Count | Should -Be 0
+    }
+
+    It 'ignores an entry that is not usable and accepts a plain name (<Name>)' -ForEach @(
+        @{ Name = 'unknown component'; Entries = @([PSCustomObject]@{ Component = 'Nothing'; Reason = '' }); Expected = 0 }
+        @{ Name = 'empty component'; Entries = @([PSCustomObject]@{ Component = ''; Reason = 'x' }); Expected = 0 }
+        @{ Name = 'null entry'; Entries = @($null); Expected = 0 }
+        @{ Name = 'entry with no Component'; Entries = @([PSCustomObject]@{ Reason = 'x' }); Expected = 0 }
+        @{ Name = 'a plain name'; Entries = @('Urls'); Expected = 1 }
+        @{ Name = 'the case of the component'; Entries = @([PSCustomObject]@{ Component = 'URLS'; Reason = '' }); Expected = 1 }
+    ) {
+        $rows = Get-CaseRows -WantExtra @{ Unread = $Entries }
+        @(Get-NotChecked -Rows $rows).Count | Should -Be $Expected
+    }
+
+    It 'comes after the failures and before the Verified rows' {
+        $bindings = @((New-Bind -Protocol 'http'))
+        $want = New-Want -Bindings @((New-Bind -Protocol 'http'), (New-Bind -Protocol 'http' -Port 8080)) -Extra @{ Unread = @((New-Unread -Component 'Urls')) }
+        $site = New-Site -Bindings $bindings
+        $loop = New-Loop -Disable 1 -Hosts @((New-LoopHost -Name 'portal.contoso.com'))
+        $rows = Get-Rows -Want @($want) -Servers @((New-Srv -Sites @($site) -Extra @{ Loopback = $loop }))
+        @($rows | ForEach-Object -Process { $_.Check }) | Should -Be @('MissingBinding', 'NotChecked', 'Verified')
     }
 }

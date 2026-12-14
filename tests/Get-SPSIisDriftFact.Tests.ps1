@@ -56,6 +56,14 @@ public class SPSWeatherTestBrokenSettings {
         $global:IisFactTest.WebApplications
     }
 
+    # The farm entry point defines a function with this name when none exists: it is the replaceable part of the resolution of an account
+    function global:Get-SPSAccountSid {
+        param([System.String]$Account)
+        $sid = $global:IisFactTest.Sids[$Account]
+        if ($null -eq $sid) { throw 'Some or all identity references could not be translated.' }
+        $sid
+    }
+
     function script:New-Settings {
         param([string]$Comment = 'SharePoint', [bool]$Windows = $true, [bool]$ClaimsWindows = $false, [bool]$Anonymous = $false, [bool]$Basic = $false, [bool]$Claims = $false, [bool]$DisableKerberos = $false)
         [PSCustomObject]@{
@@ -84,7 +92,7 @@ public class SPSWeatherTestBrokenSettings {
     }
     function script:Invoke-DriftFact {
         param($WebApplications)
-        $global:IisFactTest = @{ WebApplications = @($WebApplications) }
+        $global:IisFactTest = @{ WebApplications = @($WebApplications); Sids = @{ 'CONTOSO\svcspsiisapp' = 'S-1-5-21-1-2-3-1001'; 'svcspsiisapp@contoso.com' = 'S-1-5-21-1-2-3-1001' } }
         InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
             param($Cred)
             Mock Invoke-SPSCommand { & $ScriptBlock @($Arguments) }
@@ -94,7 +102,7 @@ public class SPSWeatherTestBrokenSettings {
 }
 
 AfterAll {
-    foreach ($name in 'Get-SPServer', 'Get-SPWebApplication') { Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue }
+    foreach ($name in 'Get-SPServer', 'Get-SPWebApplication', 'Get-SPSAccountSid') { Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue }
     Remove-Variable -Name IisFactTest -Scope Global -ErrorAction SilentlyContinue
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
 }
@@ -131,6 +139,121 @@ Describe 'Get-SPSIisDriftFact: the zone and the account of the pool' {
         $fact.Expected[0].PoolAccount | Should -Be ''
         $fact.Expected[0].Authentication.Windows | Should -BeTrue
         @($fact.Expected[0].Urls) | Should -Be @('https://intranet.contoso.com')
+    }
+}
+
+Describe 'Get-SPSIisDriftFact: the SID of the account of the pool' {
+    It 'resolves the account (<Name>)' -ForEach @(
+        @{ Name = 'DOMAIN\user'; Account = 'CONTOSO\svcspsiisapp' }
+        @{ Name = 'a UPN'; Account = 'svcspsiisapp@contoso.com' }
+    ) {
+        $fact = Invoke-DriftFact -WebApplications @((New-WebApp -Account $Account))
+        $fact.Expected[0].PoolAccount | Should -Be $Account
+        $fact.Expected[0].PoolAccountSid | Should -Be 'S-1-5-21-1-2-3-1001'
+        @($fact.Expected[0].Unread).Count | Should -Be 0
+    }
+
+    It 'gives an empty SID, and says so, when the account is read but cannot be resolved, and keeps the account' {
+        $fact = Invoke-DriftFact -WebApplications @((New-WebApp -Account 'CONTOSO\nobody'))
+        $fact.Expected[0].PoolAccount | Should -Be 'CONTOSO\nobody'
+        $fact.Expected[0].PoolAccountSid | Should -Be ''
+        @($fact.Expected[0].Unread).Count | Should -Be 1
+        $fact.Expected[0].Unread[0].Component | Should -Be 'PoolAccountSid'
+        $fact.Expected[0].Unread[0].Reason | Should -Match 'SID'
+        $fact.Expected[0].Unread[0].Reason | Should -Match 'could not be translated'
+    }
+
+    It 'resolves nothing when there is no account, and says only that the account was not read' {
+        $webApp = New-WebApp
+        $webApp.ApplicationPool = $null
+        $fact = Invoke-DriftFact -WebApplications @($webApp)
+        $fact.Expected[0].PoolAccountSid | Should -Be ''
+        @($fact.Expected[0].Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('PoolAccount')
+    }
+
+    It 'gives the SID of the web application to each of its sites' {
+        $zones = [ordered]@{ ([SPSWeatherTestUrlZone]::Default) = (New-Settings -Comment 'A'); ([SPSWeatherTestUrlZone]::Intranet) = (New-Settings -Comment 'B') }
+        $fact = Invoke-DriftFact -WebApplications @((New-WebApp -Zones $zones))
+        @($fact.Expected | ForEach-Object -Process { $_.PoolAccountSid }) | Should -Be @('S-1-5-21-1-2-3-1001', 'S-1-5-21-1-2-3-1001')
+    }
+
+    It 'resolves the account by itself on a farm where nothing replaces the function (an account that cannot exist is not found)' {
+        Remove-Item -Path 'Function:\Get-SPSAccountSid'
+        try {
+            $fact = Invoke-DriftFact -WebApplications @((New-WebApp -Account 'SPSWEATHERNODOMAIN\spsweather-nobody'))
+            $fact.Expected[0].PoolAccountSid | Should -Be ''
+            $fact.Expected[0].Unread[0].Component | Should -Be 'PoolAccountSid'
+        }
+        finally {
+            function global:Get-SPSAccountSid {
+                param([System.String]$Account)
+                $sid = $global:IisFactTest.Sids[$Account]
+                if ($null -eq $sid) { throw 'Some or all identity references could not be translated.' }
+                $sid
+            }
+        }
+    }
+}
+
+Describe 'Get-SPSIisDriftFact: what could not be read (Unread)' {
+    It 'is an empty array, never $null, when everything was read' {
+        $mappings = @((New-Mapping -Zone 'Default' -Incoming 'https://intranet.contoso.com'))
+        $fact = Invoke-DriftFact -WebApplications @((New-WebApp -Mappings $mappings))
+        $null -ne $fact.Expected[0].Unread | Should -BeTrue
+        $fact.Expected[0].Unread -is [System.Array] | Should -BeTrue
+        @($fact.Expected[0].Unread).Count | Should -Be 0
+    }
+
+    It 'says PoolAccount with an empty reason when PowerShell swallowed the failure' {
+        $webApp = New-WebApp
+        $webApp.ApplicationPool = [SPSWeatherTestBrokenPool]::new()
+        $unread = (Invoke-DriftFact -WebApplications @($webApp)).Expected[0].Unread
+        @($unread).Count | Should -Be 1
+        $unread[0].Component | Should -Be 'PoolAccount'
+        $unread[0].Reason | Should -Be ''
+        @($unread[0].PSObject.Properties.Name) | Should -Be @('Component', 'Reason')
+    }
+
+    It 'says Authentication, with an empty reason when the setting came back $null (<Name>)' -ForEach @(
+        @{ Name = 'the getter fails'; Source = { $settings = [SPSWeatherTestBrokenSettings]::new(); $settings.Break = 'AllowAnonymous'; $settings } }
+        @{ Name = 'the setting does not exist'; Source = { $settings = New-Settings -Comment 'Broken'; $settings.PSObject.Properties.Remove('DisableKerberos'); $settings } }
+    ) {
+        $zones = [ordered]@{ ([SPSWeatherTestUrlZone]::Default) = (& $Source) }
+        $mappings = @((New-Mapping -Zone 'Default' -Incoming 'https://intranet.contoso.com'))
+        $unread = @((Invoke-DriftFact -WebApplications @((New-WebApp -Zones $zones -Mappings $mappings))).Expected[0].Unread)
+        $unread.Count | Should -Be 1
+        $unread[0].Component | Should -Be 'Authentication'
+        $unread[0].Reason | Should -Be ''
+    }
+
+    It 'says Urls, with an empty reason when the mappings came back $null, and with nothing for a zone that has no mapping' -ForEach @(
+        @{ Name = 'the getter fails'; Source = { $webApp = [SPSWeatherTestBrokenWebApplication]::new(); $webApp.ApplicationPool = [PSCustomObject]@{ Name = 'PoolIntranet'; Username = 'CONTOSO\svcspsiisapp' }; $webApp.IisSettings = [ordered]@{ ([SPSWeatherTestUrlZone]::Default) = (New-Settings) }; $webApp }; Expected = 1 }
+        @{ Name = 'a mapping fails'; Source = { $webApp = New-WebApp; $webApp.AlternateUrls = @([SPSWeatherTestBrokenMapping]::new()); $webApp }; Expected = 1 }
+        @{ Name = 'no mapping for the zone'; Source = { New-WebApp -Mappings @((New-Mapping -Zone 'Extranet' -Incoming 'https://x.contoso.com')) }; Expected = 0 }
+    ) {
+        $unread = @((Invoke-DriftFact -WebApplications @((& $Source))).Expected[0].Unread)
+        $unread.Count | Should -Be $Expected
+        if ($Expected -gt 0) {
+            $unread[0].Component | Should -Be 'Urls'
+            $unread[0].Reason | Should -Be ''
+        }
+    }
+
+    It 'lists each component that could not be read, once, for the site concerned only' {
+        $broken = [SPSWeatherTestBrokenSettings]::new()
+        $broken.Break = 'DisableKerberos'
+        $zones = [ordered]@{ ([SPSWeatherTestUrlZone]::Default) = $broken; ([SPSWeatherTestUrlZone]::Intranet) = (New-Settings -Comment 'Fine') }
+        $webApp = New-WebApp -Zones $zones -Account 'CONTOSO\nobody'
+        $webApp.PSObject.Properties.Remove('AlternateUrls')
+        $fact = Invoke-DriftFact -WebApplications @($webApp)
+        @($fact.Expected[0].Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('PoolAccountSid', 'Authentication', 'Urls')
+        @($fact.Expected[1].Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('PoolAccountSid', 'Urls')
+    }
+
+    It 'never holds a secret' {
+        $webApp = New-WebApp
+        $webApp.ApplicationPool | Add-Member -MemberType NoteProperty -Name Password -Value 'S3cret!Pool'
+        ((Invoke-DriftFact -WebApplications @($webApp)) | ConvertTo-Json -Depth 8) | Should -Not -Match 'S3cret|Password'
     }
 }
 
