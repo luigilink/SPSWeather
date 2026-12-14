@@ -680,7 +680,7 @@ Describe 'the dates, the exceptions and the findings that are not about a change
         $rows = Get-Rows -Want @((New-Want)) -Servers @($good, $bad)
         $baseline = Get-Rows -Want @((New-Want)) -Servers $plain
         @($rows | ForEach-Object -Process { "$($_.Server)|$($_.Check)|$($_.Site)" }) | Should -Be @($baseline | ForEach-Object -Process { "$($_.Server)|$($_.Check)|$($_.Site)" })
-        (Get-CheckRow -Rows $rows -Check 'Verified').Count | Should -Be 1
+        @(Get-CheckRow -Rows $rows -Check 'Verified').Count | Should -Be 1
         (Get-CheckRow -Rows $rows -Check 'Verified')[0].Server | Should -Be 'SRVWFE2'
     }
 
