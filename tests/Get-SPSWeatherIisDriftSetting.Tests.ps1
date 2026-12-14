@@ -4,7 +4,7 @@
 BeforeAll {
     $repoRoot = Split-Path -Path $PSScriptRoot -Parent
     Import-Module -Name (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/SPSWeather.Common.psd1') -Force
-    $script:checks = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference')
+    $script:checks = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference', 'PoolIdentity', 'AuthenticationMismatch', 'CertificateCoverage', 'UrlNotBound', 'LoopbackCheck')
 }
 
 AfterAll {
@@ -39,6 +39,25 @@ Describe 'Get-SPSWeatherIisDriftSetting: Disabled' {
         @($setting.Disabled) | Should -Be @('PoolMismatch', 'ServerDifference')
         @($setting.Messages).Count | Should -Be 0
         @($setting.Record.disabled) | Should -Be @('IisDrift.PoolMismatch', 'IisDrift.ServerDifference')
+    }
+
+    It 'turns off each of the checks of the second batch, whatever the case (<Name>)' -ForEach @(
+        @{ Name = 'PoolIdentity' }
+        @{ Name = 'AuthenticationMismatch' }
+        @{ Name = 'CertificateCoverage' }
+        @{ Name = 'UrlNotBound' }
+        @{ Name = 'LoopbackCheck' }
+    ) {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @($Name.ToLowerInvariant()) } }
+        @($setting.Messages).Count | Should -Be 0
+        @($setting.Disabled) | Should -Be @($Name)
+        @($setting.Record.disabled) | Should -Be @("IisDrift.$Name")
+        @($setting.Checks) | Should -Contain $Name
+    }
+
+    It 'lists the checks of the second batch in the message about a name that is not a check' {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @('Nope') } }
+        $setting.Messages[0] | Should -Match 'PoolIdentity, AuthenticationMismatch, CertificateCoverage, UrlNotBound, LoopbackCheck\)'
     }
 
     It 'takes a single name as a list of one' {
@@ -118,6 +137,40 @@ Describe 'Get-SPSWeatherIisDriftSetting: Exceptions' {
         @($setting.Exceptions).Count | Should -Be 0
         @($setting.Messages).Count | Should -BeGreaterOrEqual 1
         ($setting.Messages -join ' ') | Should -Match $Message
+    }
+
+    It 'accepts a Binding for the checks of the second batch that list bindings (<Check>)' -ForEach @(
+        @{ Check = 'CertificateCoverage' }
+        @{ Check = 'UrlNotBound' }
+    ) {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = $Check; Binding = ':443:Portal.Contoso.com' }) } }
+        @($setting.Messages).Count | Should -Be 0
+        @($setting.Exceptions).Count | Should -Be 1
+        $setting.Exceptions[0].Check | Should -Be $Check
+        $setting.Exceptions[0].Binding | Should -Be '*:443:portal.contoso.com'
+    }
+
+    It 'does not use a Binding for the checks of the second batch that list none (<Check>)' -ForEach @(
+        @{ Check = 'PoolIdentity' }
+        @{ Check = 'AuthenticationMismatch' }
+        @{ Check = 'LoopbackCheck' }
+    ) {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = $Check; Binding = '*:443:' }) } }
+        @($setting.Exceptions).Count | Should -Be 0
+        ($setting.Messages -join ' ') | Should -Match "not used by the check $Check"
+    }
+
+    It 'accepts an exception by Site or by Server for the checks of the second batch (<Check>, <Part>)' -ForEach @(
+        @{ Check = 'PoolIdentity'; Part = 'Site' }
+        @{ Check = 'AuthenticationMismatch'; Part = 'Site' }
+        @{ Check = 'CertificateCoverage'; Part = 'Server' }
+        @{ Check = 'UrlNotBound'; Part = 'Site' }
+        @{ Check = 'LoopbackCheck'; Part = 'Server' }
+    ) {
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = $Check; $Part = 'Value' }) } }
+        @($setting.Messages).Count | Should -Be 0
+        @($setting.Exceptions).Count | Should -Be 1
+        $setting.Exceptions[0].Check | Should -Be $Check
     }
 
     It 'reports an exception that is not a table, and keeps the valid ones' {

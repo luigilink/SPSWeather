@@ -7,10 +7,13 @@
         .DESCRIPTION
         The only place that reads the IisDrift block, so that the values a run uses and the ones its journal shows cannot drift apart.
         The check is on by default. Disabled lists the checks to turn off (MissingSite, MissingBinding, UnknownBinding, PoolMismatch,
-        UnexpectedSite, AmbiguousBinding, ServerDifference). Exceptions lists deliberate differences (monitoring, warm-up, a dedicated
+        UnexpectedSite, AmbiguousBinding, ServerDifference, PoolIdentity, AuthenticationMismatch, CertificateCoverage, UrlNotBound,
+        LoopbackCheck). Exceptions lists deliberate differences (monitoring, warm-up, a dedicated
         crawl URL): a table with Check and at least one of Site, Server and Binding ('address:port:host', as IIS writes it, with an
         empty address or '*' for all of them), and an optional Reason that is only for the people who read the configuration. An
-        exception with a Binding takes that binding out of the rows of the checks that list bindings and drops the row when none is left.
+        exception with a Binding takes that binding out of the rows of the checks that list bindings (MissingBinding, UnknownBinding,
+        AmbiguousBinding, ServerDifference, CertificateCoverage, UrlNotBound) and drops the row when none is left. The other checks are
+        narrowed by Site and Server only (LoopbackCheck is a row of the server with no site, so an exception for it is given by Server).
 
         A bad value (a name that is not one of the checks, an exception without anything to narrow it, an exception that holds a key that
         is not known such as a misspelled Server, a binding that is not 'address:port:host') is reported in Messages and ignored, the
@@ -37,8 +40,8 @@
         $Config
     )
 
-    $known = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference')
-    $withBinding = @('MissingBinding', 'UnknownBinding', 'AmbiguousBinding', 'ServerDifference')
+    $known = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference', 'PoolIdentity', 'AuthenticationMismatch', 'CertificateCoverage', 'UrlNotBound', 'LoopbackCheck')
+    $withBinding = @('MissingBinding', 'UnknownBinding', 'AmbiguousBinding', 'ServerDifference', 'CertificateCoverage', 'UrlNotBound')
     $settingNames = @('Disabled', 'Exceptions')
     $exceptionKeys = @('Check', 'Site', 'Server', 'Binding', 'Reason')
     $messages = New-Object -TypeName System.Collections.ArrayList

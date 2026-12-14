@@ -7,7 +7,7 @@ server is added. It is a recurring cause of incidents that are hard to explain: 
 server name, pages come without styles, the result differs from one web front end to another behind the load balancer.
 
 Since **3.7.0** SPSWeather compares, on every server of the farm, **the IIS sites with what SharePoint expects of them**, and the servers with each
-other. It only **reads**: nothing is ever changed in IIS, and no secret is read (the identity of an application pool is not read at all).
+other. It only **reads**: nothing is ever changed in IIS, and no secret is read (the account of an application pool is read, never its password).
 
 The check is **on by default**. A site that matches what SharePoint expects on a server gets a **`Verified` row**, so that what passed is counted; a site that has a finding, even one that an exception hides, gets none. The release notes announce that a first run can show new
 lines on a farm that has manual changes: that is what the check is for.
@@ -17,7 +17,10 @@ lines on a farm that has manual changes: that is what the check is for.
 For each IIS site of each zone of each web application, Central Administration included, SharePoint holds the **name of the site** (the *server
 comment* of the IIS settings), the **application pool** of the web application and its **bindings** (the normal ones as `http`, the secure ones as
 `https`). On each server SPSWeather reads the IIS sites with their state, their pool and their HTTP and HTTPS bindings, with the thumbprint of the
-certificate of a secure binding.
+certificate of a secure binding. Since **3.10.0** SharePoint also holds the **account** of the application pool, the **authentication** of the zone and
+its **alternate access mappings**, and SPSWeather reads from each server the **identity** of the pools (the type and the account, never the password), the
+**authentication** of each site, the **subject and the names** of the certificates that the HTTPS bindings use, and the two values that decide the
+**loopback check** (`DisableLoopbackCheck` and `BackConnectionHostNames`).
 
 A binding is written as IIS writes it, **`address:port:host`**, and compared as text: an empty address and `*` are the same address, and a host name
 has no case. A host-named secure site has an empty address (`:443:intranet.contoso.com`). The other protocols of a site (`net.tcp`, `net.pipe`) are
@@ -52,9 +55,17 @@ The servers are compared **with each other** only when they are expected to host
 | `AmbiguousBinding` | **Failure**, or Warning | Two **started** sites of a server have the same binding (failure, one row for each site, the SharePoint Web Services site included). Or a site that SharePoint does not manage has **no host header** on a port that a SharePoint site uses with one (warning; the address `*` overlaps any other address, and an IPv6 address is read whole): IIS picks the site, and therefore the `w3wp.exe` process, **before** SharePoint applies the alternate access mappings, so a request for a name that SharePoint does not bind can reach the wrong site. |
 | `ServerDifference` | Warning | A binding of a SharePoint site has a **different certificate** on a server than on the others. The row names the thumbprint of the server and the one that the others use. When no certificate is the most used, every server is reported, since none can be told to be right. |
 
+| `PoolIdentity` | Warning | The pool of the site does not run as the **account that SharePoint holds** for the web application (the account only: a password is never read). Two accounts are compared by their **SID**, which each side resolves, never by their names: `DOMAIN\user` and `user@domain.fqdn` are the same account when their SID is the same, and a local `svcapp` is not `CONTOSO\svcapp`. An account that could not be resolved is **not judged** (and said so, see `NotChecked`). A pool that runs as `NetworkService`, `ApplicationPoolIdentity` or another built-in identity while SharePoint holds a domain account is reported too. |
+| `AuthenticationMismatch` | **Failure**, or Warning | The authentication of the IIS site is not the one of the zone in SharePoint. **Failure**: SharePoint needs Windows authentication and IIS has it off. **Warning**: Windows or Basic authentication on in IIS that SharePoint does not have (Basic sends the credentials in clear text without SSL), Basic expected and off, anonymous authentication that does not match, or the Windows providers that differ (`NTLM` only when SharePoint has Kerberos off, `Negotiate` and `NTLM` otherwise; **no provider at all** is a difference too: IIS lets you clear the list). A **claims** zone has anonymous authentication **on** in IIS, which is how SharePoint configures it: that is never reported, and it is reported when it is **off**. |
+| `CertificateCoverage` | **Failure**, or Warning | The certificate of an HTTPS binding does not cover the host name that the binding serves: the host header of the binding, or the host of the HTTPS URLs of the zone that use its port when it has none. **Failure**: the certificate is not in the store of the server. **Warning**: its subject alternative names (its subject when it has none) do not cover the name. A wildcard covers **one** label (`*.contoso.com` covers `a.contoso.com`, not `a.b.contoso.com` nor `contoso.com`). A binding with **no host header** is judged on the URLs that no other binding of the site serves by name (a site with a default `*:443:` binding and a named SNI binding with another certificate is not mixed up), and a certificate is looked up in the **store that the binding names** (`My` when it names none). |
+| `UrlNotBound` | Warning | A URL of the **alternate access mappings** of the zone (incoming or public) is served by **no binding** of the site on a server that hosts it: same protocol, same port (80 and 443 by default) and a host header that is the host of the URL, or empty. A binding that SharePoint expects and that is missing is reported as `MissingBinding`, never twice (a missing binding with no host header stands for any host on its port). |
+| `LoopbackCheck` | Warning | A host name of the farm that **resolves to this server** is in neither `BackConnectionHostNames` nor covered by `DisableLoopbackCheck = 1`: a call through that name from this server is refused with a **401**, the usual cause of a crawl or a service call that fails. It is judged for a server, so its row has no site. A name that **could not be resolved** is never judged. |
+
 Changing a certificate is **not** a drift by itself, and adding and assigning an SSL certificate is the one manual change that SharePoint
 tolerates: only a certificate that **differs between the servers** is reported here (the expiry is the job of the *IIS site certificates* check).
 The certificate of the **SharePoint Web Services** site is never compared: it is not described by SharePoint, and it is not the same on each server.
+
+A part of a site that **could not be read** (the account or the identity of a pool, the authentication, the URLs, the certificates or the loopback settings of a server) is a **`NotChecked`** row that says which part and why, and that the checks that need it were not done: it is neither a finding nor a pass. It cannot be turned off and an exception does not hide it, and a site that has one gets no `Verified` row. A check that is turned off never says that something could not be read for it.
 
 One row is one **check, server and site**, whatever the number of bindings, and its `Detail` lists them. A site that is ambiguous for two reasons (a binding that another started site also has, and no host header on a port that a SharePoint site uses with one) is **one** row, with both in its `Detail` and the highest severity that is left once the exceptions are applied.
 
@@ -71,6 +82,17 @@ One row is one **check, server and site**, whatever the number of bindings, and 
   Site* of IIS, with no host header on port 443 or 80.
 - **`ServerDifference`.** Check that the certificate is valid, not expired and that it covers the public URL, then bind the same certificate on every
   server.
+- **`PoolIdentity`.** Find out who changed the identity of the pool in IIS, and put back the account of the web application. To change the account, change
+  the managed account of the web application in SharePoint, which sets the pool.
+- **`AuthenticationMismatch`.** Do not change the authentication in IIS: SharePoint sets it from the zone and resets it. Change the authentication
+  providers of the zone in Central Administration (or `Set-SPWebApplication -Zone`), or provision the site again.
+- **`CertificateCoverage`.** Bind a certificate whose subject alternative names include the host name (or a wildcard that covers it), on every server
+  that serves the binding. When the certificate is **not in the store**, import it (with its private key) on that server first.
+- **`UrlNotBound`.** Add the binding in SharePoint (the host header of the zone, or an alternate access mapping with a binding), or remove the URL from the
+  alternate access mappings if it is not used. A URL that a **load balancer** serves on another port, or in HTTP when it offloads SSL, has no binding by design:
+  list it in `IisDrift.Exceptions` with its `Binding`.
+- **`LoopbackCheck`.** Add the host names to `BackConnectionHostNames` (a multi-string value of `HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0`) and restart
+  the server or IIS, as Microsoft documents (KB 896861). `DisableLoopbackCheck = 1` also removes the 401, but it turns the check off for every name: it is the less safe of the two.
 
 ## Configuration
 
@@ -87,7 +109,7 @@ IisDrift = @{
 
 | Setting | Meaning |
 |---|---|
-| `Disabled` | The names of the checks to turn off: `MissingSite`, `MissingBinding`, `UnknownBinding`, `PoolMismatch`, `UnexpectedSite`, `AmbiguousBinding`, `ServerDifference` (without regard to case). |
+| `Disabled` | The names of the checks to turn off: `MissingSite`, `MissingBinding`, `UnknownBinding`, `PoolMismatch`, `UnexpectedSite`, `AmbiguousBinding`, `ServerDifference`, `PoolIdentity`, `AuthenticationMismatch`, `CertificateCoverage`, `UrlNotBound`, `LoopbackCheck` (without regard to case). |
 | `Exceptions` | A list of tables, for the differences that are deliberate. |
 
 An exception is a table with **`Check`** and at least one of **`Site`**, **`Server`** and **`Binding`**, and an optional **`Reason`** that is only for
@@ -105,7 +127,7 @@ Exceptions = @(
 
 - A **`Binding`** is written `address:port:host`, as IIS writes it, with `*` or nothing for all the addresses (`*:8081:` and `:8081:` are the same).
   The protocol is not part of it. A `Binding` takes **only that binding** out of a row, and the row is dropped when none is left. It only applies to
-  the checks that list bindings: `MissingBinding`, `UnknownBinding`, `AmbiguousBinding` and `ServerDifference`.
+  the checks that list bindings: `MissingBinding`, `UnknownBinding`, `AmbiguousBinding`, `ServerDifference`, `CertificateCoverage` and `UrlNotBound`. `LoopbackCheck` is about a server, so it is narrowed by `Server`.
 - An exception with only a `Site` or a `Server` drops the rows of that check for that site, or that server. A `Server` is its short name: `srv1` and `srv1.contoso.com` are the same, and a value with nothing before the first dot (`.contoso.com`) is refused.
 - An exception with **nothing to narrow it** (a `Check` alone) is refused: use `Disabled` to turn a check off.
 - An exception that holds a **key that is not known** (`Sevrer` for `Server`, `Sitee` for `Site`, for instance) is **ignored as a whole**, and the message says so: kept without
@@ -127,6 +149,7 @@ Exceptions = @(
 
 ## What it does not check yet
 
-The first version covers the sites, the bindings, the application pool and the certificate between the servers. It does not yet look at the
-identity of the pool, the authentication providers, whether a certificate covers the public URL, whether each URL of the alternate access mappings
-has a binding, `BackConnectionHostNames` and `DisableLoopbackCheck`, nor at **when** a binding changed (the history of the snapshots could tell).
+The check covers the sites, the bindings, the application pool and its account, the authentication, the certificate between the servers and the name that it
+covers, the URLs of the alternate access mappings and the loopback check. It does not yet look at **when** a binding changed, nor at who changed it (the history
+of the snapshots could tell). It does not judge the expiry of a certificate (the *IIS site certificates* check does), the other authentication settings of a site
+(kernel mode, extended protection), nor a name that **resolves to a load balancer**: only a name that resolves to the server itself needs `BackConnectionHostNames`.
