@@ -50,8 +50,9 @@ of **its own SQL server**: two servers that hold a database of the same name nev
 size, so that a SQL server that does not answer cannot delay the report.
 
 **Remote BLOB Storage**: Microsoft's limit includes the external BLOBs, which SQL Server cannot see, so the size read here does not
-count them. The row of a database that uses RBS is meant to say so in a note, but **that note does not show yet** ([#149](https://github.com/luigilink/SPSWeather/issues/149)):
-if you use RBS, keep in mind that the real size is larger than the one shown.
+count them. The row of a database that uses RBS says so in its note, and such a database is **never said to be fine** (no `Verified` size for it): the real size is
+larger than the one shown. SPSWeather reads whether RBS is on from the `Enabled` property of the settings of the content database; when it cannot be read, the check
+says nothing about the external BLOBs rather than saying that there are none.
 
 ## What a row looks like
 

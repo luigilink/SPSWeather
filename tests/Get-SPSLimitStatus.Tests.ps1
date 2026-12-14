@@ -20,9 +20,18 @@ BeforeAll {
         @(1..$WebApplication.Paths | ForEach-Object { [PSCustomObject]@{ Name = "p$_" } })
     }
     function script:New-SpDatabase {
-        param([string]$Name, [int]$Sites = 1, $Address = 'SQL1', $Rbs = $false, [switch]$RbsThrows)
-        $settings = [PSCustomObject]@{ Rbs = $Rbs; Throws = [bool]$RbsThrows }
-        $settings | Add-Member -MemberType ScriptMethod -Name Enabled -Value { if ($this.Throws) { throw 'not available' }; $this.Rbs }
+        param([string]$Name, [int]$Sites = 1, $Address = 'SQL1', $Rbs = $false, [switch]$RbsThrows, [switch]$RbsAsMethod, [switch]$NoRbsSettings)
+        # The real SPRemoteBlobStorageSettings has Enabled as a property (read on a Subscription Edition farm), and no method of that name
+        if ($RbsThrows) {
+            $settings = New-Object -TypeName PSObject
+            $settings | Add-Member -MemberType ScriptProperty -Name Enabled -Value { throw 'not available' }
+        }
+        elseif ($RbsAsMethod) {
+            $settings = [PSCustomObject]@{ Rbs = $Rbs }
+            $settings | Add-Member -MemberType ScriptMethod -Name Enabled -Value { $this.Rbs }
+        }
+        else { $settings = [PSCustomObject]@{ Enabled = $Rbs } }
+        if ($NoRbsSettings) { $settings = $null }
         [PSCustomObject]@{ Name = $Name; Server = [PSCustomObject]@{ Address = $Address }; CurrentSiteCount = $Sites; WarningSiteCount = 9000; RemoteBlobStorageSettings = $settings }
     }
     function script:Set-Farm {
@@ -57,6 +66,28 @@ Describe 'Get-SPSLimitFact' {
         $fact.ContentDatabases[0].Rbs | Should -BeTrue
         $fact.ContentDatabases[1].Rbs | Should -BeFalse
         $fact.ContentDatabases[1].SqlServer | Should -Be 'SQL2'
+    }
+
+    It 'reads Enabled as a property, the shape of the real SPRemoteBlobStorageSettings, and never as a method that it does not have' {
+        Set-Farm -Databases @((New-SpDatabase -Name 'ON' -Rbs $true), (New-SpDatabase -Name 'OFF' -Rbs $false))
+        $fact = Invoke-Fact
+        $fact.ContentDatabases[0].Rbs | Should -Be $true
+        $fact.ContentDatabases[1].Rbs | Should -Be $false
+        $real = [PSCustomObject]@{ Enabled = $true }
+        @($real.PSObject.Methods.Name) | Should -Not -Contain 'Enabled'
+    }
+
+    It 'says nothing about Remote BLOB Storage for a settings object that only has a method called Enabled, which the real one does not have' {
+        Set-Farm -Databases @(New-SpDatabase -Name 'A' -Rbs $true -RbsAsMethod)
+        $fact = Invoke-Fact
+        $fact.ContentDatabases[0].Rbs | Should -BeNullOrEmpty
+    }
+
+    It 'says nothing (not false) about Remote BLOB Storage for a database with no settings, or a value that is not a Boolean' {
+        Set-Farm -Databases @((New-SpDatabase -Name 'NONE' -NoRbsSettings), (New-SpDatabase -Name 'TEXT' -Rbs 'yes'))
+        $fact = Invoke-Fact
+        $fact.ContentDatabases[0].Rbs | Should -BeNullOrEmpty
+        $fact.ContentDatabases[1].Rbs | Should -BeNullOrEmpty
     }
 
     It 'says nothing (not false) about Remote BLOB Storage when it cannot be read' {

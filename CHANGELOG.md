@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   short alert email, the cockpit (identity: server, check and target) and the titles in en-US and fr-FR follow the other product sections. New wiki section *SQL Server* of the page *Version baseline*,
   and its day-to-day how-to *Adding a CVE, a Public Update or a SQL Server update* (#177).
 
+### Fixed
+
+- **Supported limits: the note about Remote BLOB Storage now shows (#149).** The collector called `RemoteBlobStorageSettings.Enabled()`, a method that does not exist: `Enabled` is a property of `SPRemoteBlobStorageSettings` (read on a Subscription Edition farm, where the call failed and the error was swallowed, so `Rbs` stayed empty for every database). The row of a database that uses Remote BLOB Storage now says that the limit includes the external BLOBs, which are not counted, and such a database never gets a `Verified` size. A settings object that is missing, or a value that is not true or false, still gives no answer rather than `false`. The test used a mocked `Enabled()` method and passed whatever the farm did: it now has the shape of the real object, and fails with the old code.
+
 ## [3.9.0] - 2026-12-09
 
 ### Added
