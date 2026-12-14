@@ -301,8 +301,8 @@ Describe 'Get-SPSIisSiteFact: the IIS sites of a server' {
 Describe 'Get-SPSIisDriftStatus' {
     BeforeAll {
         function script:Invoke-Status {
-            param($Fact, $Sites = @{}, $Setting = $null, [string[]]$Servers = @('WFE1', 'WFE2'), [switch]$FactThrows, $Unreachable = @(), [switch]$JudgeThrows, $Extra = @{}, [switch]$CaptureJudge)
-            $global:IisStatusTest = @{ Fact = $Fact; Sites = $Sites; FactThrows = [bool]$FactThrows; Unreachable = @($Unreachable); JudgeThrows = [bool]$JudgeThrows; Extra = $Extra; CaptureJudge = [bool]$CaptureJudge; HostNames = @{}; Judged = $null; FactCalls = 0; SiteCalls = New-Object -TypeName System.Collections.ArrayList }
+            param($Fact, $Sites = @{}, $Setting = $null, [string[]]$Servers = @('WFE1', 'WFE2'), [switch]$FactThrows, $Unreachable = @(), [switch]$JudgeThrows, $Extra = @{}, [switch]$CaptureJudge, $Judge = $null, $History = @{}, [string[]]$HistoryThrows = @())
+            $global:IisStatusTest = @{ Fact = $Fact; Sites = $Sites; FactThrows = [bool]$FactThrows; Unreachable = @($Unreachable); JudgeThrows = [bool]$JudgeThrows; Extra = $Extra; CaptureJudge = [bool]$CaptureJudge; Judge = $Judge; History = $History; HistoryThrows = @($HistoryThrows); HistoryCalls = New-Object -TypeName System.Collections.ArrayList; JudgeCalls = New-Object -TypeName System.Collections.ArrayList; HostNames = @{}; Judged = $null; FactCalls = 0; SiteCalls = New-Object -TypeName System.Collections.ArrayList }
             $global:IisStatusSetting = $Setting
             $global:IisStatusServers = $Servers
             $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
@@ -319,6 +319,22 @@ Describe 'Get-SPSIisDriftStatus' {
                 }
                 if ($global:IisStatusTest.JudgeThrows) { Mock Get-SPSIisDriftRow { throw 'broken' } }
                 if ($global:IisStatusTest.CaptureJudge) { Mock Get-SPSIisDriftRow { $global:IisStatusTest.Judged = @($Server); @() } }
+                # The configuration history of a server: read only when a finding of the first judgement asks for it
+                Mock Get-SPSIisConfigHistory {
+                    [void]$global:IisStatusTest.HistoryCalls.Add($Server)
+                    $short = ($Server -split '\.')[0]
+                    if ($global:IisStatusTest.HistoryThrows -contains $short) { throw 'access denied to the history' }
+                    if ($global:IisStatusTest.History.ContainsKey($short)) { return $global:IisStatusTest.History[$short] }
+                    [PSCustomObject]@{ Enabled = $true; Versions = @(); Skipped = @(); Error = '' }
+                }
+                # Each call of the judge is kept with what the server facts held at that moment
+                if ($null -ne $global:IisStatusTest.Judge) {
+                    Mock Get-SPSIisDriftRow {
+                        $call = $global:IisStatusTest.JudgeCalls.Count
+                        [void]$global:IisStatusTest.JudgeCalls.Add(@($Server | ForEach-Object -Process { [PSCustomObject]@{ Name = $_.Name; History = $_.History; Unread = @($_.Unread) } }))
+                        @(& $global:IisStatusTest.Judge $call)
+                    }
+                }
                 Mock Write-Warning { $global:IisStatusTest.Warnings += @($Message) }
                 $global:IisStatusTest.Warnings = @()
                 $arguments = @{ Server = 'WFE1.contoso.com'; InstallAccount = $Cred; Farm = 'CONTENT'; Servers = $global:IisStatusServers }
@@ -360,7 +376,7 @@ Describe 'Get-SPSIisDriftStatus' {
     }
 
     AfterAll {
-        Remove-Variable -Name IisStatusTest, IisStatusSetting, IisStatusServers -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name IisStatusTest, IisStatusSetting, IisStatusServers, IisStatusCheck -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'gives no finding, only a Verified row for each server, when SharePoint and IIS agree' {
@@ -535,6 +551,135 @@ Describe 'Get-SPSIisDriftStatus: the host names of the loopback check, and what 
         $null = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) } -CaptureJudge
         $null -eq (Get-JudgedServer -Name 'WFE1').Certificates | Should -BeTrue
         $null -eq (Get-JudgedServer -Name 'WFE1').Loopback | Should -BeTrue
+    }
+}
+
+Describe 'Get-SPSIisDriftStatus: the configuration history, read only for a finding about something that changed in IIS' {
+    BeforeAll {
+        function script:New-Row {
+            param([string]$Server = 'WFE2', [string]$Check = 'PoolMismatch', [string]$Detail = 'first')
+            [PSCustomObject][ordered]@{ Farm = 'CONTENT'; Server = $Server; Check = $Check; Site = 'SharePoint'; Detail = $Detail; Recommendation = 'r'; IsInfo = $false }
+        }
+        function script:New-History { param([string]$Mark = 'h') [PSCustomObject]@{ Enabled = $true; Versions = @([PSCustomObject]@{ Name = $Mark; Time = [datetime]'2026-01-01'; Sites = @(); Pools = @() }); Skipped = @(); Error = '' } }
+        $script:twoSites = @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) }
+    }
+
+    It 'reads no history, judges once and gives the first judgement as it is when nothing differs' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge { param($Call) New-Row -Server 'WFE1' -Check 'Verified'; New-Row -Server 'WFE2' -Check 'Verified' }
+        $global:IisStatusTest.HistoryCalls.Count | Should -Be 0
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 1
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)/$($_.Detail)" }) | Should -Be @('WFE1/Verified/first', 'WFE2/Verified/first')
+        $global:IisStatusTest.JudgeCalls[0][0].PSObject.Properties.Name | Should -Contain 'History'
+        $null -eq $global:IisStatusTest.JudgeCalls[0][0].History | Should -BeTrue
+    }
+
+    It 'reads the history of the server that has a finding about a change, only, judges again with it and returns the second judgement' {
+        $judge = { param($Call) if ($Call -eq 0) { New-Row -Server 'WFE1' -Check 'Verified'; New-Row -Server 'WFE2' -Check 'PoolMismatch' } else { New-Row -Server 'WFE2' -Check 'PoolMismatch' -Detail 'second' } }
+        $history = @{ WFE2 = (New-History -Mark 'wfe2') }
+        $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge $judge -History $history
+        @($global:IisStatusTest.HistoryCalls) | Should -Be @('WFE2.contoso.com')
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 2
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)/$($_.Detail)" }) | Should -Be @('WFE2/PoolMismatch/second')
+        foreach ($server in @($global:IisStatusTest.JudgeCalls[0])) { $null -eq $server.History | Should -BeTrue }
+        $second = @($global:IisStatusTest.JudgeCalls[1])
+        @($second | ForEach-Object -Process { $_.Name }) | Should -Be @('WFE1', 'WFE2')
+        $null -eq @($second | Where-Object -FilterScript { $_.Name -eq 'WFE1' })[0].History | Should -BeTrue
+        @($second | Where-Object -FilterScript { $_.Name -eq 'WFE2' })[0].History.Versions[0].Name | Should -Be 'wfe2'
+        @($second | ForEach-Object -Process { @($_.Unread).Count }) | Should -Be @(0, 0)
+    }
+
+    It 'reads the history of each server that has a finding about a change' {
+        $judge = { param($Call) New-Row -Server 'WFE1' -Check 'UnknownBinding'; New-Row -Server 'WFE2' -Check 'MissingSite' }
+        $null = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge $judge
+        @($global:IisStatusTest.HistoryCalls | Sort-Object) | Should -Be @('WFE1.contoso.com', 'WFE2.contoso.com')
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 2
+    }
+
+    It 'does not ask for the history for a finding that is not about a change in IIS (<Check>)' -ForEach @(
+        @{ Check = 'ServerDifference' }, @{ Check = 'AmbiguousBinding' }, @{ Check = 'AuthenticationMismatch' }, @{ Check = 'CertificateCoverage' }, @{ Check = 'UrlNotBound' }, @{ Check = 'LoopbackCheck' }, @{ Check = 'NotChecked' }, @{ Check = 'Unreachable' }, @{ Check = 'Verified' }
+    ) {
+        $global:IisStatusCheck = $Check
+        $null = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge { param($Call) New-Row -Server 'WFE1' -Check $global:IisStatusCheck }
+        $global:IisStatusTest.HistoryCalls.Count | Should -Be 0
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 1
+    }
+
+    It 'asks for the history for a finding about a change (<Check>)' -ForEach @(
+        @{ Check = 'UnknownBinding' }, @{ Check = 'MissingBinding' }, @{ Check = 'PoolMismatch' }, @{ Check = 'MissingSite' }, @{ Check = 'UnexpectedSite' }, @{ Check = 'PoolIdentity' }
+    ) {
+        $global:IisStatusCheck = $Check
+        $null = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge { param($Call) New-Row -Server 'WFE1' -Check $global:IisStatusCheck }
+        @($global:IisStatusTest.HistoryCalls) | Should -Be @('WFE1.contoso.com')
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 2
+    }
+
+    It 'compares the server of a row to the name of the server by its short name, whatever the case' {
+        $null = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge { param($Call) New-Row -Server 'wfe2.contoso.com' -Check 'PoolMismatch' }
+        @($global:IisStatusTest.HistoryCalls) | Should -Be @('WFE2.contoso.com')
+    }
+
+    It 'reads no history when the check ConfigurationHistory is turned off, and gives the first judgement' {
+        $setting = Get-SPSWeatherIisDriftSetting -Config $null
+        $setting.Disabled = @('ConfigurationHistory')
+        $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Setting $setting -Judge { param($Call) New-Row -Server 'WFE2' -Check 'PoolMismatch' }
+        $global:IisStatusTest.HistoryCalls.Count | Should -Be 0
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 1
+        @($rows).Count | Should -Be 1
+    }
+
+    It 'reads the history when the setting is an older object that does not know the check' {
+        $setting = [PSCustomObject]@{ Checks = @('PoolMismatch'); Disabled = @(); Exceptions = @() }
+        $null = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Setting $setting -Judge { param($Call) New-Row -Server 'WFE2' -Check 'PoolMismatch' }
+        @($global:IisStatusTest.HistoryCalls) | Should -Be @('WFE2.contoso.com')
+    }
+
+    It 'goes on without the history of a server that could not be read: no history, the reason in Unread, and no warning' {
+        $judge = { param($Call) New-Row -Server 'WFE1' -Check 'Verified'; New-Row -Server 'WFE2' -Check 'PoolMismatch' -Detail "call$Call" }
+        $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge $judge -HistoryThrows @('WFE2')
+        $global:IisStatusTest.JudgeCalls.Count | Should -Be 2
+        $second = @($global:IisStatusTest.JudgeCalls[1] | Where-Object -FilterScript { $_.Name -eq 'WFE2' })[0]
+        $null -eq $second.History | Should -BeTrue
+        @($second.Unread).Count | Should -Be 1
+        $second.Unread[0].Component | Should -Be 'ConfigurationHistory'
+        $second.Unread[0].Reason | Should -Be 'access denied to the history'
+        @($second.Unread[0].PSObject.Properties.Name) | Should -Be @('Component', 'Reason')
+        @($global:IisStatusTest.JudgeCalls[1] | Where-Object -FilterScript { $_.Name -eq 'WFE1' })[0].Unread.Count | Should -Be 0
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Detail)" }) | Should -Be @('WFE1/first', 'WFE2/call1')
+        @($global:IisStatusTest.Warnings).Count | Should -Be 0
+    }
+
+    It 'keeps the other things that were not read, in Unread, next to the history that was not' {
+        $extra = @{ WFE2 = @{ Unread = @([PSCustomObject]@{ Component = 'Loopback'; Reason = 'denied' }) } }
+        $null = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Extra $extra -HistoryThrows @('WFE2') -Judge { param($Call) New-Row -Server 'WFE2' -Check 'PoolMismatch' }
+        $second = @($global:IisStatusTest.JudgeCalls[1] | Where-Object -FilterScript { $_.Name -eq 'WFE2' })[0]
+        @($second.Unread | ForEach-Object -Process { $_.Component }) | Should -Be @('Loopback', 'ConfigurationHistory')
+    }
+
+    It 'does not read the history of a server that could not be read, and keeps its Unreachable row' {
+        $judge = { param($Call) New-Row -Server 'WFE2' -Check 'Unreachable'; New-Row -Server 'WFE1' -Check 'PoolMismatch' -Detail "call$Call" }
+        $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)) } -Unreachable @('WFE2') -Judge $judge
+        @($global:IisStatusTest.HistoryCalls) | Should -Be @('WFE1.contoso.com')
+        # The Unreachable row of the status comes first, then the second judgement (its own Unreachable row is a mock)
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)/$($_.Detail)" }) | Should -Be @('WFE2/Unreachable/The IIS sites of this server could not be read.', 'WFE2/Unreachable/first', 'WFE1/PoolMismatch/call1')
+    }
+
+    It 'reads no history when the first judgement fails' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -JudgeThrows
+        $rows.Count | Should -Be 0
+        $global:IisStatusTest.HistoryCalls.Count | Should -Be 0
+    }
+
+    It 'keeps the first judgement, with a warning, when the second one fails' {
+        $judge = { param($Call) if ($Call -eq 0) { New-Row -Server 'WFE2' -Check 'PoolMismatch' } else { throw 'broken' } }
+        $rows = Invoke-Status -Fact (New-Fact) -Sites $script:twoSites -Judge $judge
+        @($rows | ForEach-Object -Process { "$($_.Check)/$($_.Detail)" }) | Should -Be @('PoolMismatch/first')
+        @($global:IisStatusTest.Warnings) | Should -Match 'could not be added'
+    }
+
+    It 'judges a real farm that differs without any history that tells something, as it does without the history' {
+        $rows = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite -Pool 'Other')) }
+        @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE2/PoolMismatch', 'WFE1/Verified')
+        @($global:IisStatusTest.HistoryCalls) | Should -Be @('WFE2.contoso.com')
     }
 }
 
