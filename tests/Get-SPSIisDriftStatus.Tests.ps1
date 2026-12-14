@@ -87,7 +87,7 @@ BeforeAll {
 }
 
 AfterAll {
-    foreach ($name in 'Get-SPServer', 'Get-SPServiceInstance', 'Get-SPWebApplication', 'Get-Website') { Remove-Item -Path "Function:\global:$name" -ErrorAction SilentlyContinue }
+    foreach ($name in 'Get-SPServer', 'Get-SPServiceInstance', 'Get-SPWebApplication', 'Get-Website') { Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue }
     Remove-Variable -Name IisTest -Scope Global -ErrorAction SilentlyContinue
     Remove-Module -Name SPSWeather.Common -Force -ErrorAction SilentlyContinue
 }
@@ -136,9 +136,13 @@ Describe 'Get-SPSIisDriftFact: what SharePoint expects' {
         $fact.Expected[0].Pool | Should -Be ''
     }
 
-    It 'reads no password and no identity of a pool' {
-        Set-Farm -WebApplications @((New-WebApp))
-        ((Invoke-DriftFact) | ConvertTo-Json -Depth 8) | Should -Not -Match 'svcapp|Username'
+    It 'reads no password of a pool, only the name of its account' {
+        $webApp = New-WebApp
+        $webApp.ApplicationPool | Add-Member -MemberType NoteProperty -Name Password -Value 'S3cret!Pool'
+        Set-Farm -WebApplications @($webApp)
+        $json = (Invoke-DriftFact) | ConvertTo-Json -Depth 8
+        $json | Should -Not -Match 'S3cret|Password'
+        $json | Should -Match 'CONTOSO\\\\svcapp'
     }
 }
 
@@ -297,8 +301,8 @@ Describe 'Get-SPSIisSiteFact: the IIS sites of a server' {
 Describe 'Get-SPSIisDriftStatus' {
     BeforeAll {
         function script:Invoke-Status {
-            param($Fact, $Sites = @{}, $Setting = $null, [string[]]$Servers = @('WFE1', 'WFE2'), [switch]$FactThrows, $Unreachable = @(), [switch]$JudgeThrows)
-            $global:IisStatusTest = @{ Fact = $Fact; Sites = $Sites; FactThrows = [bool]$FactThrows; Unreachable = @($Unreachable); JudgeThrows = [bool]$JudgeThrows; FactCalls = 0; SiteCalls = New-Object -TypeName System.Collections.ArrayList }
+            param($Fact, $Sites = @{}, $Setting = $null, [string[]]$Servers = @('WFE1', 'WFE2'), [switch]$FactThrows, $Unreachable = @(), [switch]$JudgeThrows, $Extra = @{}, [switch]$CaptureJudge)
+            $global:IisStatusTest = @{ Fact = $Fact; Sites = $Sites; FactThrows = [bool]$FactThrows; Unreachable = @($Unreachable); JudgeThrows = [bool]$JudgeThrows; Extra = $Extra; CaptureJudge = [bool]$CaptureJudge; HostNames = @{}; Judged = $null; FactCalls = 0; SiteCalls = New-Object -TypeName System.Collections.ArrayList }
             $global:IisStatusSetting = $Setting
             $global:IisStatusServers = $Servers
             $found = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
@@ -309,9 +313,12 @@ Describe 'Get-SPSIisDriftStatus' {
                     [void]$global:IisStatusTest.SiteCalls.Add($Server)
                     $short = ($Server -split '\.')[0]
                     if ($global:IisStatusTest.Unreachable -contains $short) { throw 'unreachable' }
-                    [PSCustomObject]@{ Sites = @($global:IisStatusTest.Sites[$short]) }
+                    $global:IisStatusTest.HostNames[$short] = @($HostName)
+                    $extra = $global:IisStatusTest.Extra[$short]
+                    [PSCustomObject]@{ Sites = @($global:IisStatusTest.Sites[$short]); Certificates = $extra.Certificates; Loopback = $extra.Loopback }
                 }
                 if ($global:IisStatusTest.JudgeThrows) { Mock Get-SPSIisDriftRow { throw 'broken' } }
+                if ($global:IisStatusTest.CaptureJudge) { Mock Get-SPSIisDriftRow { $global:IisStatusTest.Judged = @($Server); @() } }
                 Mock Write-Warning { $global:IisStatusTest.Warnings += @($Message) }
                 $global:IisStatusTest.Warnings = @()
                 $arguments = @{ Server = 'WFE1.contoso.com'; InstallAccount = $Cred; Farm = 'CONTENT'; Servers = $global:IisStatusServers }
@@ -324,13 +331,27 @@ Describe 'Get-SPSIisDriftStatus' {
             , $list
         }
         function script:New-Fact {
-            param($Server = @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'WFE2'; Web = $true; Admin = $false }))
+            param($Server = @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'WFE2'; Web = $true; Admin = $false }), $Expected = $null)
+            if ($null -eq $Expected) {
+                $Expected = @([PSCustomObject]@{ Name = 'SharePoint'; Kind = 'WebApplication'; Pool = 'PoolIntranet'; Bindings = @([PSCustomObject]@{ Protocol = 'https'; Ip = ''; Port = 443; Host = 'intranet.contoso.com'; Thumbprint = ''; SslFlags = 0 }) })
+            }
             [PSCustomObject]@{
                 Farm     = 'CONTENT'
-                Expected = @([PSCustomObject]@{ Name = 'SharePoint'; Kind = 'WebApplication'; Pool = 'PoolIntranet'; Bindings = @([PSCustomObject]@{ Protocol = 'https'; Ip = ''; Port = 443; Host = 'intranet.contoso.com'; Thumbprint = ''; SslFlags = 0 }) })
+                Expected = @($Expected)
                 Server   = @($Server | ForEach-Object -Process { [PSCustomObject]@{ Name = $_.Name; WebApplicationOnline = $_.Web; CentralAdministrationOnline = $_.Admin } })
                 Error    = ''
             }
+        }
+        function script:New-Wanted {
+            param([string]$Name = 'SharePoint', [string]$Kind = 'WebApplication', $Windows = $true, $Urls = @(), $Hosts = @(), [switch]$NoAuthentication, [switch]$NoNewProperties)
+            $entry = [PSCustomObject]@{ Name = $Name; Kind = $Kind; Pool = 'PoolIntranet'; Bindings = @($Hosts | ForEach-Object -Process { [PSCustomObject]@{ Protocol = 'https'; Ip = ''; Port = 443; Host = $_; Thumbprint = ''; SslFlags = 0 } }) }
+            if (-not $NoNewProperties) {
+                $authentication = $null
+                if (-not $NoAuthentication) { $authentication = [PSCustomObject]@{ Windows = [bool]$Windows; Anonymous = $false; Basic = $false; Claims = $false; NtlmOnly = $false } }
+                $entry | Add-Member -MemberType NoteProperty -Name Authentication -Value $authentication
+                $entry | Add-Member -MemberType NoteProperty -Name Urls -Value ([string[]]@($Urls))
+            }
+            $entry
         }
         function script:New-FactSite {
             param([string]$Thumbprint = 'AAAA', [string]$Pool = 'PoolIntranet')
@@ -400,7 +421,8 @@ Describe 'Get-SPSIisDriftStatus' {
     }
 
     It 'reads nothing when every check is turned off' {
-        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference') } }
+        $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @((Get-SPSWeatherIisDriftSetting -Config $null).Checks) } }
+        @($setting.Disabled).Count | Should -Be @($setting.Checks).Count
         $rows = Invoke-Status -Fact (New-Fact) -Setting $setting
         $rows.Count | Should -Be 0
         $global:IisStatusTest.FactCalls | Should -Be 0
@@ -442,6 +464,58 @@ Describe 'Get-SPSIisDriftStatus' {
         $rows = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)) } -Servers @()
         @($rows | ForEach-Object -Process { "$($_.Server)/$($_.Check)" }) | Should -Be @('WFE1/Verified')
         $global:IisStatusTest.SiteCalls.Count | Should -Be 1
+    }
+}
+
+Describe 'Get-SPSIisDriftStatus: the host names of the loopback check, and what is copied from the server' {
+    BeforeAll {
+        function script:Get-AskedNames { param($Name) , @($global:IisStatusTest.HostNames[$Name]) }
+        function script:Get-JudgedServer { param($Name) @($global:IisStatusTest.Judged | Where-Object -FilterScript { $_.Name -eq $Name })[0] }
+    }
+
+    It 'asks for the unique, lower case host names of the URLs and of the bindings of the Windows-authenticated sites that the server hosts, never for its own names' {
+        $expected = @(
+            (New-Wanted -Name 'SharePoint' -Windows $true -Urls @('https://Intranet.Contoso.com', 'http://portal.contoso.com:8080', 'https://wfe1.contoso.com', 'http://WFE1') -Hosts @('INTRANET.contoso.com', 'wfe1.CONTOSO.com', 'www.contoso.com', ''))
+            (New-Wanted -Name 'SharePoint Central Administration v4' -Kind 'CentralAdministration' -Windows $true -Urls @('http://ca.contoso.com:2016'))
+        )
+        $fact = New-Fact -Server @(@{ Name = 'WFE1'; Web = $true; Admin = $false }, @{ Name = 'APP1'; Web = $false; Admin = $true }) -Expected $expected
+        $null = Invoke-Status -Fact $fact -Sites @{ WFE1 = @((New-FactSite)); APP1 = @() } -Servers @('WFE1', 'APP1')
+        (Get-AskedNames -Name 'WFE1') | Should -Be @('intranet.contoso.com', 'portal.contoso.com', 'www.contoso.com')
+        (Get-AskedNames -Name 'APP1') | Should -Be @('ca.contoso.com')
+    }
+
+    It 'asks for nothing for a site that has no Windows authentication, one whose authentication was not read, one that the server does not host, and older data (<Name>)' -ForEach @(
+        @{ Name = 'no Windows authentication'; Source = { New-Wanted -Windows $false -Urls @('https://claims.contoso.com') -Hosts @('claims.contoso.com') } }
+        @{ Name = 'authentication not read'; Source = { New-Wanted -NoAuthentication -Urls @('https://claims.contoso.com') -Hosts @('claims.contoso.com') } }
+        @{ Name = 'no new property'; Source = { New-Wanted -NoNewProperties -Hosts @('claims.contoso.com') } }
+        @{ Name = 'Central Administration that is not online here'; Source = { New-Wanted -Kind 'CentralAdministration' -Windows $true -Urls @('http://ca.contoso.com:2016') } }
+    ) {
+        $null = Invoke-Status -Fact (New-Fact -Expected @(& $Source)) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) }
+        $global:IisStatusTest.SiteCalls.Count | Should -Be 2
+        (Get-AskedNames -Name 'WFE1').Count | Should -Be 0
+        (Get-AskedNames -Name 'WFE2').Count | Should -Be 0
+    }
+
+    It 'copies the certificates and the loopback check read on a server into the fact of that server, like the sites' {
+        $certificates = @([PSCustomObject]@{ Thumbprint = 'AAAA'; Store = 'My'; Found = $true; Subject = 'CN=intranet.contoso.com'; Names = @('intranet.contoso.com') })
+        $loopback = [PSCustomObject]@{ DisableLoopbackCheck = 1; BackConnectionHostNames = @(); Hosts = @() }
+        $extra = @{ WFE1 = @{ Certificates = $certificates; Loopback = $loopback } }
+        $null = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) } -Extra $extra -CaptureJudge
+        $one = Get-JudgedServer -Name 'WFE1'
+        $one.Certificates[0].Thumbprint | Should -Be 'AAAA'
+        $one.Loopback.DisableLoopbackCheck | Should -Be 1
+        @($one.Sites).Count | Should -Be 1
+        $other = Get-JudgedServer -Name 'WFE2'
+        $other.PSObject.Properties.Name | Should -Contain 'Certificates'
+        $other.PSObject.Properties.Name | Should -Contain 'Loopback'
+        $other.Certificates | Should -BeNullOrEmpty
+        $other.Loopback | Should -BeNullOrEmpty
+    }
+
+    It 'keeps a read that gave no certificates and no loopback as not read, never as a list that is empty' {
+        $null = Invoke-Status -Fact (New-Fact) -Sites @{ WFE1 = @((New-FactSite)); WFE2 = @((New-FactSite)) } -CaptureJudge
+        $null -eq (Get-JudgedServer -Name 'WFE1').Certificates | Should -BeTrue
+        $null -eq (Get-JudgedServer -Name 'WFE1').Loopback | Should -BeTrue
     }
 }
 

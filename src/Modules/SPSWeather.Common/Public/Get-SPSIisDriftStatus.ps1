@@ -11,8 +11,8 @@
 
         It reads what SharePoint expects once (Get-SPSIisDriftFact, read-only), then the sites of the IIS of each server
         (Get-SPSIisSiteFact, read-only, one direct session each), and judges them with Get-SPSIisDriftRow, which follows MinRole: a
-        server is only expected to host a site when its service instance is online. Nothing is ever changed in IIS and no secret is
-        read. A farm with no difference gives no row, so that the run does not change. A server that cannot be read gives an
+        server is only expected to host a site when its service instance is online. For each server it also asks for the host names of the Windows-authenticated sites that the server hosts, to read
+        whether they resolve to the server (the loopback check). Nothing is ever changed in IIS and no secret is read. A farm with no difference gives no row, so that the run does not change. A server that cannot be read gives an
         Unreachable row when it should host a site (a server that does not is not judged), and whatever goes wrong on the way, the run
         is never stopped: what could not be read is left out and written as a warning.
 
@@ -88,13 +88,35 @@
         $hosts = [System.Boolean]$role.WebApplicationOnline -or [System.Boolean]$role.CentralAdministrationOnline
         try {
             $remoteServer = Get-SPSServerFqdn -Server "$($role.Name)" -EntryPoint $Server
-            $siteFact = Get-SPSIisSiteFact -Server $remoteServer -InstallAccount $InstallAccount
+            # The host names whose loopback check is read: the Windows-authenticated sites that this server hosts, without its own names
+            $ownNames = @("$($role.Name)", "$remoteServer", $short, ("$remoteServer" -split '\.')[0]) | ForEach-Object -Process { "$_".ToLowerInvariant() }
+            $names = New-Object -TypeName System.Collections.ArrayList
+            foreach ($want in @($fact.Expected | Where-Object -FilterScript { $null -ne $_ })) {
+                $wanted = if ("$($want.Kind)" -eq 'CentralAdministration') { [System.Boolean]$role.CentralAdministrationOnline } else { [System.Boolean]$role.WebApplicationOnline }
+                $authentication = if ($null -ne $want.PSObject.Properties['Authentication']) { $want.Authentication } else { $null }
+                if (-not $wanted -or $null -eq $authentication -or -not [System.Boolean]$authentication.Windows) { continue }
+                $candidates = New-Object -TypeName System.Collections.ArrayList
+                foreach ($url in @(if ($null -ne $want.PSObject.Properties['Urls']) { $want.Urls })) {
+                    $uri = $null
+                    if ([System.Uri]::TryCreate("$url".Trim(), [System.UriKind]::Absolute, [ref]$uri)) { [void]$candidates.Add($uri.Host) }
+                }
+                foreach ($binding in @($want.Bindings)) {
+                    if ($null -ne $binding -and "$($binding.Protocol)" -in @('http', 'https')) { [void]$candidates.Add("$($binding.Host)") }
+                }
+                foreach ($candidate in $candidates) {
+                    $name = "$candidate".Trim().ToLowerInvariant()
+                    if ($name -and $name -ne '*' -and $ownNames -notcontains $name -and $names -notcontains $name) { [void]$names.Add($name) }
+                }
+            }
+            $siteFact = Get-SPSIisSiteFact -Server $remoteServer -InstallAccount $InstallAccount -HostName @($names)
             [void]$serverFact.Add([PSCustomObject]@{
                     Name                        = "$($role.Name)"
                     Read                        = $true
                     WebApplicationOnline        = [System.Boolean]$role.WebApplicationOnline
                     CentralAdministrationOnline = [System.Boolean]$role.CentralAdministrationOnline
                     Sites                       = @($siteFact.Sites)
+                    Certificates                = $siteFact.Certificates
+                    Loopback                    = $siteFact.Loopback
                 })
         }
         catch {

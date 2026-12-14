@@ -144,19 +144,22 @@
     }
 
     # IisDrift (optional): the IIS drift check, which is ON by default. It compares the IIS sites of
-    # each server with what SharePoint expects (bindings, application pool, a site that is missing or
-    # that should not be there) and the servers with each other (the certificate of a binding), and
-    # follows MinRole: a server that does not run the web application is not expected to have its
-    # site. It only reads, and a farm with no difference adds nothing to the report. The values below
-    # are the defaults.
+    # each server with what SharePoint expects (bindings, application pool and its account, the
+    # authentication, the certificate that covers the host name, each URL of the alternate access
+    # mappings, a site that is missing or that should not be there), the servers with each other (the
+    # certificate of a binding) and BackConnectionHostNames, and follows MinRole: a server that does
+    # not run the web application is not expected to have its site. It only reads, and a site that
+    # matches gets a Verified row. The values below are the defaults.
     #   Disabled   : checks to turn off, among MissingSite, MissingBinding, UnknownBinding,
-    #                PoolMismatch, UnexpectedSite, AmbiguousBinding, ServerDifference;
+    #                PoolMismatch, UnexpectedSite, AmbiguousBinding, ServerDifference, PoolIdentity,
+    #                AuthenticationMismatch, CertificateCoverage, UrlNotBound, LoopbackCheck;
     #                IISDriftStatus in ExclusionRules turns them all off.
     #   Exceptions : deliberate differences (monitoring, warm-up, a crawl address). A table with
     #                Check and at least one of Site, Server and Binding (as IIS writes it,
     #                address:port:host, with * or nothing for all the addresses); Reason is for the
-    #                people who read this file. A Binding takes only that binding out of the row.
-    #                The names are matched without regard to case. Example:
+    #                people who read this file. A Binding takes only that binding out of the row
+    #                (CertificateCoverage and UrlNotBound too); LoopbackCheck is about a server, so
+    #                it is narrowed by Server only. The names are matched without regard to case. Example:
     #                @{ Check = 'UnknownBinding'; Site = 'SharePoint'; Binding = '*:8081:probe.contoso.com'; Reason = 'monitoring' }
     # A value that cannot be used is reported and ignored. See the wiki page IIS drift.
     IisDrift                    = @{

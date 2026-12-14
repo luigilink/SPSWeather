@@ -13,7 +13,10 @@
         rule does not look at the name of the role, which the Custom role makes meaningless. The instances are told apart by their
         service, not by their name, which a language pack translates.
 
-        Nothing about the identity of a pool is read. A failure to read anything is returned as an Error text, never thrown.
+        Each entry also has the zone, the account that SharePoint holds for the application pool of the web application (its name only,
+        never its password), the authentication of the zone and the URLs of the alternate access mappings of that zone. Each of these is
+        read on its own: one that cannot be read is '' (the account) or $null (the authentication and the URLs), which the judge takes as
+        not read, and never stops the others. A failure to read anything is returned as an Error text, never thrown.
 
         .PARAMETER Server
         FQDN of the farm entry point, where the read runs once.
@@ -88,6 +91,8 @@
                 $isAdministration = [System.Boolean]$webApplication.IsAdministrationWebApplication
                 $pool = ''
                 try { $pool = "$($webApplication.ApplicationPool.Name)" } catch { $pool = '' }
+                $poolAccount = ''
+                try { $poolAccount = "$($webApplication.ApplicationPool.Username)" } catch { $poolAccount = '' }
                 foreach ($zone in @($webApplication.IisSettings.Keys)) {
                     $settings = $webApplication.IisSettings[$zone]
                     $siteName = "$($settings.ServerComment)"
@@ -101,11 +106,54 @@
                         if ($null -eq $binding) { continue }
                         [void]$bindings.Add([PSCustomObject]@{ Protocol = 'https'; Ip = ''; Port = [System.Int32]$binding.Port; Host = "$($binding.HostHeader)"; Thumbprint = ''; SslFlags = 0 })
                     }
+                    # PowerShell hands back $null for a property that does not exist and for a getter that throws: for a setting that is
+                    # always a boolean, that is a read that failed, never a false
+                    $authentication = $null
+                    try {
+                        $flag = {
+                            param($Name)
+                            $value = $settings.$Name
+                            if ($null -eq $value) { throw "the property $Name cannot be read" }
+                            [System.Boolean]$value
+                        }
+                        $windows = (& $flag 'UseWindowsIntegratedAuthentication')
+                        if ($null -ne $settings.PSObject.Properties['UseWindowsClaimsAuthenticationProvider']) {
+                            $claimsWindows = (& $flag 'UseWindowsClaimsAuthenticationProvider')
+                            $windows = ($windows -or $claimsWindows)
+                        }
+                        $authentication = [PSCustomObject]@{
+                            Windows   = [System.Boolean]$windows
+                            Anonymous = (& $flag 'AllowAnonymous')
+                            Basic     = (& $flag 'UseBasicAuthentication')
+                            Claims    = (& $flag 'UseClaimsAuthentication')
+                            NtlmOnly  = (& $flag 'DisableKerberos')
+                        }
+                    }
+                    catch { $authentication = $null }
+                    $urls = $null
+                    try {
+                        $mappings = $webApplication.AlternateUrls
+                        if ($null -eq $mappings) { throw 'the alternate access mappings cannot be read' }
+                        $list = New-Object -TypeName System.Collections.ArrayList
+                        foreach ($mapping in @($mappings | Where-Object -FilterScript { $null -ne $_ -and "$($_.UrlZone)" -eq "$zone" })) {
+                            if ($null -eq $mapping.IncomingUrl -or $null -eq $mapping.PublicUrl) { throw 'an alternate access mapping cannot be read' }
+                            foreach ($url in @("$($mapping.IncomingUrl)", "$($mapping.PublicUrl)")) {
+                                $clean = $url.Trim().TrimEnd('/')
+                                if ($clean -and -not (@($list | Where-Object -FilterScript { $_ -ieq $clean }).Count)) { [void]$list.Add($clean) }
+                            }
+                        }
+                        $urls = [System.String[]]@($list)
+                    }
+                    catch { $urls = $null }
                     [void]$expected.Add([PSCustomObject]@{
-                            Name     = $siteName
-                            Kind     = $(if ($isAdministration) { 'CentralAdministration' } else { 'WebApplication' })
-                            Pool     = $pool
-                            Bindings = @($bindings)
+                            Name           = $siteName
+                            Kind           = $(if ($isAdministration) { 'CentralAdministration' } else { 'WebApplication' })
+                            Pool           = $pool
+                            Bindings       = @($bindings)
+                            Zone           = "$zone"
+                            PoolAccount    = $poolAccount
+                            Authentication = $authentication
+                            Urls           = $urls
                         })
                 }
             }
