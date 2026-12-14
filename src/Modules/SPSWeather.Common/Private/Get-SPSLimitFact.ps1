@@ -46,9 +46,14 @@
             $contentDatabases = New-Object -TypeName System.Collections.ArrayList
             foreach ($database in @(Get-SPContentDatabase)) {
                 $sqlServer = if ($database.Server -and $database.Server.Address) { "$($database.Server.Address)" } else { "$($database.Server)" }
-                # $null when it cannot be read: the check then says nothing about the external BLOBs
+                # $null when it cannot be read: the check then says nothing about the external BLOBs. Enabled is a property of SPRemoteBlobStorageSettings, not a method,
+                # and a missing one must not read as $false: a database whose settings could not be read is not one without Remote BLOB Storage
                 $rbs = $null
-                try { $rbs = [System.Boolean]$database.RemoteBlobStorageSettings.Enabled() } catch { $rbs = $null }
+                try {
+                    $enabled = $database.RemoteBlobStorageSettings.Enabled
+                    if ($enabled -is [System.Boolean]) { $rbs = $enabled }
+                }
+                catch { $rbs = $null }
                 [void]$contentDatabases.Add([PSCustomObject]@{
                         Name             = "$($database.Name)"
                         SqlServer        = $sqlServer

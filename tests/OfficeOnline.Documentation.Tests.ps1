@@ -120,7 +120,7 @@ Describe 'Documentation of the Office Online Server check' {
         $changelog = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'CHANGELOG.md') -Raw
         # The entry of #174 alone, from its title to the next entry: another fix added to the same part must not change this test. It is in the unreleased part, then in the version that shipped it
         $unreleased = (@([regex]::Matches($changelog, '(?s)## \[(?:Unreleased|3\.9\.0)\][^\r\n]*(?<body>.*?)(?=\r?\n## \[\d|\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
-        $fixedPart = [regex]::Match($unreleased, '(?s)### Fixed(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
+        $fixedPart = (@([regex]::Matches($unreleased, '(?s)### Fixed(?<body>.*?)(?=\r?\n### |\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
         $found = [regex]::Match($fixedPart, '(?s)(?<entry>- \*\*An exception with a misspelled key hid more than it was written for\..*?)(?=\r?\n- \*\*|\r?\n#|\z)')
         $entry = ($found.Groups['entry'].Value -replace '\s+', ' ').Trim()
         $entry | Should -Not -BeNullOrEmpty
