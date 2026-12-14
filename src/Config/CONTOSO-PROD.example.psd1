@@ -152,7 +152,9 @@
     # matches gets a Verified row. The values below are the defaults.
     #   Disabled   : checks to turn off, among MissingSite, MissingBinding, UnknownBinding,
     #                PoolMismatch, UnexpectedSite, AmbiguousBinding, ServerDifference, PoolIdentity,
-    #                AuthenticationMismatch, CertificateCoverage, UrlNotBound, LoopbackCheck;
+    #                AuthenticationMismatch, CertificateCoverage, UrlNotBound, LoopbackCheck,
+    #                ConfigurationHistory (the dates that say since when a binding, a pool or a site
+    #                changed, from the configuration history of IIS);
     #                IISDriftStatus in ExclusionRules turns them all off.
     #   Exceptions : deliberate differences (monitoring, warm-up, a crawl address). A table with
     #                Check and at least one of Site, Server and Binding (as IIS writes it,

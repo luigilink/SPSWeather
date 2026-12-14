@@ -60,12 +60,33 @@ The servers are compared **with each other** only when they are expected to host
 | `CertificateCoverage` | **Failure**, or Warning | The certificate of an HTTPS binding does not cover the host name that the binding serves: the host header of the binding, or the host of the HTTPS URLs of the zone that use its port when it has none. **Failure**: the certificate is not in the store of the server. **Warning**: its subject alternative names (its subject when it has none) do not cover the name. A wildcard covers **one** label (`*.contoso.com` covers `a.contoso.com`, not `a.b.contoso.com` nor `contoso.com`). A binding with **no host header** is judged on the URLs that no other binding of the site serves by name (a site with a default `*:443:` binding and a named SNI binding with another certificate is not mixed up), and a certificate is looked up in the **store that the binding names** (`My` when it names none). |
 | `UrlNotBound` | Warning | A URL of the **alternate access mappings** of the zone (incoming or public) is served by **no binding** of the site on a server that hosts it: same protocol, same port (80 and 443 by default) and a host header that is the host of the URL, or empty. A binding that SharePoint expects and that is missing is reported as `MissingBinding`, never twice (a missing binding with no host header stands for any host on its port). |
 | `LoopbackCheck` | Warning | A host name of the farm that **resolves to this server** is in neither `BackConnectionHostNames` nor covered by `DisableLoopbackCheck = 1`: a call through that name from this server is refused with a **401**, the usual cause of a crawl or a service call that fails. It is judged for a server, so its row has no site. A name that **could not be resolved** is never judged. |
+| `ConfigurationHistory` | Warning, when its history cannot be read | Says **when** a change was made. It adds no row of its own: for a finding about something that **changed in IIS** (`UnknownBinding`, `MissingBinding`, `PoolMismatch`, `MissingSite`, `UnexpectedSite`, `PoolIdentity`), the `Detail` says since when it is so, read from the **configuration history that IIS keeps** on the server. Turning it off removes the dates and nothing else. A server whose history could not be read has one `NotChecked` row (no site) that says so. |
 
 Changing a certificate is **not** a drift by itself, and adding and assigning an SSL certificate is the one manual change that SharePoint
 tolerates: only a certificate that **differs between the servers** is reported here (the expiry is the job of the *IIS site certificates* check).
 The certificate of the **SharePoint Web Services** site is never compared: it is not described by SharePoint, and it is not the same on each server.
 
 A part of a site that **could not be read** (the account or the identity of a pool, the authentication, the URLs, the certificates or the loopback settings of a server) is a **`NotChecked`** row that says which part and why, and that the checks that need it were not done: it is neither a finding nor a pass. It cannot be turned off and an exception does not hide it, and a site that has one gets no `Verified` row. A check that is turned off never says that something could not be read for it.
+
+### Since when
+
+IIS keeps, in `%SystemDrive%\inetpub\history`, a **copy of its configuration each time it changes** (10 by default). Each copy is dated with the moment that its content was **last written**. IIS looks for a change **every 2 minutes** (`period`) and then keeps a copy, so a change is dated **about** that time: it was made then, or in the minutes just before. SPSWeather never gives a more exact time than that. For a finding about something that changed, it reads these copies on **that server only** and says since when the state is so:
+
+| Finding | What the `Detail` says |
+|---|---|
+| `UnknownBinding` | `(added about 2026-12-10 14:15)` after each binding, or `(there since at least 2026-12-01 08:00)` when the oldest copy that IIS kept already has it |
+| `MissingBinding` | `(removed about 2026-12-10 14:15)`, or `(not in any of the 4 IIS configurations kept since 2026-12-01 08:00)` when it was never there |
+| `PoolMismatch` | `The pool has been 'PoolOther' since about 2026-12-10 14:15 (before: 'Pool80').` |
+| `MissingSite` | `The site was removed about 2026-12-10 14:15 (it was there at 2026-12-05 10:30).` |
+| `UnexpectedSite` | `The site has been in IIS since about 2026-12-10 14:15.` |
+| `PoolIdentity` | `The identity of the pool has been 'CONTOSO\svcother' since about 2026-12-10 14:15 (before: 'CONTOSO\svcapp').` The account only, never a password. |
+
+- **`since at least`** means that the change is **older than the history**: IIS keeps a limited number of copies (`maxHistories`), so the date of an older change is lost. The cockpit then says since when the **row** has been reported, from the snapshots of the runs.
+- The dates are the **local time of the server**, written `yyyy-MM-dd HH:mm`.
+- Nothing is read on a server that has **no finding to date**: a farm with no difference reads nothing more than before. The history is read with the account of the run, read-only: only the sites, their bindings and application pools, and the identity of the pools are taken from the files, never a password.
+- When IIS history is **turned off**, or the server has **no copy**, no date is added and nothing is said: that is a state, not an error. When the history **could not be read**, the row says so. That includes a **single copy that cannot be read** (or a setting of the history that cannot be read): the dates of a history with a gap would claim more than is known, so none is given and the server has one `NotChecked` row that names the copy.
+- **Who** made the change is not said: that needs the IIS configuration audit log, which is turned off by default ([#187](https://github.com/luigilink/SPSWeather/issues/187)).
+- The certificate, the authentication, the URLs of the alternate access mappings and the loopback settings are **not dated**: the history file does not hold them.
 
 One row is one **check, server and site**, whatever the number of bindings, and its `Detail` lists them. A site that is ambiguous for two reasons (a binding that another started site also has, and no host header on a port that a SharePoint site uses with one) is **one** row, with both in its `Detail` and the highest severity that is left once the exceptions are applied.
 
@@ -109,7 +130,7 @@ IisDrift = @{
 
 | Setting | Meaning |
 |---|---|
-| `Disabled` | The names of the checks to turn off: `MissingSite`, `MissingBinding`, `UnknownBinding`, `PoolMismatch`, `UnexpectedSite`, `AmbiguousBinding`, `ServerDifference`, `PoolIdentity`, `AuthenticationMismatch`, `CertificateCoverage`, `UrlNotBound`, `LoopbackCheck` (without regard to case). |
+| `Disabled` | The names of the checks to turn off: `MissingSite`, `MissingBinding`, `UnknownBinding`, `PoolMismatch`, `UnexpectedSite`, `AmbiguousBinding`, `ServerDifference`, `PoolIdentity`, `AuthenticationMismatch`, `CertificateCoverage`, `UrlNotBound`, `LoopbackCheck`, `ConfigurationHistory` (without regard to case). |
 | `Exceptions` | A list of tables, for the differences that are deliberate. |
 
 An exception is a table with **`Check`** and at least one of **`Site`**, **`Server`** and **`Binding`**, and an optional **`Reason`** that is only for
@@ -150,6 +171,6 @@ Exceptions = @(
 ## What it does not check yet
 
 The check covers the sites, the bindings, the application pool and its account, the authentication, the certificate between the servers and the name that it
-covers, the URLs of the alternate access mappings and the loopback check. It does not yet look at **when** a binding changed, nor at who changed it (the history
-of the snapshots could tell). It does not judge the expiry of a certificate (the *IIS site certificates* check does), the other authentication settings of a site
+covers, the URLs of the alternate access mappings and the loopback check. It dates a change that IIS still has in its history (see *Since when*), but it does not
+say **who** made it ([#187](https://github.com/luigilink/SPSWeather/issues/187)). It does not judge the expiry of a certificate (the *IIS site certificates* check does), the other authentication settings of a site
 (kernel mode, extended protection), nor a name that **resolves to a load balancer**: only a name that resolves to the server itself needs `BackConnectionHostNames`.

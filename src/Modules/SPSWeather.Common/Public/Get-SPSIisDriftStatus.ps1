@@ -12,7 +12,9 @@
         It reads what SharePoint expects once (Get-SPSIisDriftFact, read-only), then the sites of the IIS of each server
         (Get-SPSIisSiteFact, read-only, one direct session each), and judges them with Get-SPSIisDriftRow, which follows MinRole: a
         server is only expected to host a site when its service instance is online. For each server it also asks for the host names of the Windows-authenticated sites that the server hosts, to read
-        whether they resolve to the server (the loopback check). Nothing is ever changed in IIS and no secret is read. A farm with no difference gives no row, so that the run does not change. A server that cannot be read gives an
+        whether they resolve to the server (the loopback check). When a finding is about something that changed in IIS (a binding, a pool, a site, the identity of a pool), the IIS configuration history of that server
+        (Get-SPSIisConfigHistory) is read as well, so that the finding says when the change was made; a farm with no such finding reads nothing more, and
+        the check ConfigurationHistory turns it off. Nothing is ever changed in IIS and no secret is read. A farm with no difference gives no row, so that the run does not change. A server that cannot be read gives an
         Unreachable row when it should host a site (a server that does not is not judged), and whatever goes wrong on the way, the run
         is never stopped: what could not be read is left out and written as a warning.
 
@@ -62,8 +64,10 @@
     if (-not $Servers) { $Servers = @($Server) }
     if ($null -eq $Setting) { $Setting = Get-SPSWeatherIisDriftSetting -Config $null }
 
-    # Nothing to read when every check is off
-    if (@($Setting.Disabled).Count -ge @($Setting.Checks).Count) { return @() }
+    # Nothing to read when every check is off. ConfigurationHistory gives no finding of its own, it only dates the others: it does not count.
+    $judging = @($Setting.Checks | Where-Object -FilterScript { "$_" -ine 'ConfigurationHistory' })
+    $judgingOff = @($Setting.Disabled | Where-Object -FilterScript { "$_" -ine 'ConfigurationHistory' })
+    if ($judgingOff.Count -ge $judging.Count) { return @() }
 
     $fact = $null
     try {
@@ -118,6 +122,7 @@
                     Certificates                = $siteFact.Certificates
                     Loopback                    = $siteFact.Loopback
                     Unread                      = @($siteFact.Unread | Where-Object -FilterScript { $null -ne $_ })
+                    History                     = $null
                 })
         }
         catch {
@@ -136,11 +141,42 @@
         }
     }
 
+    $judged = @()
     try {
-        foreach ($row in @(Get-SPSIisDriftRow -Farm $Farm -Setting $Setting -Expected @($fact.Expected) -Server @($serverFact))) { [void]$rows.Add($row) }
+        $judged = @(Get-SPSIisDriftRow -Farm $Farm -Setting $Setting -Expected @($fact.Expected) -Server @($serverFact))
     }
     catch {
         Write-Warning -Message "IIS drift of farm '$Farm': the IIS settings could not be judged ($($_.Exception.Message))."
+        $judged = $null
     }
+
+    # The dates of the changes come from the IIS configuration history, read only for the servers that have a finding about something
+    # that changed in IIS: a farm with nothing of the kind reads nothing more and keeps its first judgement
+    if ($null -ne $judged -and @($Setting.Disabled) -notcontains 'ConfigurationHistory') {
+        $datable = @('UnknownBinding', 'MissingBinding', 'PoolMismatch', 'MissingSite', 'UnexpectedSite', 'PoolIdentity')
+        $withHistory = @($serverFact | Where-Object -FilterScript {
+                $name = ("$($_.Name)" -split '\.')[0]
+                @($judged | Where-Object -FilterScript { $null -ne $_ -and $datable -contains "$($_.Check)" -and (("$($_.Server)" -split '\.')[0] -ieq $name) }).Count -gt 0
+            })
+        if ($withHistory.Count -gt 0) {
+            foreach ($item in $withHistory) {
+                try {
+                    $remoteServer = Get-SPSServerFqdn -Server "$($item.Name)" -EntryPoint $Server
+                    $item.History = Get-SPSIisConfigHistory -Server $remoteServer -InstallAccount $InstallAccount
+                }
+                catch {
+                    $item.History = $null
+                    $item.Unread = @($item.Unread) + @([PSCustomObject]@{ Component = 'ConfigurationHistory'; Reason = "$($_.Exception.Message)" })
+                }
+            }
+            try {
+                $judged = @(Get-SPSIisDriftRow -Farm $Farm -Setting $Setting -Expected @($fact.Expected) -Server @($serverFact))
+            }
+            catch {
+                Write-Warning -Message "IIS drift of farm '$Farm': the dates of the changes could not be added ($($_.Exception.Message))."
+            }
+        }
+    }
+    if ($null -ne $judged) { foreach ($row in @($judged)) { [void]$rows.Add($row) } }
     return @($rows)
 }

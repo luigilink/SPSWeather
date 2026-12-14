@@ -4,7 +4,7 @@
 BeforeAll {
     $repoRoot = Split-Path -Path $PSScriptRoot -Parent
     Import-Module -Name (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/SPSWeather.Common.psd1') -Force
-    $script:checks = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference', 'PoolIdentity', 'AuthenticationMismatch', 'CertificateCoverage', 'UrlNotBound', 'LoopbackCheck')
+    $script:checks = @('MissingSite', 'MissingBinding', 'UnknownBinding', 'PoolMismatch', 'UnexpectedSite', 'AmbiguousBinding', 'ServerDifference', 'PoolIdentity', 'AuthenticationMismatch', 'CertificateCoverage', 'UrlNotBound', 'LoopbackCheck', 'ConfigurationHistory')
 }
 
 AfterAll {
@@ -47,6 +47,7 @@ Describe 'Get-SPSWeatherIisDriftSetting: Disabled' {
         @{ Name = 'CertificateCoverage' }
         @{ Name = 'UrlNotBound' }
         @{ Name = 'LoopbackCheck' }
+        @{ Name = 'ConfigurationHistory' }
     ) {
         $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @($Name.ToLowerInvariant()) } }
         @($setting.Messages).Count | Should -Be 0
@@ -57,7 +58,7 @@ Describe 'Get-SPSWeatherIisDriftSetting: Disabled' {
 
     It 'lists the checks of the second batch in the message about a name that is not a check' {
         $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Disabled = @('Nope') } }
-        $setting.Messages[0] | Should -Match 'PoolIdentity, AuthenticationMismatch, CertificateCoverage, UrlNotBound, LoopbackCheck\)'
+        $setting.Messages[0] | Should -Match 'PoolIdentity, AuthenticationMismatch, CertificateCoverage, UrlNotBound, LoopbackCheck, ConfigurationHistory\)'
     }
 
     It 'takes a single name as a list of one' {
@@ -154,6 +155,7 @@ Describe 'Get-SPSWeatherIisDriftSetting: Exceptions' {
         @{ Check = 'PoolIdentity' }
         @{ Check = 'AuthenticationMismatch' }
         @{ Check = 'LoopbackCheck' }
+        @{ Check = 'ConfigurationHistory' }
     ) {
         $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = $Check; Binding = '*:443:' }) } }
         @($setting.Exceptions).Count | Should -Be 0
@@ -166,6 +168,8 @@ Describe 'Get-SPSWeatherIisDriftSetting: Exceptions' {
         @{ Check = 'CertificateCoverage'; Part = 'Server' }
         @{ Check = 'UrlNotBound'; Part = 'Site' }
         @{ Check = 'LoopbackCheck'; Part = 'Server' }
+        @{ Check = 'ConfigurationHistory'; Part = 'Site' }
+        @{ Check = 'ConfigurationHistory'; Part = 'Server' }
     ) {
         $setting = Get-SPSWeatherIisDriftSetting -Config @{ IisDrift = @{ Exceptions = @(@{ Check = $Check; $Part = 'Value' }) } }
         @($setting.Messages).Count | Should -Be 0

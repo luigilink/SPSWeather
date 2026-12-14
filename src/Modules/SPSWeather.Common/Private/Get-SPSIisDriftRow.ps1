@@ -55,6 +55,18 @@
         bindings loses the excluded ones and is dropped when none is left. Every row has the same columns. The rows are sorted by
         severity (failures, warnings, then the Verified rows), then by server, then by site.
 
+        ConfigurationHistory (a name that can be turned off, and the one that an exception can name by Site or Server): when the server
+        has a history, the findings that are about something that changed in IIS (UnknownBinding, MissingBinding, PoolMismatch,
+        MissingSite, UnexpectedSite and PoolIdentity) say when it changed. The dates come from the IIS configuration versions of the
+        server (oldest first, the live configuration last) and are added to the Detail after the exceptions, never to another check and never
+        changing a row, its severity or its recommendation: a binding is dated in its note, the others at the end of the Detail. The
+        versions are copies that IIS makes some time after a change (it looks for one every 2 minutes by default) and the time of a copy is
+        the last write before it: a change is therefore dated 'about' that time (it happened then, or a few minutes before), never more
+        precisely, and the date of the previous copy is not an interval of it. A state that holds in every version is said to be there
+        'since at least' the oldest one. A finding that the history does not confirm
+        (the state is not the one of the last version, or the site is in no version) gets no date. When the history of a server could not be
+        read, one NotChecked row of the server says so.
+
         .PARAMETER Farm
         Farm label written in the Farm column.
 
@@ -73,7 +85,9 @@
         the thumbprint and the store of the certificate of a secure binding). Optional, as above: on each site PoolIdentity (Type, User and
         Sid), Authentication (Anonymous, Windows, Basic and Providers, an empty list being read and empty) and Unread; on the server
         Certificates (Thumbprint, Store, Found, Subject and Names of the certificates of the bindings, an empty store being My),
-        Loopback (DisableLoopbackCheck, BackConnectionHostNames and Hosts, each with Name and ResolvesToServer) and Unread.
+        Loopback (DisableLoopbackCheck, BackConnectionHostNames and Hosts, each with Name and ResolvesToServer), History (Enabled and
+        Versions, oldest first, each with Time, Sites with Name, Pool and Bindings as 'protocol address:port:host' text, and Pools with Name,
+        IdentityType and User; never a password) and Unread.
 
         .EXAMPLE
         Get-SPSIisDriftRow -Farm 'CONTENT' -Setting $iisDriftSetting -Expected $expected -Server $servers
@@ -217,6 +231,66 @@
         param($Name)
         return (@($Name) -join ', ')
     }
+    # A time that is a date or a text that parses; $null when it is neither
+    function ConvertTo-HistoryTime {
+        param($Value)
+        if ($Value -is [System.DateTime]) { return $Value }
+        $parsed = [System.DateTime]::MinValue
+        if ($null -ne $Value -and [System.DateTime]::TryParse("$Value", [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)) { return $parsed }
+        return $null
+    }
+    # 'protocol address:port:host' as the facts of IIS write it, in the text that Get-BindingFact builds (an empty address is *)
+    function ConvertTo-HistoryBindingText {
+        param($Text)
+        $raw = "$Text".Trim()
+        $split = [regex]::Match($raw, '^(?<protocol>\S+)\s+(?<info>.*)$')
+        if (-not $split.Success) { return $raw.ToLowerInvariant() }
+        $protocol = $split.Groups['protocol'].Value.ToLowerInvariant()
+        $info = [regex]::Match($split.Groups['info'].Value.Trim(), '^(?<ip>.*):(?<port>\d{1,5}):(?<host>[^:]*)$')
+        $port = 0
+        if (-not $info.Success -or -not [int]::TryParse($info.Groups['port'].Value, [ref]$port)) { return "$protocol $($split.Groups['info'].Value.Trim().ToLowerInvariant())" }
+        return "$protocol $(Get-SPSIisBindingKey -Ip $info.Groups['ip'].Value -Port $port -HostName $info.Groups['host'].Value)"
+    }
+    # The IIS configuration history of a server: $null when it was not read, is off, has no version, or has a version with no usable
+    # time (nothing is then dated, never guessed)
+    function Get-HistoryFact {
+        param($History)
+        if ($null -eq $History) { return $null }
+        if ($null -ne (Get-Flag -Object $History -Name 'Enabled') -and -not (Get-Flag -Object $History -Name 'Enabled')) { return $null }
+        $versions = New-Object -TypeName System.Collections.ArrayList
+        foreach ($version in @(Get-Fact -Object $History -Name 'Versions')) {
+            if ($null -eq $version) { continue }
+            $time = ConvertTo-HistoryTime -Value (Get-Fact -Object $version -Name 'Time')
+            if ($null -eq $time) { return $null }
+            $sites = New-Object -TypeName System.Collections.ArrayList
+            foreach ($site in @(Get-Fact -Object $version -Name 'Sites')) {
+                $siteName = "$(Get-Fact -Object $site -Name 'Name')".Trim()
+                if ($siteName.Length -eq 0) { continue }
+                [void]$sites.Add([PSCustomObject]@{
+                        Name     = $siteName
+                        Pool     = "$(Get-Fact -Object $site -Name 'Pool')".Trim()
+                        Bindings = @(@(Get-Fact -Object $site -Name 'Bindings') | Where-Object -FilterScript { $null -ne $_ } | ForEach-Object -Process { ConvertTo-HistoryBindingText -Text $_ })
+                    })
+            }
+            $pools = New-Object -TypeName System.Collections.ArrayList
+            foreach ($pool in @(Get-Fact -Object $version -Name 'Pools')) {
+                $poolName = "$(Get-Fact -Object $pool -Name 'Name')".Trim()
+                if ($poolName.Length -eq 0) { continue }
+                $identityType = "$(Get-Fact -Object $pool -Name 'IdentityType')".Trim()
+                $identityUser = "$(Get-Fact -Object $pool -Name 'User')".Trim()
+                [void]$pools.Add([PSCustomObject]@{
+                        Name     = $poolName
+                        Type     = $identityType
+                        User     = $identityUser
+                        Identity = ("$identityType|$identityUser").ToLowerInvariant()
+                        Text     = $(if ($identityUser.Length -gt 0) { $identityUser } else { $identityType })
+                    })
+            }
+            [void]$versions.Add([PSCustomObject]@{ Time = $time; Sites = @($sites); Pools = @($pools) })
+        }
+        if ($versions.Count -eq 0) { return $null }
+        return [PSCustomObject]@{ Versions = @($versions) }
+    }
 
     $wants = New-Object -TypeName System.Collections.ArrayList
     foreach ($item in @($Expected)) {
@@ -294,6 +368,7 @@
                 Certificates  = $certificates
                 Unread        = (Get-UnreadList -Object $item)
                 Loopback      = $loopback
+                History       = (Get-HistoryFact -History (Get-Fact -Object $item -Name 'History'))
             })
     }
 
@@ -302,7 +377,7 @@
     function Add-Finding {
         param([string]$Check, [string]$Severity, [string]$ServerName, [string]$Site, [string]$Lead, $Binding = $null, [string]$Subject = '')
         if ($disabled -contains $Check) { return }
-        [void]$findings.Add([PSCustomObject]@{ Check = $Check; Severity = $Severity; Server = $ServerName; Site = $Site; Lead = $Lead; Binding = $Binding; HasBinding = ($null -ne $Binding); Subject = $Subject })
+        [void]$findings.Add([PSCustomObject]@{ Check = $Check; Severity = $Severity; Server = $ServerName; Site = $Site; Lead = $Lead; Binding = $Binding; HasBinding = ($null -ne $Binding); Subject = $Subject; Since = '' })
     }
     # What could not be read is never silent: one NotChecked row for each site (or server) says which checks were not done. It is
     # about the read, not about IIS, so it can be neither turned off nor excepted; only the components of a check that is turned off are left out
@@ -316,6 +391,7 @@
         'Urls'                    = @('UrlNotBound', 'the URLs of the alternate access mappings')
         'Certificates'            = @('CertificateCoverage', 'the certificates of the bindings')
         'Loopback'                = @('LoopbackCheck', 'the loopback settings')
+        'ConfigurationHistory'    = @('ConfigurationHistory', 'the IIS configuration history')
     }
     function Add-NotChecked {
         param([string]$ServerName, [string]$Site, $Unread, [string]$Scope)
@@ -331,7 +407,15 @@
         }
         if ($what.Count -eq 0) { return }
         $done = if ($checks.Count -eq 1) { "the check $($checks[0]) was" } else { "the checks $(@($checks)[0..($checks.Count - 2)] -join ', ') and $($checks[$checks.Count - 1]) were" }
-        [void]$findings.Add([PSCustomObject]@{ Check = 'NotChecked'; Severity = 'warn'; Server = $ServerName; Site = $Site; Lead = "Could not be read: $(@($what) -join ', '): $done not done for this $Scope."; Binding = $null; HasBinding = $false; Subject = '' })
+        $tail = 'not done'
+        $subject = ''
+        # The history is not a check of IIS: what is missing is the dates, not a judgement
+        if ($checks.Count -eq 1 -and $checks[0] -eq 'ConfigurationHistory') {
+            $done = 'the dates of the changes were'
+            $tail = 'not added'
+            $subject = 'ConfigurationHistory'
+        }
+        [void]$findings.Add([PSCustomObject]@{ Check = 'NotChecked'; Severity = 'warn'; Server = $ServerName; Site = $Site; Lead = "Could not be read: $(@($what) -join ', '): $done $tail for this $Scope."; Binding = $null; HasBinding = $false; Subject = $subject; Since = '' })
     }
     function Copy-Binding {
         param($Binding, [string]$Note = '')
@@ -526,6 +610,7 @@
         }
 
         Add-NotChecked -ServerName $srv.Name -Site '' -Unread @($srv.Unread | Where-Object -FilterScript { $_.Component -ieq 'Loopback' }) -Scope 'server'
+        Add-NotChecked -ServerName $srv.Name -Site '' -Unread @($srv.Unread | Where-Object -FilterScript { $_.Component -ieq 'ConfigurationHistory' }) -Scope 'server'
 
         # The host names of the farm that resolve to this server: a call through one of them from the server is refused (401) unless
         # it is in BackConnectionHostNames or the loopback check is off. A name that could not be resolved is never judged
@@ -611,7 +696,11 @@
     # The sites that a check raised something about, before the exceptions: a finding that an exception drops is a deliberate
     # difference, not a pass, so it never lets a site be said to be fine
     $flagged = @{}
-    foreach ($finding in $findings) { $flagged["$($finding.Server)".Trim().ToLowerInvariant() + '|' + "$($finding.Site)".Trim().ToLowerInvariant()] = $true }
+    # The history that could not be read says nothing about the loopback of the server: it keeps the Verified row of the server
+    foreach ($finding in $findings) {
+        if ($finding.Check -eq 'NotChecked' -and $finding.Subject -eq 'ConfigurationHistory') { continue }
+        $flagged["$($finding.Server)".Trim().ToLowerInvariant() + '|' + "$($finding.Site)".Trim().ToLowerInvariant()] = $true
+    }
 
     # What was judged and found fine: a statement is only made by the checks that are turned on, and a site with no statement has no row
     $verified = New-Object -TypeName System.Collections.ArrayList
@@ -691,6 +780,133 @@
         if (-not $drop) { [void]$kept.Add($finding) }
     }
 
+    # When did it change: the findings about a value of IIS that is left after the exceptions are dated from the history of the server.
+    # A version is the content of applicationHost.config as it was written at its Time; the last one is the live configuration
+    # The copy is made some time after the change (IIS looks for one every 2 minutes by default) and its Time is the last write before it, so
+    # the date of a change is said 'about'; the lower bounds ('at least', 'kept since') are true as written
+    function Format-HistoryTime {
+        param([System.DateTime]$Time)
+        return $Time.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    function Get-HistorySite {
+        param($Version, [string]$Name)
+        return @($Version.Sites | Where-Object -FilterScript { Test-SameName -Left $_.Name -Right $Name })[0]
+    }
+    function Get-HistoryPool {
+        param($Version, [string]$Name)
+        return @($Version.Pools | Where-Object -FilterScript { Test-SameName -Left $_.Name -Right $Name })[0]
+    }
+    # The smallest index from which the state holds in every version up to the last; -1 when it does not hold in the last one
+    function Get-HoldsSince {
+        param($Versions, [scriptblock]$Holds)
+        $end = @($Versions).Count - 1
+        if (-not (& $Holds $Versions[$end])) { return -1 }
+        $start = $end
+        while ($start -gt 0 -and (& $Holds $Versions[$start - 1])) { $start-- }
+        return $start
+    }
+    # The index of the last version in which the state holds; -1 when it holds in none
+    function Get-LastHolding {
+        param($Versions, [scriptblock]$Holds)
+        for ($index = @($Versions).Count - 1; $index -ge 0; $index--) {
+            if (& $Holds $Versions[$index]) { return $index }
+        }
+        return -1
+    }
+    function Add-HistoryDate {
+        param($Finding, $Versions, $Pool, $Identity)
+        $versionList = @($Versions)
+        $count = $versionList.Count
+        $lastIndex = $count - 1
+        $siteName = $Finding.Site
+        $oldest = Format-HistoryTime -Time $versionList[0].Time
+        if ($null -eq (Get-HistorySite -Version $versionList[$lastIndex] -Name $siteName) -and $Finding.Check -ne 'MissingSite') { return }
+        switch ($Finding.Check) {
+            'UnknownBinding' {
+                foreach ($binding in @($Finding.Binding)) {
+                    $bindingText = $binding.Text
+                    $since = Get-HoldsSince -Versions $versionList -Holds { param($version) $found = Get-HistorySite -Version $version -Name $siteName; return (($null -ne $found) -and (@($found.Bindings) -contains $bindingText)) }
+                    if ($since -lt 0) { continue }
+                    $note = if ($since -eq 0) { "there since at least $oldest" } else { "added about $(Format-HistoryTime -Time $versionList[$since].Time)" }
+                    $binding.Note = if ($binding.Note) { "$($binding.Note); $note" } else { $note }
+                }
+            }
+            'MissingBinding' {
+                foreach ($binding in @($Finding.Binding)) {
+                    $bindingText = $binding.Text
+                    $last = Get-LastHolding -Versions $versionList -Holds { param($version) $found = Get-HistorySite -Version $version -Name $siteName; return (($null -ne $found) -and (@($found.Bindings) -contains $bindingText)) }
+                    if ($last -eq $lastIndex) { continue }
+                    $note = if ($last -lt 0) { "not in any of the $count IIS configurations kept since $oldest" } else { "removed about $(Format-HistoryTime -Time $versionList[$last + 1].Time)" }
+                    $binding.Note = if ($binding.Note) { "$($binding.Note); $note" } else { $note }
+                }
+            }
+            'PoolMismatch' {
+                $poolName = $Pool
+                if ($poolName.Length -eq 0) { return }
+                $since = Get-HoldsSince -Versions $versionList -Holds { param($version) $found = Get-HistorySite -Version $version -Name $siteName; return (($null -ne $found) -and (Test-SameName -Left $found.Pool -Right $poolName)) }
+                if ($since -lt 0) { return }
+                if ($since -eq 0) { $Finding.Since = "The pool has been '$poolName' since at least $oldest." }
+                else {
+                    $before = Get-HistorySite -Version $versionList[$since - 1] -Name $siteName
+                    $beforeText = if ($null -ne $before) { " (before: '$($before.Pool)')" } else { '' }
+                    $Finding.Since = "The pool has been '$poolName' since about $(Format-HistoryTime -Time $versionList[$since].Time)$beforeText."
+                }
+            }
+            'MissingSite' {
+                if ($null -ne (Get-HistorySite -Version $versionList[$lastIndex] -Name $siteName)) { return }
+                $last = Get-LastHolding -Versions $versionList -Holds { param($version) return ($null -ne (Get-HistorySite -Version $version -Name $siteName)) }
+                if ($last -lt 0) { $Finding.Since = "The site is in none of the $count IIS configurations kept since $oldest." }
+                else { $Finding.Since = "The site was removed about $(Format-HistoryTime -Time $versionList[$last + 1].Time) (it was there at $(Format-HistoryTime -Time $versionList[$last].Time))." }
+            }
+            'UnexpectedSite' {
+                $since = Get-HoldsSince -Versions $versionList -Holds { param($version) return ($null -ne (Get-HistorySite -Version $version -Name $siteName)) }
+                if ($since -lt 0) { return }
+                $Finding.Since = if ($since -eq 0) { "The site has been in IIS since at least $oldest." } else { "The site has been in IIS since about $(Format-HistoryTime -Time $versionList[$since].Time)." }
+            }
+            'PoolIdentity' {
+                $poolName = $Pool
+                if ($poolName.Length -eq 0) { return }
+                $now = Get-HistoryPool -Version $versionList[$lastIndex] -Name $poolName
+                if ($null -eq $now) { return }
+                # The identity that IIS has now must be the one that the live configuration holds, or the dates are about another one
+                $shownType = "$(Get-Fact -Object $Identity -Name 'Type')".Trim()
+                $shownUser = "$(Get-Fact -Object $Identity -Name 'User')".Trim()
+                if ($shownType.Length -gt 0 -and $shownType -ine $now.Type) { return }
+                if ($shownUser.Length -gt 0 -and $shownUser -ine $now.User) { return }
+                $identity = $now.Identity
+                $since = Get-HoldsSince -Versions $versionList -Holds { param($version) $found = Get-HistoryPool -Version $version -Name $poolName; return (($null -ne $found) -and $found.Identity -ceq $identity) }
+                if ($since -lt 0) { return }
+                if ($since -eq 0) { $Finding.Since = "The identity of the pool has been '$($now.Text)' since at least $oldest." }
+                else {
+                    $before = Get-HistoryPool -Version $versionList[$since - 1] -Name $poolName
+                    $beforeText = if ($null -ne $before) { " (before: '$($before.Text)')" } else { '' }
+                    $Finding.Since = "The identity of the pool has been '$($now.Text)' since about $(Format-HistoryTime -Time $versionList[$since].Time)$beforeText."
+                }
+            }
+        }
+    }
+    if ($disabled -notcontains 'ConfigurationHistory') {
+        $dated = @('UnknownBinding', 'MissingBinding', 'PoolMismatch', 'MissingSite', 'UnexpectedSite', 'PoolIdentity')
+        $skipDates = @($exceptions | Where-Object -FilterScript { $_.Check -ieq 'ConfigurationHistory' })
+        foreach ($finding in $kept) {
+            if ($dated -notcontains $finding.Check) { continue }
+            $owner = @($servers | Where-Object -FilterScript { $_.Name -eq $finding.Server })[0]
+            if ($null -eq $owner -or $null -eq $owner.History) { continue }
+            $excepted = $false
+            foreach ($exception in $skipDates) {
+                if ($exception.Site.Length -gt 0 -and -not (Test-SameName -Left $exception.Site -Right $finding.Site)) { continue }
+                if ($exception.Server.Length -gt 0 -and -not (Test-SameName -Left $exception.Server -Right ($finding.Server -split '\.')[0])) { continue }
+                $excepted = $true
+                break
+            }
+            if ($excepted) { continue }
+            $currentSite = @($owner.Sites | Where-Object -FilterScript { Test-SameName -Left $_.Name -Right $finding.Site })[0]
+            $currentPool = if ($null -ne $currentSite) { $currentSite.Pool } else { '' }
+            $currentIdentity = if ($null -ne $currentSite) { $currentSite.PoolIdentity } else { $null }
+            Add-HistoryDate -Finding $finding -Versions $owner.History.Versions -Pool $currentPool -Identity $currentIdentity
+        }
+    }
+
     function Get-Recommendation {
         param($Finding)
         switch ($Finding.Check) {
@@ -714,7 +930,10 @@
             }
             'UrlNotBound' { return 'A URL of the alternate access mappings of the zone is not served by any binding of the site on this server: a request to it does not reach the site. Add the URL in the alternate access mappings of SharePoint, or change the public URL or the host header of the zone, so that SharePoint writes the binding to IIS. A load balancer that offloads SSL or maps ports makes a URL legitimately unbound: then list the binding in IisDrift.Exceptions (Check UrlNotBound, with Binding). SPSWeather never changes IIS and never prints a secret.' }
             'LoopbackCheck' { return 'Windows refuses (401) a call from a server to a name that resolves to itself when the call uses NTLM, which is the usual cause of a failed crawl or health call. Add the host names to BackConnectionHostNames (a multi-string value in HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0) on this server and restart the IISAdmin service, or, less strictly, set DisableLoopbackCheck to 1 (HKLM\SYSTEM\CurrentControlSet\Control\Lsa) and restart the server. If it is deliberate, list it in IisDrift.Exceptions. SPSWeather never changes the registry and never prints a secret.' }
-            'NotChecked' { return 'This is not a finding about IIS: SPSWeather could not read what these checks need, so they were not done here. Check that the account of the run can read it (a farm administrator and a local administrator of the server can) and that the server answers over CredSSP. The checks are done again at the next run. SPSWeather never changes IIS and never prints a secret.' }
+            'NotChecked' {
+                if ($Finding.Subject -eq 'ConfigurationHistory') { return 'This is not a finding about IIS: SPSWeather could not read the IIS configuration history of this server, so the dates of the changes were not added to the findings. Check that the account of the run can read %SystemDrive%\inetpub\history on that server (a local administrator of the server can) and that the server answers over CredSSP. The dates are added again at the next run. SPSWeather never changes IIS and never prints a secret.' }
+                return 'This is not a finding about IIS: SPSWeather could not read what these checks need, so they were not done here. Check that the account of the run can read it (a farm administrator and a local administrator of the server can) and that the server answers over CredSSP. The checks are done again at the next run. SPSWeather never changes IIS and never prints a secret.'
+            }
             default { return 'Changing a certificate is not a drift by itself: check that the certificate of this binding is valid, not expired and covers the public URL, then bind the same certificate on every server, or renew it everywhere.' }
         }
     }
@@ -722,19 +941,22 @@
     # What is left after the exceptions is one row for each check, server and site, which is how the cockpit tells an item from
     # another: a site that is ambiguous for two reasons keeps both in its Detail, with the highest severity that is left
     $merged = [ordered]@{}
+    $sequence = 0
     foreach ($finding in $kept) {
         $detail = $finding.Lead
         if ($finding.HasBinding) {
             $shown = @($finding.Binding | ForEach-Object -Process { if ($_.Note) { "$($_.Text) ($($_.Note))" } else { $_.Text } })
             $detail = "$($finding.Lead): $($shown -join '; ')"
         }
+        if ($finding.Since.Length -gt 0) { $detail = "$detail. $($finding.Since)" }
         $identity = "$($finding.Check)|$($finding.Server)|$($finding.Site)"
         if (-not $merged.Contains($identity)) { $merged[$identity] = New-Object -TypeName System.Collections.ArrayList }
-        [void]$merged[$identity].Add([PSCustomObject]@{ Finding = $finding; Detail = $detail })
+        [void]$merged[$identity].Add([PSCustomObject]@{ Finding = $finding; Detail = $detail; Sequence = $sequence })
+        $sequence++
     }
     $rows = New-Object -TypeName System.Collections.ArrayList
     foreach ($group in $merged.Values) {
-        $ordered = @($group | Sort-Object -Property @{ Expression = { if ($_.Finding.Severity -eq 'fail') { 0 } else { 1 } } })
+        $ordered = @($group | Sort-Object -Property @{ Expression = { if ($_.Finding.Severity -eq 'fail') { 0 } else { 1 } } }, @{ Expression = { $_.Sequence } })
         $lead = $ordered[0].Finding
         [void]$rows.Add([PSCustomObject][ordered]@{
                 Farm           = $Farm
