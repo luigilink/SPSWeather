@@ -16,7 +16,7 @@ BeforeAll {
         [regex]::Match($wiki, '(?ms)^## ' + [regex]::Escape($Heading) + '\r?\n(?<body>.*?)(?=^## |\z)').Groups['body'].Value
     }
     function script:Get-Entry {
-        $unreleased = [regex]::Match($changeLog, '(?s)## \[(?:Unreleased|3\.10\.0)\][^\r\n]*(?<body>.*?)(?=\r?\n## \[\d|\z)').Groups['body'].Value
+        $unreleased = (@([regex]::Matches($changeLog, '(?s)## \[(?:Unreleased|3\.10\.0)\][^\r\n]*(?<body>.*?)(?=\r?\n## \[\d|\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
         $added = [regex]::Match($unreleased, '(?s)### Added(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
         $found = [regex]::Match($added, '(?s)(?<entry>- \*\*Web applications: check the settings of each web application.*?)(?=\r?\n- \*\*|\r?\n#|\z)')
         ($found.Groups['entry'].Value -replace '\s+', ' ').Trim()

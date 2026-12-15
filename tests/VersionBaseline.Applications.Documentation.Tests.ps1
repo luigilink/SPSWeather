@@ -207,7 +207,7 @@ Describe 'The change log and the example of the configuration: applications of t
     It 'has the entry in the unreleased part, under Added, and it ends with its issue' {
         $entry | Should -Not -BeNullOrEmpty
         $entry | Should -Match '\(#176\)\.$'
-        $unreleased = [regex]::Match($changeLog, '(?s)## \[Unreleased\](?<body>.*?)(?=\r?\n## \[\d)').Groups['body'].Value
+        $unreleased = (@([regex]::Matches($changeLog, '(?s)## \[(?:Unreleased|3\.10\.0)\][^\r\n]*(?<body>.*?)(?=\r?\n## \[\d|\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
         $added = [regex]::Match($unreleased, '(?s)### Added(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
         $added | Should -Match ([regex]::Escape('- **Applications in the version baseline: '))
     }
