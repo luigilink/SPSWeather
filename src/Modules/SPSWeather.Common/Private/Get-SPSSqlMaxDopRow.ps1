@@ -63,7 +63,9 @@
     }
 
     $severityOrder = @{ fail = 0; warn = 1; ok = 2 }
-    $fix = "EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'max degree of parallelism', 1; RECONFIGURE;"
+    $fix = "EXEC sp_configure 'max degree of parallelism', 1; RECONFIGURE;"
+    # RECONFIGURE installs every pending setting of the instance, not only this one: it is never presented as an isolated reset of the MAXDOP
+    $caution = "RECONFIGURE applies every other setting that waits on the instance too (sys.configurations, where value differs from value_in_use): read them first. If sp_configure does not list this option, 'show advanced options' is off: turning it on is a change to review, not part of this fix."
     $findings = New-Object -TypeName System.Collections.ArrayList
     function Add-Finding {
         param([string]$Server, [string]$Check, [string]$Severity, $Value, [string]$Changed, [string]$Detail, [string]$Recommendation)
@@ -101,7 +103,7 @@
                 $detail += ' The date of the change is not known: the SQL Server error log holds no message about it (the log may have been recycled). This is not a proof that it never changed.'
             }
             Add-Finding -Server $name -Check 'Instance' -Severity 'fail' -Value $inUse -Changed $changed -Detail $detail `
-                -Recommendation "Set it back to 1: $fix Who changed it needs a SQL Server audit or an Extended Events session: the error log does not hold it."
+                -Recommendation "Set it back to 1: $fix $caution Who changed it needs a SQL Server audit or an Extended Events session: the error log does not hold it."
         }
         else {
             $detail = if ($null -ne $configured -and $configured -eq 1) { 'The MAXDOP of the instance is 1, configured and in use.' } else { 'The MAXDOP of the instance in use is 1.' }
@@ -112,12 +114,12 @@
             if ($configured -ne 1) {
                 Add-Finding -Server $name -Check 'Pending' -Severity 'fail' -Value $configured -Changed '' `
                     -Detail "The MAXDOP of the instance is configured to $configured and waits for RECONFIGURE (in use: $inUse). SharePoint supports 1 only." `
-                    -Recommendation "Set it to 1 before anyone runs RECONFIGURE: $fix"
+                    -Recommendation "Set the configured value back to 1 before anyone runs RECONFIGURE: EXEC sp_configure 'max degree of parallelism', 1; (the value in use is already 1, so nothing else is needed). Until then, the next RECONFIGURE of the instance installs $configured. $caution"
             }
             else {
                 Add-Finding -Server $name -Check 'Pending' -Severity 'warn' -Value $configured -Changed '' `
                     -Detail "The MAXDOP of the instance is configured to 1 and waits for RECONFIGURE (in use: $inUse)." `
-                    -Recommendation 'Run RECONFIGURE so that the value in use is the one configured.'
+                    -Recommendation "Run RECONFIGURE so that the value in use is the one configured. $caution"
             }
         }
     }

@@ -133,7 +133,7 @@ function Get-SPSWeatherItemIdentity {
             if ($value) { [void]$detailParts.Add($value) }
         }
         # The recommendation of a drift row only depends on its check: what it reports is its Detail
-        elseif ($Section -eq 'IISDriftStatus' -or $Section -eq 'OfficeOnlineStatus' -or $Section -eq 'KerberosSpnStatus' -or $Section -eq 'WebApplicationsStatus' -or $Section -eq 'SearchCrawlStatus' -or $Section -like 'Version*Status') {
+        elseif ($Section -eq 'IISDriftStatus' -or $Section -eq 'OfficeOnlineStatus' -or $Section -eq 'KerberosSpnStatus' -or $Section -eq 'WebApplicationsStatus' -or $Section -eq 'SearchCrawlStatus' -or $Section -eq 'SQLMaxDopStatus' -or $Section -like 'Version*Status') {
             $value = _prop $Row 'Detail'
             if ($value) { [void]$detailParts.Add($value) }
         }

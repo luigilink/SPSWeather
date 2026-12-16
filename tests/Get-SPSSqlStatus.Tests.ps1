@@ -48,9 +48,17 @@ AfterAll {
 
 Describe 'Get-MaxDopLogChange (the last change of the MAXDOP that the error log keeps)' {
     BeforeAll {
-        # Stand-in for the query: $script:logs maps an archive number to its rows (or to an error message)
+        # Stand-in for the queries: $script:logs maps an archive number to its rows (or to an error message); $script:enumError makes the
+        # list of the logs fail
         function Invoke-SqlAdo {
             param($SqlServer, $Query)
+            if ($Query -match 'xp_enumerrorlogs') {
+                if ($script:enumError) { throw $script:enumError }
+                $list = New-Object System.Data.DataTable
+                [void]$list.Columns.Add('Archive', [int])
+                foreach ($key in $script:logs.Keys) { [void]$list.Rows.Add([int]$key) }
+                return , $list
+            }
             $archive = [int]([regex]::Match($Query, 'sp_readerrorlog (\d+),').Groups[1].Value)
             $entry = $script:logs[$archive]
             if ($entry -is [string]) { throw $entry }
@@ -59,6 +67,10 @@ Describe 'Get-MaxDopLogChange (the last change of the MAXDOP that the error log 
             foreach ($row in @($entry)) { [void]$table.Rows.Add($row.When, $row.Text) }
             return , $table
         }
+    }
+
+    BeforeEach {
+        $script:enumError = $null
     }
 
     It 'reads the date and the values of the change' {
@@ -83,16 +95,34 @@ Describe 'Get-MaxDopLogChange (the last change of the MAXDOP that the error log 
         $r.To | Should -Be '8'
     }
 
-    It 'says NotFound, never a change, when the logs that can be read hold no such message' {
-        $script:logs = @{ 0 = @(); 1 = @(); 2 = 'The log number 2 is invalid' }
+    It 'says NotFound, never a change, when every retained log holds no such message' {
+        $script:logs = @{ 0 = @(); 1 = @(); 2 = @() }
         (Get-MaxDopLogChange -SqlServer 'SQL1').State | Should -Be 'NotFound'
     }
 
-    It 'says Unreadable, with the reason, when the current log cannot be read' {
+    It 'looks in every retained log, however many there are' {
+        $script:logs = @{}
+        foreach ($n in 0..40) { $script:logs[$n] = @() }
+        $script:logs[40] = @(@{ When = [DateTime]'2026-06-01 08:00:00'; Text = "Configuration option 'max degree of parallelism' changed from 1 to 4. Run the RECONFIGURE statement to install." })
+        $r = Get-MaxDopLogChange -SqlServer 'SQL1'
+        $r.State | Should -Be 'Read'
+        $r.When | Should -Be '2026-06-01 08:00'
+    }
+
+    It 'says Unreadable, with the number of the log and the reason, when a retained log cannot be read' {
+        $script:logs = @{ 0 = @(); 1 = 'Timeout expired.'; 2 = @(@{ When = [DateTime]'2026-06-01 08:00:00'; Text = "Configuration option 'max degree of parallelism' changed from 1 to 4." }) }
+        $r = Get-MaxDopLogChange -SqlServer 'SQL1'
+        $r.State | Should -Be 'Unreadable'
+        $r.Error | Should -Match 'error log 1: Timeout expired'
+    }
+
+    It 'says Unreadable, with the reason, when the logs cannot be listed or the current log cannot be read' {
         $script:logs = @{ 0 = 'Caller does not have permissions to execute the stored procedure.' }
         $r = Get-MaxDopLogChange -SqlServer 'SQL1'
         $r.State | Should -Be 'Unreadable'
         $r.Error | Should -Match 'permissions'
+        $script:enumError = 'The EXECUTE permission was denied on the object xp_enumerrorlogs'
+        (Get-MaxDopLogChange -SqlServer 'SQL1').Error | Should -Match 'EXECUTE permission was denied'
     }
 }
 

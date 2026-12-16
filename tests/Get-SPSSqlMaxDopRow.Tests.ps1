@@ -19,7 +19,7 @@ BeforeAll {
     }
     function script:Get-Rows {
         param($Fact)
-        InModuleScope SPSWeather.Common -Parameters @{ Fact = $Fact } { param($Fact) @(Get-SPSSqlMaxDopRow -Farm 'CONTENT' -Fact $Fact) }
+        InModuleScope SPSWeather.Common -Parameters @{ Fact = $Fact } { param($Fact) , @(Get-SPSSqlMaxDopRow -Farm 'CONTENT' -Fact $Fact) }
     }
 }
 
@@ -39,8 +39,8 @@ Describe 'Get-SPSSqlMaxDopRow' {
     }
 
     It 'gives no row for no fact' {
-        @(Get-Rows -Fact @()).Count | Should -Be 0
-        @(Get-Rows -Fact $null).Count | Should -Be 0
+        (Get-Rows -Fact @()).Count | Should -Be 0
+        (Get-Rows -Fact $null).Count | Should -Be 0
     }
 
     It 'fails a MAXDOP other than 1, with the date and the values of the change when the log tells them' {
@@ -52,6 +52,8 @@ Describe 'Get-SPSSqlMaxDopRow' {
         $rows[0].Changed | Should -Be '2026-12-10 14:02'
         $rows[0].Detail | Should -Match 'changed from 1 to 4 on 2026-12-10 14:02'
         $rows[0].Recommendation | Should -Match "sp_configure 'max degree of parallelism', 1"
+        $rows[0].Recommendation | Should -Match 'RECONFIGURE applies every other setting'
+        $rows[0].Recommendation | Should -Not -Match "'show advanced options', 1"
         (Get-Severity -Row $rows[0]) | Should -Be 'fail'
     }
 
@@ -90,6 +92,7 @@ Describe 'Get-SPSSqlMaxDopRow' {
         $pending = $rows | Where-Object { $_.Check -eq 'Pending' }
         $pending.IsInfo | Should -BeFalse
         $pending.Detail | Should -Match 'configured to 4 and waits for RECONFIGURE \(in use: 1\)'
+        $pending.Recommendation | Should -Not -Match 'RECONFIGURE;'
     }
 
     It 'warns, and does not fail, when the fix waits for RECONFIGURE' {

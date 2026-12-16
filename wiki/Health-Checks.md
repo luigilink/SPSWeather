@@ -141,7 +141,7 @@ SharePoint supports a **max degree of parallelism of 1** only ([Best practices f
 | `NotChecked` | warning | The instance could not be read |
 | `Verified` | information | The value in use is 1 |
 
-The **date** comes from the SQL Server error log (`sp_readerrorlog`, message 15457, *Configuration option 'max degree of parallelism' changed from 1 to 4*), newest log first. A log that cannot be read (the account needs `sysadmin` or `securityadmin`), or that holds no such message because it was recycled, is said in the row: it is never an empty result taken for "no change". The date is read only when the value in use is not 1. **Who** changed it is not in the error log (no login in the message); it needs a SQL Server audit or an Extended Events session.
+The **date** comes from the SQL Server error log (`sp_readerrorlog`, message 15457, *Configuration option 'max degree of parallelism' changed from 1 to 4*), from every retained log, newest first. A log that cannot be read (the account needs `sysadmin` or `securityadmin`; the row says which log), or that holds no such message because it was recycled, is said in the row: it is never an empty result taken for "no change". The date is read only when the value in use is not 1. **Who** changed it is not in the error log (no login in the message); it needs a SQL Server audit or an Extended Events session.
 
 A MAXDOP set on a database or in a Resource Governor workload group is not read.
 

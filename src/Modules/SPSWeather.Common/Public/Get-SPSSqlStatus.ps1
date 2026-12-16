@@ -113,18 +113,24 @@
         }
 
         # The last change of the MAXDOP of the instance that the SQL Server error log keeps (message 15457, "Configuration option 'max degree
-        # of parallelism' changed from 1 to 4"), newest log first. Read-only. State: Read (a change was found, with its date), NotFound (the logs
-        # that could be read hold no such message: it may have been recycled, so it is not a proof of no change) or Unreadable (the logs cannot
-        # be read, for instance for lack of permission: the reason is given).
+        # of parallelism' changed from 1 to 4"), newest log first. Read-only. State: Read (a change was found, with its date), NotFound (every
+        # retained log was read and holds no such message: it may have been recycled, so it is not a proof of no change) or Unreadable (the list
+        # of the logs or one of them cannot be read, for instance for lack of permission: the reason is given, with the number of the log).
         function Get-MaxDopLogChange {
             param($SqlServer)
-            for ($archive = 0; $archive -lt 25; $archive++) {
+            # The logs that SQL Server retains, newest first (0 is the current one). Reading the list needs the permission that reading a log needs
+            try {
+                $archives = @((Invoke-SqlAdo -SqlServer $SqlServer -Query 'EXEC master.sys.xp_enumerrorlogs').Rows | ForEach-Object { [int]$_[0] } | Sort-Object)
+            }
+            catch {
+                return [PSCustomObject]@{ State = 'Unreadable'; When = ''; From = ''; To = ''; Error = $_.Exception.Message }
+            }
+            foreach ($archive in $archives) {
                 try {
                     $table = Invoke-SqlAdo -SqlServer $SqlServer -Query "EXEC master.dbo.sp_readerrorlog $archive, 1, N'max degree of parallelism', N'changed from'"
                 }
                 catch {
-                    if ($archive -eq 0) { return [PSCustomObject]@{ State = 'Unreadable'; When = ''; From = ''; To = ''; Error = $_.Exception.Message } }
-                    break
+                    return [PSCustomObject]@{ State = 'Unreadable'; When = ''; From = ''; To = ''; Error = "error log $archive`: $($_.Exception.Message)" }
                 }
                 $best = $null
                 foreach ($entry in $table.Rows) {
