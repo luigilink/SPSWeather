@@ -24,10 +24,12 @@ Describe 'Get-SPSWeatherHistory' {
         New-Item -Path $folder -ItemType Directory -Force | Out-Null
 
         $snap1 = [PSCustomObject]@{
+            SPUpgradeStatus  = @([PSCustomObject]@{ IsInfo = $true })
             SPAPIHttpStatus  = @([PSCustomObject]@{ IsInfo = $true }, [PSCustomObject]@{ IsInfo = $false })
             SPHealthAnalyzer = @([PSCustomObject]@{ severity = '2 - Warning' })
         }
         $snap2 = [PSCustomObject]@{
+            SPUpgradeStatus = @([PSCustomObject]@{ IsInfo = $true })
             SPAPIHttpStatus = @([PSCustomObject]@{ IsInfo = $true }, [PSCustomObject]@{ IsInfo = $true })
         }
         $f1 = Join-Path -Path $folder -ChildPath 'a-20260101-0000.json'
@@ -63,9 +65,10 @@ Describe 'Get-SPSWeatherHistory' {
                     @{ Name = 'zebes-TEST-CONTENT-20261125-0900.json'; Fail = 7; DaysAgo = 1 }
                 )
                 foreach ($spec in $specs) {
-                    $rows = @(); foreach ($i in 1..$spec.Fail) { $rows += [PSCustomObject]@{ IsInfo = $false } }
+                    # One failing section for each failure: a bar counts a unit for each section with its worst status
+                    $sections = [ordered]@{}; foreach ($i in 1..$spec.Fail) { $sections["Section$i"] = @([PSCustomObject]@{ IsInfo = $false }) }
                     $file = Join-Path -Path $folder -ChildPath $spec.Name
-                    Set-Content -Path $file -Value (ConvertTo-Json -InputObject ([PSCustomObject]@{ SPAPIHttpStatus = $rows }) -Depth 5)
+                    Set-Content -Path $file -Value (ConvertTo-Json -InputObject ([PSCustomObject]$sections) -Depth 5)
                     (Get-Item $file).LastWriteTime = (Get-Date).AddDays(-$spec.DaysAgo)
                 }
                 $folder
@@ -171,7 +174,7 @@ Describe 'History series (Get-SPSWeatherHistory) callable from outside the modul
     It 'builds the Ok/Warn/Fail series from snapshots when called directly' {
         $folder = Join-Path -Path $TestDrive -ChildPath 'hist-ext'
         New-Item -Path $folder -ItemType Directory -Force | Out-Null
-        ([PSCustomObject]@{ S = @([PSCustomObject]@{ IsInfo = $true }, [PSCustomObject]@{ IsInfo = $false }) }) |
+        ([PSCustomObject]@{ S1 = @([PSCustomObject]@{ IsInfo = $true }); S2 = @([PSCustomObject]@{ IsInfo = $false }) }) |
             ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path -Path $folder -ChildPath 'a-20260101-0000.json')
         $series = @(Get-SPSWeatherHistory -HistoryFolder $folder)
         $series.Count | Should -Be 1
@@ -188,5 +191,19 @@ Describe 'History series (Get-SPSWeatherHistory) callable from outside the modul
             }) | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path -Path $folder -ChildPath 'a-20260101-0000.json')
         $series = @(Get-SPSWeatherHistory -HistoryFolder $folder)
         $series[0].Ok | Should -Be 1   # only the IsInfo check, not the reboot info row
+    }
+
+    It 'counts a section as one unit with its worst status, however many of its rows fail' {
+        $folder = Join-Path -Path $TestDrive -ChildPath 'hist-units'
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        $failing = @(1..33 | ForEach-Object { [PSCustomObject]@{ Server = "S$_"; IsInfo = $false } })
+        ([PSCustomObject]@{
+                SPAPIHttpStatus    = $failing
+                SYSDiskUsageStatus = @([PSCustomObject]@{ Server = 'S1'; IsInfo = $true }, [PSCustomObject]@{ Server = 'S2'; IsInfo = $true }, [PSCustomObject]@{ Server = 'S3'; IsInfo = $false })
+            }) | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path -Path $folder -ChildPath 'a-20260101-0000.json')
+        $series = @(Get-SPSWeatherHistory -HistoryFolder $folder)
+        $series[0].Fail | Should -Be 2
+        $series[0].Ok | Should -Be 0
+        $series[0].Warn | Should -Be 0
     }
 }

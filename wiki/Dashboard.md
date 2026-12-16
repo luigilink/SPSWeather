@@ -9,11 +9,29 @@ IIS site (as SPSUpdate does), so operators browse a stable URL per farm.
 - **One dashboard per farm**, written as `<App>-<Env>-<Farm>-dashboard.html`:
   - an **overall-health donut** (OK / warning / failure split) with a weather glyph;
   - a **30-run history bar chart** with trend arrows versus the previous run;
-  - **functional-area cards** (Farm & Upgrade, Trust Farm, Search, Distributed
-    Cache, Timer Jobs & Solutions, Health Analyzer, IIS, Office Online Server, Web applications (Kerberos and settings), Versions & support, System, SQL Server, and, only when
-    a supported limit is reached, Capacity & limits; empty areas are hidden), each with a line for each of its sections and a collapsible detail table. The
-    *Versions & support* card has a line for each product (Windows Server, SharePoint Server, .NET Framework, Workflow Manager, SQL Server), with its OK or its
+  - **nine area cards**, grouped by who fixes the problem (an area with nothing to say is hidden), each with a line for each of its sections and a collapsible detail table:
+
+    | Card | What it holds |
+    |---|---|
+    | **Farm health** | farm upgrade, Health Analyzer, timer service and failed timer jobs, solutions, user profile audiences, distributed cache, trust farm; the limit on the distributed cache |
+    | **Search** | last crawl, crawl logs, topology, crawl settings; the limit on the topology |
+    | **Web applications** | settings, Kerberos SPNs, the Office Online Server link, the application pools of the web applications; the limits on the managed paths and on the web applications of the farm |
+    | **IIS** | drift from SharePoint, the service and system pools; the limit on the pools of a web server |
+    | **Security** | SSL certificates, and what the [version baseline](Version-Baseline) says about the end of support and the CVE |
+    | **Versions** | the versions of the products, the other checks of the baseline |
+    | **Servers** | disks, reboots, event log |
+    | **SQL Server** | instances, volumes, aliases, availability, [MAXDOP](Health-Checks#sql-maxdop) |
+    | **Databases** | content databases and databases; the limits on their size, their number and their site collections |
+
+    The *Versions* card has a line for each product (Windows Server, SharePoint Server, .NET Framework, Workflow Manager, SQL Server), with its verified sentence or its
     alert (see [Version baseline](Version-Baseline)).
+
+    A line of a card says **what needs attention first, then what was verified**. A section whose rows say that something was verified shows
+    `N verified`, and, when it is one row, the sentence of that row (for example *SQL Server 2022 is supported until 2033-01-11*); the full table opens below. A section
+    that is split between two cards (the limits, the application pools, the version baseline) has one table of detail.
+- **What the percentage and the weather count.** One unit for each kind of check, that is each section, with its worst status: a section with 33 failing rows is one
+  failure, as a section with one. The donut, the weather, the history bars, the emails and the [cockpit](Cockpit-Page) count the same way. What needs attention stays listed
+  **by row**, and the line *N item(s) need attention* counts the rows.
 - **One short email per farm** (with `SMTPEnabled = $true`; `SMTPPreview = $true` keeps an HTML copy under `Results\`): only the items needing attention,
   grouped by area (failures first), a KPI strip, and an **Open full dashboard** button
   pointing at the hosted URL. Each area lists at most `EmailMaxItemsPerArea` items

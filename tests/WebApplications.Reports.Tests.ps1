@@ -52,7 +52,9 @@ Describe 'A web applications row in the severity model' {
         $with = ConvertTo-SPSWeatherReport -Section $sections
         $with.Summary.Warn | Should -Be 1
         $with.Summary.Fail | Should -Be 0
-        $with.Summary.Ok | Should -Be 2
+        $with.Summary.Ok | Should -Be 1
+        $with.Summary.RowWarn | Should -Be 1
+        $with.Summary.RowOk | Should -Be 2
         $with.IsAlert | Should -BeTrue
         $sections.WebApplicationsStatus = @()
         $none = ConvertTo-SPSWeatherReport -Section $sections
@@ -83,7 +85,7 @@ Describe 'Dashboard with web applications rows' {
         $html | Should -Match 'Web applications - Settings'
         $html | Should -Match 'id="d-KerberosSpnStatus"'
         $html | Should -Match 'id="d-WebApplicationsStatus"'
-        $html.IndexOf('id="d-KerberosSpnStatus"') | Should -BeLessThan $html.IndexOf('id="d-WebApplicationsStatus"')
+        $html.IndexOf('id="d-WebApplicationsStatus"') | Should -BeLessThan $html.IndexOf('id="d-KerberosSpnStatus"')
     }
 
     It 'shows the area for the Kerberos rows alone, as the page of before, under its new name' {
@@ -131,9 +133,10 @@ Describe 'Short alert email with web applications rows' {
         $fr | Should -Match '&#128273; Applications web'
     }
 
-    It 'puts the Kerberos area of before, now Web applications, after Office Online Server and before Versions' {
-        $order = InModuleScope SPSWeather.Common { (Get-SPSWeatherEmailAreaMap).Order }
-        $order.IndexOf('WebApplications') | Should -BeGreaterThan $order.IndexOf('OfficeOnline')
+    It 'puts the Kerberos area of before, now Web applications, after Search and before IIS and Versions' {
+        $order = @(InModuleScope SPSWeather.Common { Get-SPSWeatherAreaId })
+        $order.IndexOf('WebApplications') | Should -BeGreaterThan $order.IndexOf('Search')
+        $order.IndexOf('WebApplications') | Should -BeLessThan $order.IndexOf('IIS')
         $order.IndexOf('WebApplications') | Should -BeLessThan $order.IndexOf('Versions')
         $order | Should -Not -Contain 'Kerberos'
     }

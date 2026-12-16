@@ -279,7 +279,7 @@
                     if ($item.Severity -eq 'fail') { $latestItems[$identity.Id].severity = 'fail' }
                 }
                 else {
-                    $latestItems[$identity.Id] = [ordered]@{ section = $item.Section; id = $identity.Id; name = $identity.Name; severity = $item.Severity; cause = $identity.Cause; detail = $identity.Detail; count = 1 }
+                    $latestItems[$identity.Id] = [ordered]@{ section = $item.Section; area = "$($item.Area)"; id = $identity.Id; name = $identity.Name; severity = $item.Severity; cause = $identity.Cause; detail = $identity.Detail; count = 1 }
                 }
             }
             foreach ($id in @($latestItems.Keys)) {
@@ -289,6 +289,7 @@
                 [void]$attention.Add([ordered]@{
                         farm              = $farmDisplay[$safe]
                         section           = $item.section
+                        area              = $item.area
                         id                = $item.id
                         name              = $item.name
                         severity          = $item.severity

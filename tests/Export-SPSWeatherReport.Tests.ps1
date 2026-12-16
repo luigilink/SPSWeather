@@ -42,6 +42,8 @@ Describe 'Dashboard renderer (Export-SPSWeatherReport)' {
 
     It 'counts OK consistently with the report Summary (excludes pure-info rows)' {
         $r = [PSCustomObject]@{}
+        $r | Add-Member -MemberType NoteProperty -Name SPAPIHttpStatus -Value @(
+            [PSCustomObject]@{ Farm = 'F'; Title = 'Root'; Url = 'u'; Status = 'OK'; IsInfo = $true })
         $r | Add-Member -MemberType NoteProperty -Name SYSLastRebootStatus -Value @(
             [PSCustomObject]@{ Server = 'S1'; LastRebootTime = 'x' })               # pure info
         $r | Add-Member -MemberType NoteProperty -Name SYSDiskUsageStatus -Value @(
@@ -55,9 +57,11 @@ Describe 'Dashboard renderer (Export-SPSWeatherReport)' {
         [void](Export-SPSWeatherReport -InputObject $r -OutputFile $tmp2 -Farm 'F' -Application 'a' -Environment 'e' -Version 'v' -ExecutedBy 'x' -Duration 'd' -History @())
         $html2 = Get-Content -Path $tmp2 -Raw
 
-        # The donut legend OK must equal the report Summary Ok (1), not inflate with the info row.
+        # The donut legend OK must equal the report Summary Ok (1 unit: the OK section), not inflate with the info row nor with the OK row of a failing section.
         [regex]::Match($html2, 'dot ok"></i>OK (\d+)').Groups[1].Value | Should -Be ([string]$summary.Ok)
         $summary.Ok | Should -Be 1
+        $summary.Fail | Should -Be 1
+        $summary.RowOk | Should -Be 2
     }
 
     Context 'settings in the footer' {
@@ -244,7 +248,7 @@ Describe 'Dashboard language (Export-SPSWeatherReport -Language)' {
         }
 
         It 'translates the area cards and the section labels' {
-            foreach ($expected in 'Ferme approuvée \(REST\)', '<h4>Système</h4>', '<h4>SQL Server</h4>', 'SQL - Bases de données', 'Système - Dernier redémarrage') {
+            foreach ($expected in 'Ferme approuvée \(REST\)', '<h4>Santé de la ferme</h4>', '<h4>Serveurs</h4>', '<h4>Bases de données</h4>', 'SQL - Bases de données', 'Système - Dernier redémarrage') {
                 $french.Text | Should -Match $expected
             }
         }

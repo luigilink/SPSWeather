@@ -37,15 +37,18 @@ Describe 'A limit row in the severity model' {
         }
     }
 
-    It 'counts in the summary of the report like any other check, and a farm with no row is the report of before' {
+    It 'counts in the summary of the report as one check for the section with its worst status, and a farm with no row is the report of before' {
         $sections = [ordered]@{
             SPAPIHttpStatus = @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'u'; Status = 'OK'; IsInfo = $true })
             SPSLimitStatus  = @((New-LimitRow -IsInfo $true -Recommendation 'plan a second database'), (New-LimitRow -Object 'B' -IsInfo $false -Recommendation 'split now'))
         }
         $with = ConvertTo-SPSWeatherReport -Section $sections
-        $with.Summary.Warn | Should -Be 1
+        $with.Summary.Warn | Should -Be 0
         $with.Summary.Fail | Should -Be 1
         $with.Summary.Ok | Should -Be 1
+        $with.Summary.RowWarn | Should -Be 1
+        $with.Summary.RowFail | Should -Be 1
+        $with.Summary.RowOk | Should -Be 1
         $with.IsAlert | Should -BeTrue
         $sections.SPSLimitStatus = @()
         $none = ConvertTo-SPSWeatherReport -Section $sections
@@ -54,12 +57,23 @@ Describe 'A limit row in the severity model' {
         $none.Summary.Ok | Should -Be 1
         $none.IsAlert | Should -BeFalse
     }
+
+    It 'counts a section of warnings only as one warning' {
+        $sections = [ordered]@{
+            SPSLimitStatus = @((New-LimitRow -IsInfo $true -Recommendation 'plan'), (New-LimitRow -Object 'B' -IsInfo $true -Recommendation 'plan'))
+        }
+        $warnOnly = ConvertTo-SPSWeatherReport -Section $sections
+        $warnOnly.Summary.Warn | Should -Be 1
+        $warnOnly.Summary.Fail | Should -Be 0
+        $warnOnly.Summary.RowWarn | Should -Be 2
+    }
 }
 
 Describe 'Dashboard with limit rows' {
-    It 'shows the area and the section with their names, and the rows, when a limit is reached' {
+    It 'shows the area of the object and the section with their names, and the rows, when a limit is reached' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @(New-LimitRow -IsInfo $false -Recommendation 'Move sites to another content database'))
-        $html | Should -Match 'Capacity &amp; limits'
+        $html | Should -Match '<h4>Databases</h4>'
+        $html | Should -Not -Match 'Capacity &amp; limits'
         $html | Should -Match 'Supported limits'
         $html | Should -Match 'WSS_Content_A'
         $html | Should -Match 'Move sites to another content database'
@@ -75,7 +89,7 @@ Describe 'Dashboard with limit rows' {
 
     It 'speaks French when asked, and keeps the values untouched' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @(New-LimitRow -IsInfo $false -Recommendation 'x')) -Language 'fr-FR'
-        $html | Should -Match 'Capacit(é|&#233;) et limites'
+        $html | Should -Match '<h4>Bases de donn(é|&#233;)es</h4>'
         $html | Should -Match 'Limites support(é|&#233;)es'
         $html | Should -Match 'WSS_Content_A'
         $html | Should -Not -Match 'Supported limits'
@@ -84,10 +98,16 @@ Describe 'Dashboard with limit rows' {
     It 'adds nothing for a farm below every threshold: no area card, no section' {
         $quiet = Get-DashboardHtml -Report (New-ReportWith -Rows @())
         $absent = Get-DashboardHtml -Report (New-ReportWith -Rows $null)
-        $quiet | Should -Not -Match 'Capacity &amp; limits'
+        $quiet | Should -Not -Match '<h4>Databases</h4>'
         $quiet | Should -Not -Match 'Supported limits'
-        $absent | Should -Not -Match 'Capacity &amp; limits'
+        $absent | Should -Not -Match '<h4>Databases</h4>'
         $quiet.Length | Should -Be $absent.Length
+    }
+
+    It 'puts a limit in the area of the object it judges: the web applications for a limit about the farm' {
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @(New-LimitRow -Limit 'WebApplicationsPerFarm' -Object 'Farm' -IsInfo $false -Recommendation 'x'))
+        $html | Should -Match '<h4>Web applications</h4>'
+        $html | Should -Not -Match '<h4>Databases</h4>'
     }
 
     It 'counts a failing limit in the donut and a warning as a warning, never as healthy' {
@@ -100,9 +120,10 @@ Describe 'Dashboard with limit rows' {
 }
 
 Describe 'Short alert email with limit rows' {
-    It 'lists the limit among the alerts, with its object and its recommendation, under the area of the limits' {
+    It 'lists the limit among the alerts, with its object and its recommendation, under the area of the object it judges' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @(New-LimitRow -IsInfo $false -Recommendation 'Move sites to another content database')) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match 'Capacity &amp; limits'
+        $html | Should -Match 'Databases'
+        $html | Should -Not -Match 'Capacity &amp; limits'
         $html | Should -Match 'ContentDatabaseSize'
         $html | Should -Match 'WSS_Content_A'
         $html | Should -Match 'Move sites to another content database'
@@ -110,13 +131,13 @@ Describe 'Short alert email with limit rows' {
 
     It 'says nothing about the limits when there is no row' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @()) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Not -Match 'Capacity &amp; limits'
+        $html | Should -Not -Match 'Databases'
         $html | Should -Not -Match 'ContentDatabaseSize'
     }
 
     It 'translates the area name in French' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @(New-LimitRow -IsInfo $true -Recommendation 'plan')) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD' -Language 'fr-FR'
-        $html | Should -Match 'Capacit(é|&eacute;|&#233;|&#xE9;) et limites'
+        $html | Should -Match 'Bases de donn(é|&eacute;|&#233;|&#xE9;)es'
     }
 
     It 'puts the failures of the limits before the warnings of the same area, so that a cap never hides a failure' {
@@ -172,6 +193,7 @@ Describe 'Cockpit dataset with limit rows' {
         ($items | Where-Object { $_.name -eq 'ContentDatabaseSize / WSS_Content_A' }).severity | Should -Be 'fail'
         ($items | Where-Object { $_.name -eq 'ContentDatabaseSize / B' }).severity | Should -Be 'warn'
         ($items | Where-Object { $_.name -eq 'ContentDatabaseSize / WSS_Content_A' }).cause | Should -Match 'Move sites'
+        @($items | Where-Object { $_.area -eq 'Databases' }).Count | Should -Be 2
     }
 
     It 'lists nothing when the farm is below every threshold' {
@@ -183,7 +205,7 @@ Describe 'Cockpit dataset with limit rows' {
 Describe 'Texts of the limits' {
     It 'exist in both languages, and the French ones are not the English ones' {
         InModuleScope SPSWeather.Common {
-            foreach ($key in 'Area_Limits', 'Section_SPSLimitStatus') {
+            foreach ($key in 'Area_Databases', 'Section_SPSLimitStatus') {
                 $en = (Get-SPSWeatherResource -Language 'en-US')[$key]
                 $fr = (Get-SPSWeatherResource -Language 'fr-FR')[$key]
                 $en | Should -Not -BeNullOrEmpty

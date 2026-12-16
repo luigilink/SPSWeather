@@ -774,7 +774,7 @@ else {
                 $mailSubject = "[$farmAlert] $Application/$Environment/$farmName - SPSWeather"
 
                 if ($farmResult.IsAlert) {
-                    Add-SPSWeatherEvent -Message "SPSWeather outcome $farmAlert for $Application/$Environment farm '$farmName' ($failCount failure(s), $warnCount warning(s)). Dashboard: $dashFile." -EntryType 'Warning' -EventID 2000
+                    Add-SPSWeatherEvent -Message "SPSWeather outcome $farmAlert for $Application/$Environment farm '$farmName' ($failCount failing and $warnCount warning kind(s) of check; $([int]$farmResult.Summary.RowFail) failure(s) and $([int]$farmResult.Summary.RowWarn) warning(s) in all). Dashboard: $dashFile." -EntryType 'Warning' -EventID 2000
                 }
                 else {
                     Add-SPSWeatherEvent -Message "SPSWeather completed with no alert for $Application/$Environment farm '$farmName'." -EntryType 'Information' -EventID 1001

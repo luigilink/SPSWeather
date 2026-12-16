@@ -53,7 +53,7 @@ Modules\SPSWeather.Common\
   fr-FR\SPSWeather.Common.Strings.psd1
 ```
 
-- **Keys** are stable identifiers (`OverallHealth`, `Area_SQL`, `Section_SQLAliasStatus`...).
+- **Keys** are stable identifiers (`OverallHealth`, `Area_SQLServer`, `Section_SQLAliasStatus`...).
 - **Values** are plain text: never HTML, the renderers encode them.
 - **`{0}`, `{1}`...** are placeholders filled by the code (a count, a name, a percentage). Keep all of
   them, in the order the target language needs.

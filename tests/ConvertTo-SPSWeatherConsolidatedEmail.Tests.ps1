@@ -7,16 +7,25 @@ BeforeAll {
     Import-Module -Name (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/SPSWeather.Common.psd1') -Force
 
     # A farm report with the given numbers of failing and warning timer jobs / SQL databases and of
-    # healthy search sources, as the collectors would return them.
+    # healthy search sources, as the collectors would return them. The numbers are the rows of ONE section
+    # (one check, so one unit in the counts: Databases, Farm health, IIS, Search and a healthy content
+    # database section); OtherFail adds that many sections of their own, each with a failing row, that
+    # no area lists (they count in the units, not in the lists).
     function New-FarmReport {
-        param([string]$Farm, [int]$SqlFail = 0, [int]$TimerFail = 0, [int]$IisFail = 0, [int]$SearchWarn = 0, [int]$Ok = 0)
+        param([string]$Farm, [int]$SqlFail = 0, [int]$TimerFail = 0, [int]$IisFail = 0, [int]$SearchWarn = 0, [int]$Ok = 0, [int]$OtherFail = 0)
         $report = [ordered]@{}
         if ($SqlFail) { $report.SQLDatabaseStatus = @(1..$SqlFail | ForEach-Object { [PSCustomObject]@{ Farm = $Farm; SqlServer = 'SQL1'; Name = "DB_$_"; State = 'ONLINE'; Recommendation = 'no full backup found'; IsInfo = $false } }) }
         if ($TimerFail) { $report.SPFailedTimerJobs = @(1..$TimerFail | ForEach-Object { [PSCustomObject]@{ Farm = $Farm; Server = 'WFE1'; JobDefinitionTitle = "Job $_"; Status = 'Failed'; IsInfo = $false } }) }
         if ($IisFail) { $report.IISApplicationPoolStatus = @(1..$IisFail | ForEach-Object { [PSCustomObject]@{ Farm = $Farm; Server = 'WFE1'; ApplicationPool = "Pool $_"; Status = 'Stopped'; IsInfo = $false } }) }
         if ($SearchWarn) { $report.SPSearchCrawlLogs = @(1..$SearchWarn | ForEach-Object { [PSCustomObject]@{ Farm = $Farm; ContentSource = "CS$_"; Message = 'error'; ErrorID = '1'; severity = '2 - Warning' } }) }
         if ($Ok) { $report.SPSContentDBStatus = @(1..$Ok | ForEach-Object { [PSCustomObject]@{ Farm = $Farm; DatabaseName = "DB$_"; Status = 'Online'; Upgrade = 'NoActionRequired'; IsInfo = $true } }) }
+        if ($OtherFail) { 1..$OtherFail | ForEach-Object { $report["OtherCheck$_"] = @([PSCustomObject]@{ Farm = $Farm; Name = "other$_"; Status = 'Failed'; IsInfo = $false }) } }
         [PSCustomObject]$report
+    }
+    # An entry with the counts of its summary only (a farm with thousands of checks).
+    function New-SummaryEntry {
+        param([string]$Name, [int]$Ok = 0, [int]$Warn = 0, [int]$Fail = 0)
+        [PSCustomObject]@{ Name = $Name; Server = 's'; Reachable = $true; Report = [PSCustomObject]@{}; Summary = [PSCustomObject]@{ Ok = $Ok; Warn = $Warn; Fail = $Fail } }
     }
     # The entry the entry script collects for a farm that was reached.
     function New-FarmEntry {
@@ -59,7 +68,7 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
         $script:farms = @(
             (New-FarmEntry -Name 'SEARCH' -Report (New-FarmReport -Farm 'SEARCH' -SearchWarn 2 -Ok 61) -Url "$base/contoso-PROD-SEARCH-dashboard.html")
             (New-FarmEntry -Name 'SERVICES' -Report (New-FarmReport -Farm 'SERVICES' -Ok 142) -Url "$base/contoso-PROD-SERVICES-dashboard.html")
-            (New-FarmEntry -Name 'CONTENT' -Report (New-FarmReport -Farm 'CONTENT' -SqlFail 17 -TimerFail 12 -IisFail 4 -Ok 115) -Url "$base/contoso-PROD-CONTENT-dashboard.html")
+            (New-FarmEntry -Name 'CONTENT' -Report (New-FarmReport -Farm 'CONTENT' -SqlFail 17 -TimerFail 12 -IisFail 4 -OtherFail 3 -Ok 115) -Url "$base/contoso-PROD-CONTENT-dashboard.html")
         )
         $script:mail = Get-Consolidated -Farms $farms
         $script:text = Get-Text -Mail $mail
@@ -124,30 +133,30 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
     }
 
     Context 'totals across the farms' {
-        It 'shows the failures, warnings and checks OK of all the farms together' {
+        It 'shows the failures, warnings and checks OK of all the farms together, one for each kind of check' {
             $mail.Body -match '>(\d+)</div><div[^>]*>Failures<' | Should -BeTrue
-            $Matches[1] | Should -Be '33'
+            $Matches[1] | Should -Be '6'
             $mail.Body -match '>(\d+)</div><div[^>]*>Warnings<' | Should -BeTrue
-            $Matches[1] | Should -Be '2'
+            $Matches[1] | Should -Be '1'
             $mail.Body -match '>(\d+)</div><div[^>]*>Checks OK<' | Should -BeTrue
-            $Matches[1] | Should -Be '318'
+            $Matches[1] | Should -Be '3'
         }
 
         It 'does not count an unreachable farm (it has no data), and still counts the others' {
             $m = Get-Consolidated -Farms @($farms[2], (New-DownEntry -Name 'SERVICES'))
             $m.Body -match '>(\d+)</div><div[^>]*>Failures<' | Should -BeTrue
-            $Matches[1] | Should -Be '33'
+            $Matches[1] | Should -Be '6'
             $m.Body -match '>(\d+)</div><div[^>]*>Checks OK<' | Should -BeTrue
-            $Matches[1] | Should -Be '115'
+            $Matches[1] | Should -Be '1'
         }
 
         It 'computes the counts from the report when the summary is not given' {
-            $noSummary = New-FarmEntry -Name 'CONTENT' -Report (New-FarmReport -Farm 'CONTENT' -SqlFail 5 -Ok 20) -NoSummary
+            $noSummary = New-FarmEntry -Name 'CONTENT' -Report (New-FarmReport -Farm 'CONTENT' -SqlFail 5 -TimerFail 2 -Ok 20) -NoSummary
             $m = Get-Consolidated -Farms @($noSummary)
             $m.Body -match '>(\d+)</div><div[^>]*>Failures<' | Should -BeTrue
-            $Matches[1] | Should -Be '5'
+            $Matches[1] | Should -Be '2'
             $m.Body -match '>(\d+)</div><div[^>]*>Checks OK<' | Should -BeTrue
-            $Matches[1] | Should -Be '20'
+            $Matches[1] | Should -Be '1'
         }
     }
 
@@ -169,7 +178,7 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
 
         It 'puts the farm with more failures first among farms in alert, then keeps the configuration order' {
             $a = New-FarmEntry -Name 'A' -Report (New-FarmReport -Farm 'A' -SqlFail 2)
-            $b = New-FarmEntry -Name 'B' -Report (New-FarmReport -Farm 'B' -SqlFail 9)
+            $b = New-FarmEntry -Name 'B' -Report (New-FarmReport -Farm 'B' -SqlFail 9 -TimerFail 1 -IisFail 1)
             $c = New-FarmEntry -Name 'C' -Report (New-FarmReport -Farm 'C' -SqlFail 2)
             $m = Get-Consolidated -Farms @($a, $b, $c)
             (Get-Position -Mail $m -Name 'B') | Should -BeLessThan (Get-Position -Mail $m -Name 'A')
@@ -183,15 +192,16 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
         }
 
         It 'shows the health percentage and the counts of a farm' {
-            $text | Should -Match '78% healthy'
-            $text | Should -Match '115 OK / 0 warn / 33 fail'
-            $text | Should -Match '97% healthy'
+            $text | Should -Match '14% healthy'
+            $text | Should -Match '1 OK / 0 warn / 6 fail'
+            $text | Should -Match '50% healthy'
+            $text | Should -Match '1 OK / 1 warn / 0 fail'
             $text | Should -Match '100% healthy'
-            $text | Should -Match '142 OK / 0 warn / 0 fail'
+            $text | Should -Match '1 OK / 0 warn / 0 fail'
         }
 
         It 'draws a health bar whose widths add up to 100 and show a tiny failure rate as at least 2' {
-            $tiny = New-FarmEntry -Name 'TINY' -Report (New-FarmReport -Farm 'TINY' -SqlFail 1 -Ok 4000)
+            $tiny = New-SummaryEntry -Name 'TINY' -Ok 4000 -Fail 1
             $m = Get-Consolidated -Farms @($tiny)
             $widths = @([regex]::Matches($m.Body, '<td width="(\d+)%" height="8"') | ForEach-Object { [int]$_.Groups[1].Value })
             $widths.Count | Should -Be 2
@@ -227,11 +237,11 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
         }
 
         It 'never reads 100% healthy next to a failure or a warning, even among thousands of checks' {
-            $big = New-FarmEntry -Name 'BIG' -Report (New-FarmReport -Farm 'BIG' -SqlFail 1 -Ok 4000)
+            $big = New-SummaryEntry -Name 'BIG' -Ok 4000 -Fail 1
             (Get-Text -Mail (Get-Consolidated -Farms @($big))) | Should -Match '99% healthy'
-            $warnOnly = [PSCustomObject]@{ Name = 'W'; Server = 's'; Reachable = $true; Report = [PSCustomObject]@{}; Summary = [PSCustomObject]@{ Ok = 4000; Warn = 1; Fail = 0 } }
+            $warnOnly = New-SummaryEntry -Name 'W' -Ok 4000 -Warn 1
             (Get-Text -Mail (Get-Consolidated -Farms @($warnOnly))) | Should -Match '99% healthy'
-            $clean = New-FarmEntry -Name 'CLEAN' -Report (New-FarmReport -Farm 'CLEAN' -Ok 4000)
+            $clean = New-SummaryEntry -Name 'CLEAN' -Ok 4000
             (Get-Text -Mail (Get-Consolidated -Farms @($clean))) | Should -Match '100% healthy'
         }
 
@@ -247,18 +257,18 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
 
     Context 'the areas that need attention' {
         It 'lists the areas with the most failures first, with their counts' {
-            $text | Should -Match 'SQL Server 17 failures'
-            $text | Should -Match 'Timer Jobs 12 failures'
+            $text | Should -Match 'Databases 17 failures'
+            $text | Should -Match 'Farm health 12 failures'
             $text | Should -Match 'IIS 4 failures'
             (Get-Position -Mail $mail -Name 'CONTENT') | Should -BeGreaterThan 0
-            $mail.Body.IndexOf('SQL Server') | Should -BeLessThan $mail.Body.IndexOf('Timer Jobs')
-            $mail.Body.IndexOf('Timer Jobs') | Should -BeLessThan $mail.Body.IndexOf('>IIS<')
+            $mail.Body.IndexOf('Databases') | Should -BeLessThan $mail.Body.IndexOf('Farm health')
+            $mail.Body.IndexOf('Farm health') | Should -BeLessThan $mail.Body.IndexOf('>IIS<')
         }
 
         It 'uses the singular and the plural of failures and warnings' {
             $one = New-FarmEntry -Name 'ONE' -Report (New-FarmReport -Farm 'ONE' -SqlFail 1 -SearchWarn 1)
             $t = Get-Text -Mail (Get-Consolidated -Farms @($one))
-            $t | Should -Match 'SQL Server 1 failure(?!s)'
+            $t | Should -Match 'Databases 1 failure(?!s)'
             $t | Should -Match 'Search 1 warning(?!s)'
             $text | Should -Match 'Search 2 warnings'
         }
@@ -266,8 +276,8 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
         It 'caps the list at three areas and summarizes the rest as "+ N more"' {
             $many = New-FarmEntry -Name 'MANY' -Report (New-FarmReport -Farm 'MANY' -SqlFail 9 -TimerFail 8 -IisFail 7 -SearchWarn 2)
             $t = Get-Text -Mail (Get-Consolidated -Farms @($many))
-            $t | Should -Match 'SQL Server 9 failures'
-            $t | Should -Match 'Timer Jobs 8 failures'
+            $t | Should -Match 'Databases 9 failures'
+            $t | Should -Match 'Farm health 8 failures'
             $t | Should -Match 'IIS 7 failures'
             $t | Should -Match '\+ 2 more \(2 warnings\)'
             $t | Should -Not -Match 'Search 2 warnings'
@@ -375,13 +385,13 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
         }
 
         It 'takes the weather of the worst farm, not of the sum of the failures of all the farms' {
-            $two = 'A', 'B', 'C' | ForEach-Object { New-FarmEntry -Name $_ -Report (New-FarmReport -Farm $_ -SqlFail 2) }
+            $two = 'A', 'B', 'C' | ForEach-Object { New-FarmEntry -Name $_ -Report (New-FarmReport -Farm $_ -SqlFail 2 -TimerFail 2 -IisFail 2) }
             $spread = Get-Text -Mail (Get-Consolidated -Farms $two)
             $spread | Should -Match 'Cloudy'
             $spread | Should -Not -Match 'Stormy'
-            $five = 'A', 'B' | ForEach-Object { New-FarmEntry -Name $_ -Report (New-FarmReport -Farm $_ -SqlFail 5) }
+            $five = 'A', 'B' | ForEach-Object { New-FarmEntry -Name $_ -Report (New-FarmReport -Farm $_ -SqlFail 1 -TimerFail 1 -IisFail 1 -OtherFail 2) }
             (Get-Text -Mail (Get-Consolidated -Farms $five)) | Should -Match 'Cloudy'
-            $stormy = @($two[0], (New-FarmEntry -Name 'D' -Report (New-FarmReport -Farm 'D' -SqlFail 6)))
+            $stormy = @($two[0], (New-FarmEntry -Name 'D' -Report (New-FarmReport -Farm 'D' -SqlFail 1 -OtherFail 5)))
             (Get-Text -Mail (Get-Consolidated -Farms $stormy)) | Should -Match 'Stormy'
         }
 
@@ -439,7 +449,7 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
             $t | Should -Match '1 farm · '
             $t | Should -Match '1 farm of 1 needs your attention on contoso / PROD'
             $t | Should -Match 'farms queried: 1 of 1'
-            $t | Should -Match 'SQL Server 17 failures'
+            $t | Should -Match 'Databases 17 failures'
             $ok = Get-Consolidated -Farms @($farms[1])
             $ok.Subject | Should -Be '[OK] contoso/PROD - 1 farm (1 OK) - SPSWeather'
             (Get-Text -Mail $ok) | Should -Match 'No item needs attention on contoso / PROD'
@@ -457,8 +467,8 @@ Describe 'Consolidated email (ConvertTo-SPSWeatherConsolidatedEmail)' {
             $m = Get-Consolidated -Farms @($farms[2])
             ([regex]::Matches($m.Body, 'border-left:5px solid')).Count | Should -Be 1
             $m.Body -match '>(\d+)</div><div[^>]*>Failures<' | Should -BeTrue
-            $Matches[1] | Should -Be '33'
-            (Get-Text -Mail $m) | Should -Match '115 OK / 0 warn / 33 fail'
+            $Matches[1] | Should -Be '6'
+            (Get-Text -Mail $m) | Should -Match '1 OK / 0 warn / 6 fail'
         }
 
         It 'works for a single unreachable farm' {
@@ -534,7 +544,7 @@ Describe 'Consolidated email in French' {
         $base = 'https://dash.contoso.local/SPSWeather'
         $script:frFarms = @(
             (New-FarmEntry -Name 'SEARCH' -Report (New-FarmReport -Farm 'SEARCH' -SearchWarn 2 -Ok 61) -Url "$base/s.html")
-            (New-FarmEntry -Name 'CONTENT' -Report (New-FarmReport -Farm 'CONTENT' -SqlFail 17 -TimerFail 12 -IisFail 4 -SearchWarn 1 -Ok 115) -Url "$base/c.html")
+            (New-FarmEntry -Name 'CONTENT' -Report (New-FarmReport -Farm 'CONTENT' -SqlFail 17 -TimerFail 12 -IisFail 4 -SearchWarn 1 -OtherFail 3 -Ok 115) -Url "$base/c.html")
             (New-FarmEntry -Name 'SERVICES' -Report (New-FarmReport -Farm 'SERVICES' -Ok 142) -Url "$base/v.html")
         )
         $script:fr = Get-Consolidated -Farms $frFarms -Language 'fr-FR'
@@ -565,12 +575,14 @@ Describe 'Consolidated email in French' {
     }
 
     It 'writes the percentage with a non-breaking space, as in French' {
-        $frText | Should -Match "77$nb% sain"
+        $frText | Should -Match "12$nb% sain"
+        $frText | Should -Match "50$nb% sain"
         $frText | Should -Match "100$nb% sain"
     }
 
     It 'uses the French plural forms' {
-        $frText | Should -Match 'SQL Server 17 échecs'
+        $frText | Should -Match 'Bases de données 17 échecs'
+        $frText | Should -Match 'Santé de la ferme 12 échecs'
         $frText | Should -Match 'Recherche 2 avertissements'
         $frText | Should -Match '\+ 1 de plus \(1 avertissement\)'
     }
@@ -597,7 +609,7 @@ if (`$Language -eq 'broken') {
         Mock -ModuleName SPSWeather.Common -CommandName Get-SPSWeatherResource -MockWith $body
         { Get-Consolidated -Farms $frFarms -Language 'broken' } | Should -Not -Throw
         $t = Get-Text -Mail (Get-Consolidated -Farms $frFarms -Language 'broken')
-        $t | Should -Match '77% healthy'
+        $t | Should -Match '12% healthy'
         $t | Should -Match 'need your attention on contoso / PROD'
     }
 }
@@ -625,9 +637,9 @@ Describe 'Consolidated email: the button to the cockpit page' {
         $script:url = 'https://dash/SPSWeather/contoso-PROD-cockpit.html'
     }
 
-    It 'is exactly the email of 3.4.1 when no address is given (hash of the body produced by 3.4.1 for the same farms, <Language>)' -ForEach @(
-        @{ Language = 'en-US'; Hash = '1e58a37b54d353d65b21da394924e1c094606c378a8fa2d32505bc8b3f327cd2' }
-        @{ Language = 'fr-FR'; Hash = '267e93754bb01855cfec256ad80a95229fbe8a60e8b7dfaaca2bfd766f3df73c' }
+    It 'is exactly the reference email when no address is given (hash of the body produced with the nine areas and the counts by check for the same farms, <Language>)' -ForEach @(
+        @{ Language = 'en-US'; Hash = 'b64ba35f361354cd5e59ca8a9d00d376e14e152f0fb48455f4b25415cf75875a' }
+        @{ Language = 'fr-FR'; Hash = 'bfdf6166b2c7136416c917d35753990a6f82cda03fab38170753ca68d00bb039' }
     ) {
         Get-BodyHash (Get-Reference -Language $Language) | Should -Be $Hash
     }

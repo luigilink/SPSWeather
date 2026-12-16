@@ -174,7 +174,7 @@ Describe 'The other pages, the change log and the example configuration: web app
         $kerberos = (Read-Text 'wiki/Kerberos-Spn.md') -replace '\s+', ' '
         $kerberos | Should -Match 'in the \*\*Web applications\*\* area \(since 3\.10\.0, shared with the \[web application settings\]\(Web-Applications\); it was the \*\*Kerberos\*\* area\)'
         $kerberos | Should -Match 'lists the rows under \*\*Web applications\*\*'
-        ((Read-Text 'wiki/Dashboard.md') -replace '\s+', ' ') | Should -Match 'Office Online Server, Web applications \(Kerberos and settings\), Versions & support'
+        ((Read-Text 'wiki/Dashboard.md') -replace '\s+', ' ') | Should -Match '\*\*Web applications\*\* \| settings, Kerberos SPNs, the Office Online Server link'
     }
 
     It 'lists WebApplicationsStatus where the exclusions are listed, and the block where the keys are' {

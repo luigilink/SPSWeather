@@ -9,7 +9,9 @@
         ConvertTo-SPSWeatherEmailBody and the JSON snapshot. It also classifies every
         row through the shared severity model (Get-SPSWeatherRowSeverity) and returns
         Ok/Warn/Fail counts plus IsAlert (true when any row is a warning or a failure),
-        which the entry script uses to set the per-farm outcome.
+        which the entry script uses to set the per-farm outcome. The counts are units:
+        one for each kind of check (each section), with its worst status (see
+        Get-SPSWeatherAreaModel); Summary also carries the rows (RowOk, RowWarn, RowFail).
 
         A section is added whenever its value is not $null (empty collections are kept,
         matching the historical behavior so the JSON shape is stable). Only rows that
@@ -38,34 +40,31 @@
     )
 
     $report = [PSCustomObject]@{}
-    $okCount = 0
-    $warnCount = 0
-    $failCount = 0
 
     foreach ($name in $Section.Keys) {
         $data = $Section[$name]
         if ($null -ne $data) {
-            foreach ($row in @($data)) {
-                $isCheck = ($row.PSObject.Properties.Name -contains 'IsInfo') -or
-                    ($row.PSObject.Properties.Name -contains 'severity')
-                switch (Get-SPSWeatherRowSeverity -Row $row) {
-                    'fail' { $failCount++ }
-                    'warn' { $warnCount++ }
-                    default { if ($isCheck) { $okCount++ } }
-                }
-            }
             $report | Add-Member -MemberType NoteProperty -Name $name -Value $data
         }
     }
+
+    # One unit for each kind of check (each section), with its worst status: the same count as the dashboard, the emails and the cockpit
+    $model = Get-SPSWeatherAreaModel -Report $report
+    $okCount = $model.Ok
+    $warnCount = $model.Warn
+    $failCount = $model.Fail
 
     return [PSCustomObject]@{
         Report  = $report
         IsAlert = ($failCount -gt 0 -or $warnCount -gt 0)
         Summary = [PSCustomObject]@{
-            Ok    = $okCount
-            Warn  = $warnCount
-            Fail  = $failCount
-            Alert = ($warnCount + $failCount)
+            Ok      = $okCount
+            Warn    = $warnCount
+            Fail    = $failCount
+            Alert   = ($warnCount + $failCount)
+            RowOk   = $model.RowOk
+            RowWarn = $model.RowWarn
+            RowFail = $model.RowFail
         }
     }
 }

@@ -13,10 +13,10 @@ BeforeAll {
     function New-Report {
         param([int]$Failures, [int]$Warnings = 0)
         $report = [PSCustomObject]@{}
-        # Warnings are listed first in the source so the cap must reorder to keep failures visible.
+        # Warnings are listed first in the source, in a section of the same area (Databases) as the failures, so the cap must reorder to keep failures visible.
         if ($Warnings -gt 0) {
-            $report | Add-Member -MemberType NoteProperty -Name SQLInstanceStatus -Value @(
-                1..$Warnings | ForEach-Object { [PSCustomObject]@{ Farm = 'CONTENT'; SqlServer = "SQLW$_"; Recommendation = 'MAXDOP should be 1'; IsInfo = $true } })
+            $report | Add-Member -MemberType NoteProperty -Name SPSContentDBStatus -Value @(
+                1..$Warnings | ForEach-Object { [PSCustomObject]@{ Farm = 'CONTENT'; DatabaseName = "SQLW$_"; Upgrade = 'Upgrade pending'; Recommendation = 'Upgrade the content database'; IsInfo = $true } })
         }
         $report | Add-Member -MemberType NoteProperty -Name SQLDatabaseStatus -Value @(1..$Failures | ForEach-Object { New-DbRow -Index $_ })
         $report
@@ -52,9 +52,9 @@ Describe 'Short alert email (ConvertTo-SPSWeatherEmailBody)' {
     }
 
     It 'lists only the items needing attention, grouped by area' {
-        $html | Should -Match 'Search'
-        $html | Should -Match 'Health Analyzer'
+        $html | Should -Match 'Farm health'
         $html | Should -Match 'Search REST'
+        $html | Should -Match 'STS not available'
     }
 
     It 'omits healthy rows from the alert list' {
@@ -165,10 +165,10 @@ Describe 'ConvertTo-SPSWeatherEmailBody -MaxItemsPerArea' {
             $html | Should -Match '\+ 5 more \(5 failures\) &mdash; see the dashboard for the full list'
         }
 
-        It 'keeps every counter exact (KPI, intro, area header)' {
-            $html | Should -Match '>15</div><div[^>]*>Failures<'
+        It 'keeps every counter exact (KPI in checks, intro and area header in items)' {
+            $html | Should -Match '>1</div><div[^>]*>Failures<'
             $html | Should -Match '<b>15 items</b> need your attention'
-            $html | Should -Match 'SQL Server &nbsp;&middot;&nbsp; 15 items'
+            $html | Should -Match 'Databases &nbsp;&middot;&nbsp; 15 items'
         }
     }
 
@@ -236,6 +236,8 @@ Describe 'Alert email language (ConvertTo-SPSWeatherEmailBody -Language)' {
             $report = [PSCustomObject]@{}
             $report | Add-Member -MemberType NoteProperty -Name SQLInstanceStatus -Value @(
                 [PSCustomObject]@{ Farm = 'CONTENT'; SqlServer = 'SQL1'; Recommendation = 'MAXDOP should be 1'; IsInfo = $true })
+            $report | Add-Member -MemberType NoteProperty -Name SPSContentDBStatus -Value @(
+                [PSCustomObject]@{ Farm = 'CONTENT'; DatabaseName = 'SPS_Content_01'; Upgrade = 'Upgrade pending'; Recommendation = 'Upgrade the content database'; IsInfo = $true })
             $report | Add-Member -MemberType NoteProperty -Name SQLDatabaseStatus -Value @(
                 1..$Failures | ForEach-Object { [PSCustomObject]@{ Farm = 'CONTENT'; SqlServer = 'SQL1'; Name = ('DB_{0:00}' -f $_); State = 'ONLINE'; Recommendation = 'no full backup found'; IsInfo = $false } })
             $report | Add-Member -MemberType NoteProperty -Name SQLDiskStatus -Value @(
@@ -294,14 +296,15 @@ Describe 'Alert email language (ConvertTo-SPSWeatherEmailBody -Language)' {
         }
 
         It 'translates the area names and uses the plural form of the count' {
-            $french.Text | Should -Match 'Travaux du minuteur\s+·\s+1 élément<'
-            $french.Text | Should -Match 'SQL Server\s+·\s+15 éléments<'
+            $french.Text | Should -Match 'Santé de la ferme\s+·\s+1 élément<'
+            $french.Text | Should -Match 'SQL Server\s+·\s+2 éléments<'
+            $french.Text | Should -Match 'Bases de données\s+·\s+14 éléments<'
         }
 
         It 'translates the hidden-items row with singular and plural forms' {
-            # 15 SQL items, cap 10, failures first: hidden = 4 failures + 1 warning.
-            $french.Text | Should -Match '\+ 5 de plus \(4 échecs, 1 avertissement\) — voir le tableau de bord pour la liste complète'
-            $oneHidden = Get-Mail -Report (New-LanguageReport -Failures 10) -Language 'fr-FR' -Cap 10
+            # 14 Databases items, cap 10, failures first: hidden = 3 failures + 1 warning.
+            $french.Text | Should -Match '\+ 4 de plus \(3 échecs, 1 avertissement\) — voir le tableau de bord pour la liste complète'
+            $oneHidden = Get-Mail -Report (New-LanguageReport -Failures 11) -Language 'fr-FR' -Cap 10
             $oneHidden.Text | Should -Match '\+ 2 de plus \(1 échec, 1 avertissement\)'
         }
 

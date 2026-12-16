@@ -625,7 +625,7 @@ Event ID 2001, `Test-SPSWeatherReadiness.ps1` as a `[WARN]`) and the default is 
 
 ## In the report, the cockpit and the journal
 
-The check has its own **Versions & support** area in the dashboard, with **one section for each product**. Each section is a line of the card, with its own number
+The check has its own **Versions** card in the dashboard, with **one section for each product**. The rows about the end of support and a CVE (`LifecycleEnded`, `LifecycleEnding`, `AdvisoryNotFixed`, `BuildOutOfSupport`, `BuildSupportEnding`) are shown in the **Security** card, the other checks stay in **Versions**; the table of detail of a section is one. Each section is a line of the card, with its own number
 of OK and of alerts, and its own table of detail (the columns `Farm`, `Server`, `Product`, `Check`, `Target`, `Detail` and `Recommendation`), so that the card says at a
 glance which product is fine and which is not:
 
@@ -653,9 +653,9 @@ has a row (en-US, fr-FR).
   **kept for the servers that the *.NET Framework* section says nothing about**: when `VersionBaselineStatus` is in `ExclusionRules`, when the check of the CVE is turned off
   (`Disabled = @('AdvisoryNotFixed')`, without regard to case), when an exception hides the row of a server, or when the baseline has nothing to judge for it. A server that a row
   of the section speaks about, whatever the check of the row (`Verified`, `AdvisoryNotFixed`, `NotChecked`, `NotInBaseline`), is not in it, so that no server is listed twice and
-  none is left without its version. The table is not shown when every server is in the section; it sits in the same **Versions & support** area, after the sections of the
+  none is left without its version. The table is not shown when every server is in the section; it sits in the same **Versions** card, after the sections of the
   products. It used to be in the **System** area (*System - .NET Framework*).
-- The short alert email lists the rows under **Versions**, one area for all the sections, with the server, the product and the check, and the detail. A `Verified` row is not
+- The short alert email lists the rows under **Versions**, one area for all the sections (the rows about the end of support and a CVE are under **Security**), with the server, the product and the check, and the detail. A `Verified` row is not
   listed: it has no recommendation.
 - The cockpit follows a row from one run to the next by its **identity**. In the five sections of a product the product is the section, so the identity is the **server, the check
   and the target**: the item is named `APP1 / AdvisoryNotFixed / CVE-2026-142748`. In *Versions - Baseline and checks not done* it is the **server, the check, the product and the target**.
@@ -712,7 +712,7 @@ To add a product:
 
 1. **Add its entry to the registry**, before `Applications` and `Versions`, which stay the last ones.
 2. **Add its section to the report.** The key of the section (`Version<Product>Status`) has to be known everywhere that a section of the check is known: the Versions area of the
-   dashboard (`Export-SPSWeatherReport`), the short alert email (`ConvertTo-SPSWeatherEmailBody` and `Get-SPSWeatherEmailAreaMap`, in the **Versions** area), the identity of its
+   dashboard (`Export-SPSWeatherReport`), the short alert email (`ConvertTo-SPSWeatherEmailBody` and `Get-SPSWeatherAreaId`, in the **Versions** area, or **Security** for the end of support and the CVE), the identity of its
    rows (`Get-SPSWeatherItemIdentity`: server, check and target, like the other product sections), the report that the entry script builds, and its **title in each language**
    (`Section_<key>` in the `en-US` and `fr-FR` strings, which start with `Versions - `).
 3. **Add the code that reads and judges it.** The collector reads the facts of each server, without changing anything (`Get-SPSVersionBaselineFact`), the judge compares them with the
