@@ -138,5 +138,11 @@ Describe 'The percentage and the weather of the dashboard' {
         $html | Should -Match 'class="big">67%'
         $html | Should -Match 'Cloudy'
         $html | Should -Match '33 item\(s\) need attention'
+        $html | Should -Match 'kinds of check: 3 (·|&#183;) items checked: 37'
+    }
+
+    It 'says in French how many kinds of check and how many items were checked' {
+        $html = Get-Dashboard -Language 'fr-FR' -Section @{ SQLDiskStatus = @(New-Row @{ Volume = 'E:' }); SQLAliasStatus = @(1..4 | ForEach-Object { New-Row @{ Name = "A$_" } }) }
+        $html | Should -Match 'types de contr(ô|&#244;)le : 2 (·|&#183;) (é|&#233;)l(é|&#233;)ments contr(ô|&#244;)l(é|&#233;)s : 5'
     }
 }

@@ -23,6 +23,7 @@
     NeedAttention  = '{0} item(s) need attention'
     OverallHealth  = 'Overall health'
     Healthy        = 'healthy'
+    ChecksScope    = 'kinds of check: {0} · items checked: {1}'
     Percent = '{0}%'
     ShortOk        = 'OK'
     ShortWarn      = 'Warn'

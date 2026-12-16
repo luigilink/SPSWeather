@@ -20,6 +20,7 @@
     NeedAttention  = '{0} élément(s) à examiner'
     OverallHealth  = 'Santé globale'
     Healthy        = 'sain'
+    ChecksScope    = 'types de contrôle : {0} · éléments contrôlés : {1}'
     Percent = '{0} %'
     ShortOk        = 'OK'
     ShortWarn      = 'Avert.'

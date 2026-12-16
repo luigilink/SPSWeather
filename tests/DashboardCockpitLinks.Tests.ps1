@@ -19,8 +19,8 @@ BeforeAll {
     # number of the donut offsets (the runtimes print the same double differently) and the line endings and the end of the file (they
     # follow the source file and the host).
     $script:reference = @{
-        'en-US' = '3c7359571b3094ed45656c756992fca62c0f1fc60ddac9a18ed9806d8c4ce776'
-        'fr-FR' = 'ac0ac6609e797fe38a69b8eb92da9d041004f45154a4425780c37a8338b8b43d'
+        'en-US' = '51e9a8df6196d8041e6faecd4976f97091b2b41a36625de130a40bd43467390a'
+        'fr-FR' = '8bfa14fc31ca674a578e1ea93affd165e9c33afce85f6fa960422a735b41dc36'
     }
 
     function script:Get-DashboardHtml {

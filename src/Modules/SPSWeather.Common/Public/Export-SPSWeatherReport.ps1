@@ -309,7 +309,7 @@ header.top{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#
 .hero{display:grid;grid-template-columns:260px 1fr;gap:20px;margin-bottom:22px}@media(max-width:820px){.hero{grid-template-columns:1fr}}
 .donutcard{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:18px;text-align:center}.donutcard h3{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .donut{position:relative;width:170px;height:170px;margin:0 auto}.donut .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}.donut .center .big{font-size:34px;font-weight:800}.donut .center .small{font-size:11px;color:var(--muted);text-transform:uppercase}
-.legend{display:flex;justify-content:center;gap:14px;margin-top:12px;font-size:12px}.legend span{display:inline-flex;align-items:center;gap:5px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.fail{background:var(--fail)}
+.scope{margin-top:8px;font-size:11px;color:var(--muted)}.legend{display:flex;justify-content:center;gap:14px;margin-top:12px;font-size:12px}.legend span{display:inline-flex;align-items:center;gap:5px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.fail{background:var(--fail)}
 .histcard{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:16px 18px;display:flex;flex-direction:column}
 .histhead{display:flex;align-items:center;gap:14px;margin-bottom:10px;flex-wrap:wrap}.histhead h3{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .histstats{display:flex;gap:16px;margin-left:auto;flex-wrap:wrap}.hs{display:flex;align-items:baseline;gap:6px}.hs .n{font-size:20px;font-weight:800;line-height:1}.hs .t{font-size:11px;color:var(--muted);text-transform:uppercase}.hs.fail .n{color:var(--fail)}.hs.warn .n{color:var(--warn)}.hs.ok .n{color:var(--ok)}.hs .trend{font-size:11px;font-weight:600}.hs .trend.up{color:var(--fail)}.hs .trend.down{color:var(--ok)}
@@ -345,6 +345,7 @@ footer{max-width:1180px;margin:10px auto 36px;padding:0 20px;color:var(--muted);
         <circle cx="21" cy="21" r="15.9155" fill="none" stroke="#e24a4a" stroke-width="6" stroke-dasharray="$pFail $([math]::Round(100-$pFail,1))" stroke-dashoffset="$offFail"></circle>
       </svg><div class="center"><div class="big">$(_enc (_t 'Percent' $healthPct))</div><div class="small">$(_enc (_t 'Healthy'))</div></div></div>
       <div class="legend"><span><i class="dot ok"></i>$(_enc (_t 'ShortOk')) $gOk</span><span><i class="dot warn"></i>$(_enc (_t 'ShortWarn')) $gWarn</span><span><i class="dot fail"></i>$(_enc (_t 'ShortFail')) $gFail</span></div>
+      <div class="scope">$(_enc (_t 'ChecksScope' ($gOk + $gWarn + $gFail) ($model.RowOk + $model.RowWarn + $model.RowFail)))</div>
     </div>
     <div class="histcard">
       <div class="histhead"><h3>$(_enc (_t 'RunHistory')) &mdash; $(_enc (_count $runs.Count 'LastRuns'))</h3>
