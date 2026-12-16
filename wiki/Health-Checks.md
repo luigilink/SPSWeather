@@ -58,7 +58,7 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | Check | Reports | ExclusionRules key |
 |---|---|---|
 | Distributed Cache | AppFabric / Distributed Cache instance status | _(always)_ |
-| IIS application pools | State of the IIS application pools | _(always)_ |
+| IIS application pools | State of the application pools of the web applications and of Central Administration on the servers that should host them, and of the pools of the service applications (see [IIS application pools](#iis-application-pools)) | _(always)_ |
 | IIS worker processes | `w3wp.exe` resource usage | `IISW3WPStatus` |
 | IIS site certificates | TLS certificate validity/expiry per IIS site | _(always)_ |
 | IIS drift | Manual changes in IIS: the sites, bindings and pools against what SharePoint expects (MinRole aware), and the certificate of a binding between the servers (see [IIS drift](IIS-Drift)) | `IISDriftStatus` |
@@ -70,6 +70,25 @@ Add `TimerServiceStatus` to `ExclusionRules` to skip the check.
 | .NET version | Installed .NET Framework version, in its own table of the *Versions & support* area. The table is kept for the servers that the [Version baseline](Version-Baseline) says nothing about in the rows of its *.NET Framework* section: when `VersionBaselineStatus` is excluded, when its `AdvisoryNotFixed` check is turned off, or when an exception hides the row of a server | _(none: follows the version baseline)_ |
 | Application event errors | Recent errors in the Windows Application event log, or the event IDs that you choose, with what each event reports (see [Event log](Event-Log)) | `EvtViewerStatus` |
 | Disk usage | Drive size and free space | _(always)_ |
+
+### IIS application pools
+
+Since **3.11.0** the pools are judged by **what SharePoint says they are**, not one by one as IIS lists them. SharePoint is read once for the farm
+(the web applications and their pool, the service application pools, and the servers that have the web application or Central Administration online),
+then the pools that IIS holds are read on each server. The section has a `Kind` column:
+
+| Kind | What it is | Rows |
+|---|---|---|
+| `WebApplication` | The pool of a web application | One for each pool and each server that should host the web application. `Started` is fine, any other state is a **failure**, and a pool that IIS does not have on such a server is a **failure** (`Missing`). A web application pool on a server that does not host the web application is not judged. |
+| `CentralAdministration` | The pool of Central Administration | One for each server that hosts it, with its own row (it is never counted with the web applications). A pool that is not started, or missing, is a failure. |
+| `ServiceApplication` | The pools of the service applications, the Security Token Service pool included | **One row for each server** while they are all started ("3 application pools of service applications are started"). A pool that is not started has its own row, a **failure**, and that server has no summary row. A stopped Security Token Service pool stops every claims sign-in, and a stopped service application pool stops the service applications it hosts. |
+| `IISOnly` | The pool of the *SharePoint Web Services* root site, which SharePoint does not hold and which is stopped on purpose | No row while it is stopped; a failure row when it is started. |
+
+A pool that is none of these (the default pool of IIS, the pool of another product) has **no row**, unless the server has no other row: one `NotChecked` row (*Other application pools*) then says how many pools IIS holds there. It is still counted in the *application pools per web
+server* limit (see [Limits](Limits)), which counts every pool that IIS holds. A server that cannot be reached is an `Unreachable` row, and when SharePoint
+cannot be read each server has a `NotChecked` row (a warning): the pools are never taken for fine when they could not be told apart. A web application whose pool
+cannot be read has one `NotChecked` row for the farm. Before 3.11.0 every pool had a row, a stopped *SharePoint Web Services Root* pool was shown in the
+healthy rows, and a web application pool missing from a server was not seen.
 
 ## SQL Server checks
 

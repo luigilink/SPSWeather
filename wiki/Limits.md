@@ -27,7 +27,8 @@ The check is **read-only** and **active by default**. A kind of limit whose obje
 
 A **warning** is raised from the *Warning from* value (75 % of the supported limit for the sizes and the counts), and a **failure**
 above the limit, which Microsoft calls *supported*. The application pools are the exception: Microsoft calls 10 per web server a
-*threshold*, a default that can be exceeded with the memory to match, so only a warning exists, raised as soon as it is exceeded.
+*threshold*, a default that can be exceeded with the memory to match, so only a warning exists, raised as soon as it is exceeded. The pools of a server are
+**all** the pools that IIS holds there, including the ones that the *IIS - Application Pools* section has no row for (see [Health checks](Health-Checks)).
 
 **Search topology** has fixed limits that cannot be changed: per server, at most 4 index components and 1 crawl, content processing,
 query processing and analytics processing component each; for the Search service application, at most 60 index components, 16 crawl

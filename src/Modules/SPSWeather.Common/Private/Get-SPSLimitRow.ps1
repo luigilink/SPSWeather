@@ -42,7 +42,8 @@
         The rows of the AppFabricStatus section (Size is in MB).
 
         .PARAMETER ApplicationPool
-        The rows of the IISApplicationPoolStatus section.
+        The rows of the IISApplicationPoolStatus section. The number of pools of a server is the Pools of its rows (every pool that IIS holds,
+        whatever the rows say); a row with no Pools counts for one pool.
 
         .PARAMETER SearchTopology
         The rows of the SPSSearchEntTopology section.
@@ -223,10 +224,13 @@
     }
 
     # --- Application pools of each web server ---
-    # A server that could not be read has a placeholder row, not a pool: it is neither counted nor said to be fine
+    # A server that could not be read has a placeholder row, not a pool: it is neither counted nor said to be fine. The section does not
+    # list every pool (the pools that are not SharePoint's have no row of their own, a server that has no other row has one that counts them), so the count is the one that its rows carry
     foreach ($group in @($ApplicationPool | Where-Object -FilterScript { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace("$($_.Server)") -and "$($_.ApplicationPool)" -ne 'Unreachable' } | Group-Object -Property Server)) {
         $threshold = & $thresholdOf 'ApplicationPoolsPerServer' "$($group.Name)"
-        if ($threshold.Enabled) { Add-LimitRow -Limit 'ApplicationPoolsPerServer' -Object "$($group.Name)" -Value $group.Count -Unit '' -Threshold $threshold -Subject 'Application pools' }
+        $carried = @($group.Group | Where-Object -FilterScript { $null -ne $_.PSObject.Properties['Pools'] -and "$($_.Pools)" -match '^\d+$' } | ForEach-Object -Process { [System.Int32]"$($_.Pools)" })
+        $poolCount = if ($carried.Count -gt 0) { ($carried | Measure-Object -Maximum).Maximum } else { $group.Count }
+        if ($threshold.Enabled) { Add-LimitRow -Limit 'ApplicationPoolsPerServer' -Object "$($group.Name)" -Value $poolCount -Unit '' -Threshold $threshold -Subject 'Application pools' }
     }
 
     # --- Search topology: fixed limits of the topology, a failure when one is exceeded ---

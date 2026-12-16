@@ -88,7 +88,7 @@
         $InputObject = Get-Content -Path $InputFile -Raw | ConvertFrom-Json
     }
 
-    $noiseColumns = @('IsInfo', 'PSComputerName', 'RunspaceId', 'PSShowComputerName', 'FindingKey')
+    $noiseColumns = @('IsInfo', 'PSComputerName', 'RunspaceId', 'PSShowComputerName', 'FindingKey', 'Pools')
 
     function _enc([object]$v) {
         if ($null -eq $v) { return '' }

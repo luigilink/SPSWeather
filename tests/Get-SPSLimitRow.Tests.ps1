@@ -640,6 +640,22 @@ Describe 'Get-SPSLimitRow' {
             else { $rows.Count | Should -Be 1; $rows[0].Object | Should -Be 'WFE1'; $rows[0].Status | Should -Be 'Warning'; $verified[0].Object | Should -Be 'Other objects judged'; $verified[0].Value | Should -Be 3 }
         }
 
+        It 'counts the pools that IIS holds, which the rows carry, and not the rows: the section lists only the pools of SharePoint (#193)' {
+            $pools = @(
+                [PSCustomObject]@{ Server = 'WFE1'; ApplicationPool = 'PAMYSITE'; Pools = 14 }
+                [PSCustomObject]@{ Server = 'WFE1'; ApplicationPool = 'Service application pools'; Pools = 14 }
+                [PSCustomObject]@{ Server = 'WFE2'; ApplicationPool = 'PAMYSITE'; Pools = 6 }
+                [PSCustomObject]@{ Server = 'WFE3'; ApplicationPool = 'Unreachable'; Pools = 0 }
+            )
+            $rows = Get-Rows -Setting $defaults -Fact $null -Pools $pools
+            $rows.Count | Should -Be 1
+            $rows[0].Object | Should -Be 'WFE1'
+            $rows[0].Value | Should -Be 14
+            $rows[0].Status | Should -Be 'Warning'
+            $verified = Get-Verified -Rows (Get-AllRows -Setting $defaults -Fact $null -Pools $pools) -Limit 'ApplicationPoolsPerServer'
+            $verified[0].Value | Should -Be 6
+        }
+
         It 'ignores a pool row that has no server (an unreachable server is another check)' {
             $pools = @(1..20 | ForEach-Object { [PSCustomObject]@{ Server = ''; ApplicationPool = "p$_" } })
             (Get-Rows -Setting $defaults -Fact $null -Pools $pools).Count | Should -Be 0
