@@ -65,6 +65,20 @@ Describe 'Invoke-SPSCommand execution deadline' {
         }
     }
 
+    It 'shortens the wait of a cancel only when there is a deadline' -Skip:(-not $onWindows) {
+        InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock New-PSSessionOption { [System.Management.Automation.Remoting.PSSessionOption]::new() }
+            Mock New-PSSession { New-MockObject -Type ([System.Management.Automation.Runspaces.PSSession]) }
+            Mock Invoke-Command { Start-Job -ScriptBlock { 'one' } } -ParameterFilter { $AsJob }
+            Mock Remove-PSSession {}
+            $null = Invoke-SPSCommand -Credential $Cred -Server 'SRV1' -ScriptBlock { 1 } -TimeoutSeconds 30
+            Should -Invoke New-PSSessionOption -Times 1 -Exactly -ParameterFilter { $CancelTimeout -eq 15000 }
+            $null = Invoke-SPSCommand -Credential $Cred -Server 'SRV1' -ScriptBlock { 1 }
+            Should -Invoke New-PSSessionOption -Times 1 -Exactly -ParameterFilter { $CancelTimeout -eq 15000 }
+        }
+    }
+
     It 'returns what the command answered within the deadline' {
         InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
             param($Cred)

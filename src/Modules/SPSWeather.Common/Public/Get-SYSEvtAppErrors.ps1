@@ -90,6 +90,7 @@
                 $remote = Invoke-SPSCommand -Credential $InstallAccount `
                     -Arguments @($idsToRead, $Setting.LookbackHours, $readLimit) `
                     -Server $remoteServer `
+                    -ErrorAction Stop `
                     -ScriptBlock {
                     $cfgIds = [int[]]@($args[0]); $cfgHours = [int]$args[1]; $cfgLimit = [int]$args[2]
                     # Only 'nothing found' is an empty result: a log that cannot be read must not look like a healthy one, so any other
@@ -123,6 +124,7 @@
             $rows = Invoke-SPSCommand -Credential $InstallAccount `
                 -Arguments @($Farm, $spServer, $Setting.LookbackHours, $excludedForRead) `
                 -Server $remoteServer `
+                -ErrorAction Stop `
                 -ScriptBlock {
                 $cfgFarm = $args[0]; $cfgServer = $args[1]; $cfgHours = [int]$args[2]; $cfgExcluded = @($args[3])
                 $errs = New-Object -TypeName System.Collections.ArrayList
