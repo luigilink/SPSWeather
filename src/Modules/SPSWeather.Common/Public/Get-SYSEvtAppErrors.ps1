@@ -11,7 +11,7 @@
         message) and are judged here by Get-SPSEventLogRow, so that no threshold reaches the servers.
 
         A server that cannot be reached, or whose log cannot be read, gives an Unreachable row and never stops the run; only a log in which
-        nothing was found is an empty result (Mode Listed). Without the block the read is the one of before.
+        nothing was found is an empty result, with or without the block.
 
         .PARAMETER Server
         FQDN of the farm entry point.
@@ -26,7 +26,7 @@
         The servers to read (the entry point when omitted).
 
         .PARAMETER Setting
-        The result of Get-SPSWeatherEventLogSetting. Without it the check works as it did before the EventLog block.
+        The result of Get-SPSWeatherEventLogSetting. Without it the check reads the Error events, as before the EventLog block.
 
         .EXAMPLE
         $tbSYSEventViewerAppErrors += Get-SYSEvtAppErrors -Server $spTargetServer -InstallAccount $ADM -Farm 'CONTENT' -Servers $spServers -Setting $eventLogSetting
@@ -126,7 +126,13 @@
                 -ScriptBlock {
                 $cfgFarm = $args[0]; $cfgServer = $args[1]; $cfgHours = [int]$args[2]; $cfgExcluded = @($args[3])
                 $errs = New-Object -TypeName System.Collections.ArrayList
-                $appErrors = Get-WinEvent -FilterHashTable @{LogName = 'Application'; Level = 2; StartTime = ((Get-Date) - (New-TimeSpan -Hours $cfgHours)) } -ErrorAction SilentlyContinue
+                # Only 'nothing found' is an empty result: a log that cannot be read stops the read and the server is reported as Unreachable
+                try {
+                    $appErrors = Get-WinEvent -FilterHashTable @{LogName = 'Application'; Level = 2; StartTime = ((Get-Date) - (New-TimeSpan -Hours $cfgHours)) } -ErrorAction Stop
+                }
+                catch {
+                    if ("$($_.FullyQualifiedErrorId)" -like 'NoMatchingEventsFound*') { $appErrors = $null } else { throw }
+                }
                 if ($cfgExcluded.Count -gt 0 -and $null -ne $appErrors) {
                     $skip = @($cfgExcluded | ForEach-Object -Process { $part = "$_" -split '\|', 2; [PSCustomObject]@{ Id = [int]$part[0]; Provider = "$($part[1])" } })
                     $appErrors = @($appErrors | Where-Object -FilterScript {

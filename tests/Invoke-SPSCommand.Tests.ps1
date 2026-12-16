@@ -34,6 +34,60 @@ Describe 'Invoke-SPSCommand remoting' {
     }
 }
 
+Describe 'Invoke-SPSCommand execution deadline' {
+    BeforeEach {
+        $script:cred = [System.Management.Automation.PSCredential]::new('CONTOSO\svc', (ConvertTo-SecureString 'p' -AsPlainText -Force))
+    }
+
+    It 'runs the command as it did, with no job, when there is no deadline' {
+        InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock New-PSSession { New-MockObject -Type ([System.Management.Automation.Runspaces.PSSession]) }
+            Mock Invoke-Command { 'remote-output' }
+            Mock Remove-PSSession {}
+            Invoke-SPSCommand -Credential $Cred -Server 'SRV1' -ScriptBlock { 1 } | Should -Be 'remote-output'
+            Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { -not $AsJob }
+        }
+    }
+
+    It 'stops a command that does not answer, removes the session and says so (#167)' {
+        InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock New-PSSession { New-MockObject -Type ([System.Management.Automation.Runspaces.PSSession]) }
+            Mock Invoke-Command { Start-Job -ScriptBlock { Start-Sleep -Seconds 120 } } -ParameterFilter { $AsJob }
+            Mock Remove-PSSession {}
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            { Invoke-SPSCommand -Credential $Cred -Server 'SRV1' -ScriptBlock { 1 } -TimeoutSeconds 2 } |
+                Should -Throw "*Remote command on 'SRV1' failed: the command did not answer within 2 seconds and was stopped*"
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 60
+            Should -Invoke Remove-PSSession -Times 1 -Exactly
+            @(Get-Job | Where-Object -FilterScript { $_.State -eq 'Running' }).Count | Should -Be 0
+        }
+    }
+
+    It 'returns what the command answered within the deadline' {
+        InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock New-PSSession { New-MockObject -Type ([System.Management.Automation.Runspaces.PSSession]) }
+            Mock Invoke-Command { Start-Job -ScriptBlock { 'one'; 'two' } } -ParameterFilter { $AsJob }
+            Mock Remove-PSSession {}
+            @(Invoke-SPSCommand -Credential $Cred -Server 'SRV1' -ScriptBlock { 1 } -TimeoutSeconds 60) | Should -Be @('one', 'two')
+            Should -Invoke Remove-PSSession -Times 1 -Exactly
+        }
+    }
+
+    It 'throws the failure of the command, as it does without a deadline' {
+        InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            Mock New-PSSession { New-MockObject -Type ([System.Management.Automation.Runspaces.PSSession]) }
+            Mock Invoke-Command { Start-Job -ScriptBlock { throw 'boom' } } -ParameterFilter { $AsJob }
+            Mock Remove-PSSession {}
+            { Invoke-SPSCommand -Credential $Cred -Server 'SRV1' -ScriptBlock { 1 } -TimeoutSeconds 60 } |
+                Should -Throw "*Remote command on 'SRV1' failed:*boom*"
+        }
+    }
+}
+
 Describe 'Invoke-SPSCommand Negotiate fallback' {
     It 'does not attempt Negotiate when fallback is off (CredSSP-only error)' {
         InModuleScope SPSWeather.Common {

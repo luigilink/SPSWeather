@@ -259,6 +259,19 @@ Describe 'Get-SPSSearchCrawlFact: a read that fails is an error of the read, nev
         $messages[2] | Should -BeFalse
         $messages[3] | Should -Be 0
     }
+
+    It 'gives the remote command an execution deadline 60 seconds after its own time limit (#167)' {
+        $asked = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            $global:DeadlineAsked = New-Object -TypeName System.Collections.ArrayList
+            Mock Invoke-SPSCommand { [void]$global:DeadlineAsked.Add($TimeoutSeconds) }
+            $null = Get-SPSSearchCrawlFact -Server 'APP1.contoso.com' -InstallAccount $Cred -Farm 'CONTENT' -TimeoutSeconds 90
+            $null = Get-SPSSearchCrawlFact -Server 'APP1.contoso.com' -InstallAccount $Cred -Farm 'CONTENT'
+            $list = @($global:DeadlineAsked); Remove-Variable -Name DeadlineAsked -Scope Global
+            $list
+        }
+        $asked | Should -Be @(150, 180)
+    }
 }
 
 Describe 'Get-SPSSearchCrawlFact: the cap and the time limit' {

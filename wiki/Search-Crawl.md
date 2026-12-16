@@ -71,7 +71,8 @@ property that does not exist on a build, more than 120 seconds between two reads
 about the crawl, and it is never reported as "no problem" nor as a failure (it shows as a warning, to be looked at). A read that fails is an **error of
 the read**, never an empty list of sources. `NotChecked` cannot be turned off: it says that the checks could not be done. At most **100** content sources
 are read; when there are more, the first ones are judged and a warning in the transcript says so. The 120 seconds are checked between two reads of the
-same call: they end a read that is slow, but cannot interrupt a SharePoint call that does not answer at all, like the other collectors of the run.
+same call: they end a read that is slow. A SharePoint call that does not answer at all is stopped **60 seconds later** by an execution deadline of the remote command (the
+session is removed), and that is a `NotChecked` row like any other read that fails (#167).
 
 ## What to do
 

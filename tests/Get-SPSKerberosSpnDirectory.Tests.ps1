@@ -353,6 +353,19 @@ Describe 'Get-SPSKerberosSpnDirectory: when the directory does not answer' {
         @($answer.Spn).Count | Should -Be 0
     }
 
+    It 'gives the remote command an execution deadline 60 seconds after its own time budget (#167)' {
+        $asked = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
+            param($Cred)
+            $global:DeadlineAsked = New-Object -TypeName System.Collections.ArrayList
+            Mock Invoke-SPSCommand { [void]$global:DeadlineAsked.Add($TimeoutSeconds) }
+            $null = Get-SPSKerberosSpnDirectory -Server 'APP1.contoso.com' -InstallAccount $Cred -Name @('HTTP/a.contoso.com') -Account @() -TimeBudgetSeconds 30
+            $null = Get-SPSKerberosSpnDirectory -Server 'APP1.contoso.com' -InstallAccount $Cred -Name @('HTTP/a.contoso.com') -Account @()
+            $list = @($global:DeadlineAsked); Remove-Variable -Name DeadlineAsked -Scope Global
+            $list
+        }
+        $asked | Should -Be @(90, 180)
+    }
+
     It 'gives an Error when nothing comes back' {
         $answer = InModuleScope SPSWeather.Common -Parameters @{ Cred = $script:cred } {
             param($Cred)

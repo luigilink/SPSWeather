@@ -111,6 +111,18 @@ Describe 'Get-SYSEvtAppErrors without the EventLog block' {
         Get-Severity -Row $rows[0] | Should -Be 'ok'
     }
 
+    It 'gives the Unreachable row when the log cannot be read, and not the row that says there is no error (#153)' -ForEach @(
+        @{ Name = 'a terminating error'; Make = { Set-Log -Events @() -Throw } }
+        @{ Name = 'an error that is not terminating'; Make = { Set-Log -Events @() -ReadError } }
+    ) {
+        & $Make
+        $rows = @(Invoke-Collector)
+        $rows.Count | Should -Be 1
+        $rows[0].Name | Should -Be 'Unreachable'
+        $rows[0].IsInfo | Should -BeFalse
+        Get-Severity -Row $rows[0] | Should -Be 'fail'
+    }
+
     It 'has the rows of each server' {
         Set-Log -Events @((New-LogEvent -Id 5586))
         $rows = @(Invoke-Collector -Servers @('localhost', '127.0.0.1'))
