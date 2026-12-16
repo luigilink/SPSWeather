@@ -30,7 +30,8 @@
         The number of content sources read at most.
 
         .PARAMETER TimeoutSeconds
-        The time after which the read stops with an Error.
+        The time after which the read stops with an Error. A call that does not answer is stopped 60 seconds later (an execution deadline of the
+        remote command, which gives an Error too).
     #>
     [CmdletBinding()]
     [OutputType([System.Object])]
@@ -60,6 +61,7 @@
     $result = Invoke-SPSCommand -Credential $InstallAccount `
         -Arguments @{ Farm = $Farm; MaxSources = $MaxSources; TimeoutSeconds = $TimeoutSeconds } `
         -Server $Server `
+        -TimeoutSeconds ($TimeoutSeconds + 60) `
         -ScriptBlock {
         $params = $args[0]
         $fact = [ordered]@{ Farm = "$($params.Farm)"; Present = $false; Sources = @(); WebApplicationUrls = @(); Truncated = $false; Error = '' }

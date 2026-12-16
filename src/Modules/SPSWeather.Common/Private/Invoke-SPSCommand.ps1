@@ -20,7 +20,12 @@
 
         [Parameter()]
         [Switch]
-        $AllowFallback
+        $AllowFallback,
+
+        [Parameter()]
+        [ValidateRange(0, 86400)]
+        [System.Int32]
+        $TimeoutSeconds = 0
     )
 
     $VerbosePreference = 'Continue'
@@ -51,7 +56,10 @@
     # Build the rich remoting session option; fall back to a default when a host's
     # New-PSSessionOption does not expose the timeout parameters (e.g. non-Windows).
     try {
-        $sessionOption = New-PSSessionOption -OperationTimeout 0 -IdleTimeout 60000 -OpenTimeout 30000 -ErrorAction Stop
+        $optionArgs = @{ OperationTimeout = 0; IdleTimeout = 60000; OpenTimeout = 30000; ErrorAction = 'Stop' }
+        # With a deadline, stopping the job must not wait the 60 seconds that a cancel takes by default on an endpoint that does not answer
+        if ($TimeoutSeconds -gt 0) { $optionArgs['CancelTimeout'] = 15000 }
+        $sessionOption = New-PSSessionOption @optionArgs
     }
     catch {
         $sessionOption = New-PSSessionOption
@@ -99,7 +107,29 @@
     $invokeArgs.Add("Session", $session)
 
     try {
-        return Invoke-Command @invokeArgs -Verbose
+        if ($TimeoutSeconds -le 0) {
+            return Invoke-Command @invokeArgs -Verbose
+        }
+        # With a deadline the block runs as a job, so that a call that never answers can be stopped; the session is removed below
+        $job = Invoke-Command @invokeArgs -AsJob
+        try {
+            if ($null -eq (Wait-Job -Job $job -Timeout $TimeoutSeconds)) {
+                Stop-Job -Job $job -ErrorAction SilentlyContinue
+                throw "the command did not answer within $TimeoutSeconds seconds and was stopped"
+            }
+            $answer = @(Receive-Job -Job $job 2>&1)
+            # A job hands a failure back as an output; without a deadline Invoke-Command throws it
+            if ($job.State -eq 'Failed') {
+                $child = @($job.ChildJobs)[0]
+                $reason = if ($null -ne $child -and $null -ne $child.JobStateInfo.Reason) { $child.JobStateInfo.Reason } else { $job.JobStateInfo.Reason }
+                throw $reason
+            }
+            if ($job.State -ne 'Completed') { throw "the command ended in the state $($job.State)" }
+            return $answer
+        }
+        finally {
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        }
     }
     catch {
         throw "Remote command on '$Server' failed: $($_.Exception.Message)"

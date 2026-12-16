@@ -5,7 +5,7 @@ one line for each event ID, each one a failure, with nothing to say what the eve
 turns it off (`EvtViewerStatus`).
 
 Since **3.7.0** an optional `EventLog` block lets you **name the event IDs that matter**, say which of them are alerts and which are warnings,
-leave out the ones you do not care about, and shows **what each event reports**. Without the block nothing changes.
+leave out the ones you do not care about, and shows **what each event reports**. Without the block the check reads the same events as before.
 
 ## Turn it on
 
@@ -49,6 +49,9 @@ An entry of a list is an event ID (a whole number from 1 to 65535), or a table w
 Each server is asked, through the same remoting as the other collectors, only for the listed IDs in the window, with a limit of **500 events**.
 When the limit is reached, a line says that the counts may be higher. The thresholds never reach the servers: the events are read first and
 judged afterwards, on the machine that runs the script. Nothing is changed on a server.
+
+A log that **cannot be read** (access denied, a log that does not exist, the Event Log service that fails) is never a quiet log: the server has one `Unreachable` row,
+with or without the block. Only a log in which nothing was found is an empty result. Before 3.11.0 a log that could not be read without the block showed "No error found" (#153).
 
 ## What a row says
 

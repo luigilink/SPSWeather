@@ -46,7 +46,7 @@ BeforeAll {
             param($Cred)
             Mock Invoke-SPSCommand {
                 if ($global:EvtTestUnreachable) { throw 'unreachable' }
-                $global:EvtTest.ScriptBlock = $ScriptBlock; $global:EvtTest.Arguments = $Arguments
+                $global:EvtTest.ScriptBlock = $ScriptBlock; $global:EvtTest.Arguments = $Arguments; $global:EvtTest.ErrorAction = $ErrorActionPreference
                 $remoteArguments = @($Arguments)
                 $result = & $ScriptBlock @remoteArguments
                 $global:EvtTest.Remote = $result
@@ -109,6 +109,28 @@ Describe 'Get-SYSEvtAppErrors without the EventLog block' {
         $rows[0].Name | Should -Be 'No error found the last 24h'
         $rows[0].Count | Should -Be '0'
         Get-Severity -Row $rows[0] | Should -Be 'ok'
+    }
+
+    It 'asks the remote read to stop on an error that is only written, so that it is not lost (#153, <Name>)' -ForEach @(
+        @{ Name = 'without the block'; Setting = $null }
+        @{ Name = 'with the block'; Setting = @{ EventLog = @{ Alert = @(1000) } } }
+    ) {
+        Set-Log -Events @((New-LogEvent -Id 1000))
+        $setting = if ($null -eq $Setting) { $null } else { Get-Setting -Config $Setting }
+        $null = Invoke-Collector -Setting $setting
+        "$($global:EvtTest.ErrorAction)" | Should -Be 'Stop'
+    }
+
+    It 'gives the Unreachable row when the log cannot be read, and not the row that says there is no error (#153)' -ForEach @(
+        @{ Name = 'a terminating error'; Make = { Set-Log -Events @() -Throw } }
+        @{ Name = 'an error that is not terminating'; Make = { Set-Log -Events @() -ReadError } }
+    ) {
+        & $Make
+        $rows = @(Invoke-Collector)
+        $rows.Count | Should -Be 1
+        $rows[0].Name | Should -Be 'Unreachable'
+        $rows[0].IsInfo | Should -BeFalse
+        Get-Severity -Row $rows[0] | Should -Be 'fail'
     }
 
     It 'has the rows of each server' {

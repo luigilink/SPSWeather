@@ -208,7 +208,7 @@ Describe 'The change log and the example of the configuration: applications of t
         $entry | Should -Not -BeNullOrEmpty
         $entry | Should -Match '\(#176\)\.$'
         $unreleased = (@([regex]::Matches($changeLog, '(?s)## \[(?:Unreleased|3\.10\.0)\][^\r\n]*(?<body>.*?)(?=\r?\n## \[\d|\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
-        $added = [regex]::Match($unreleased, '(?s)### Added(?<body>.*?)(?=\r?\n### |\z)').Groups['body'].Value
+        $added = (@([regex]::Matches($unreleased, '(?s)### Added(?<body>.*?)(?=\r?\n### |\z)') | ForEach-Object { $_.Groups['body'].Value }) -join "`n")
         $added | Should -Match ([regex]::Escape('- **Applications in the version baseline: '))
     }
 

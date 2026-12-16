@@ -36,7 +36,8 @@
         The most queries that one run makes.
 
         .PARAMETER TimeBudgetSeconds
-        The time after which no new query is made.
+        The time after which no new query is made. A call that does not answer is stopped 60 seconds later (an execution deadline of the remote
+        command, which gives an Error).
 
         .PARAMETER NoOthers
         Does not ask who holds the SPNs of the accounts of the farm that SharePoint does not serve.
@@ -82,6 +83,7 @@
     $result = Invoke-SPSCommand -Credential $InstallAccount `
         -Arguments @{ Names = @($Name); Accounts = @($Account); MaxQueries = $MaxQueries; Seconds = $TimeBudgetSeconds; Others = (-not $NoOthers) } `
         -Server $Server `
+        -TimeoutSeconds ($TimeBudgetSeconds + 60) `
         -ScriptBlock {
         $params = $args[0]
         try {
