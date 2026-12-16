@@ -222,7 +222,7 @@
     # Cockpit: IT tab
     CockpitSecCauses                           = 'Causes regroupées'
     CockpitCausesHint                          = 'une même cause sur plusieurs éléments et fermes ; # remplace un nombre'
-    CockpitSecMatrix                           = 'Fermes par section'
+    CockpitSecMatrix                           = 'Fermes par zone'
     CockpitSecStability                        = 'Stabilité'
     CockpitStabilityHint                       = 'un carré par jour'
     CockpitSecFarmDetail                       = 'Détail par ferme'

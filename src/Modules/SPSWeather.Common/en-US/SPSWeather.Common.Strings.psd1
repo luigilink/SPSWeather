@@ -225,7 +225,7 @@
     # Cockpit: IT tab
     CockpitSecCauses                           = 'Causes grouped'
     CockpitCausesHint                          = 'the same cause across items and farms; # stands for a number'
-    CockpitSecMatrix                           = 'Farms by section'
+    CockpitSecMatrix                           = 'Farms by area'
     CockpitSecStability                        = 'Stability'
     CockpitStabilityHint                       = 'one square per day'
     CockpitSecFarmDetail                       = 'Detail per farm'
