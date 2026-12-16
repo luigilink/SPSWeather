@@ -37,6 +37,7 @@ $script:SPSWeatherIdentityColumns = @{
     SQLDiskStatus            = @('SqlServer', 'Volume')
     SQLAvailabilityStatus    = @('SqlServer', 'Type', 'Name')
     SQLAliasStatus           = @('Name')
+    SQLMaxDopStatus          = @('SqlServer', 'Check')
     SPSLimitStatus           = @('Limit', 'Object')
 }
 

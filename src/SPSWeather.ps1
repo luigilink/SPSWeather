@@ -183,6 +183,7 @@ $tbSPSLimitStatus = @()
 $tbSQLDiskStatus = @()
 $tbSQLAvailabilityStatus = @()
 $tbSQLAliasStatus = @()
+$tbSQLMaxDopStatus = @()
 
 # Check Permission Level
 if (-NOT ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] 'Administrator')) {
@@ -571,7 +572,7 @@ else {
             # Get SQL Server health for the farm (Tier 1+2+3), unless every SQL
             # check is excluded. Get-SPSSqlStatus discovers the SQL servers from
             # Get-SPDatabase and queries them with dependency-free ADO.NET.
-            $sqlExclusions = @('SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus', 'SQLAvailabilityStatus', 'SQLAliasStatus')
+            $sqlExclusions = @('SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus', 'SQLAvailabilityStatus', 'SQLAliasStatus', 'SQLMaxDopStatus')
             if (@($sqlExclusions | Where-Object { -not $ExclusionRules.Contains($_) }).Count -gt 0) {
                 Write-Output "Getting SQL Server health for farm $($spFarm.Name)"
                 $sqlStatus = Get-SPSSqlStatus -Server $spTargetServer `
@@ -585,6 +586,7 @@ else {
                 if (-not $ExclusionRules.Contains('SQLDiskStatus')) { $tbSQLDiskStatus += $sqlStatus.Disks }
                 if (-not $ExclusionRules.Contains('SQLAvailabilityStatus')) { $tbSQLAvailabilityStatus += $sqlStatus.Availability }
                 if (-not $ExclusionRules.Contains('SQLAliasStatus')) { $tbSQLAliasStatus += $sqlStatus.Aliases }
+                if (-not $ExclusionRules.Contains('SQLMaxDopStatus')) { $tbSQLMaxDopStatus += $sqlStatus.MaxDop }
             }
 
             # The versions the servers run against the version baseline file: the end of support, the CVE and the security updates that a build does not
@@ -681,6 +683,7 @@ else {
             SQLDiskStatus            = $tbSQLDiskStatus
             SQLAvailabilityStatus    = $tbSQLAvailabilityStatus
             SQLAliasStatus           = $tbSQLAliasStatus
+            SQLMaxDopStatus          = $tbSQLMaxDopStatus
             SPSLimitStatus           = $tbSPSLimitStatus
         }
         # --- Per-farm reporting (Opt.1: one dashboard + one short email per farm) ---
