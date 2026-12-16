@@ -368,3 +368,19 @@ if (`$Language -eq 'broken') {
         }
     }
 }
+
+Describe 'Dashboard: the application pools section (#193)' {
+    It 'shows the kind of each pool and hides the number of pools of the server, which is there for the limit' {
+        $report = [PSCustomObject]@{}
+        $report | Add-Member -MemberType NoteProperty -Name IISApplicationPoolStatus -Value @(
+            [PSCustomObject]@{ Farm = 'CONTENT'; Server = 'WFE1'; ApplicationPool = 'PAMYSITE'; Kind = 'WebApplication'; Status = 'Started'; Detail = "Application pool of the web application 'SharePoint'."; Pools = 14; IsInfo = $true; Recommendation = '' }
+        )
+        $file = Join-Path -Path $TestDrive -ChildPath 'pools.html'
+        [void](Export-SPSWeatherReport -InputObject $report -OutputFile $file -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD' -Version '3.11.0' -ExecutedBy 'DOM\jc' -Duration '00:00:10' -History @())
+        $html = Get-Content -Path $file -Raw -Encoding UTF8
+        $html | Should -Match '<th>Kind</th>'
+        $html | Should -Match '<th>ApplicationPool</th>'
+        $html | Should -Not -Match '<th>Pools</th>'
+        $html | Should -Not -Match '<th>IsInfo</th>'
+    }
+}

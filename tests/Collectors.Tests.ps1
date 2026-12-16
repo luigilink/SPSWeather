@@ -80,7 +80,9 @@ Describe 'Per-server collector resilience' {
 
             $rows = @(& $Name -Server 'localhost' -InstallAccount $cred -Servers @('localhost'))
 
-            Should -Invoke Invoke-SPSCommand -Times 1 -Exactly
+            # The application pools read SharePoint once for the farm before they read each server
+            $calls = if ($Name -eq 'Get-SYSIISAppPoolStatus') { 2 } else { 1 }
+            Should -Invoke Invoke-SPSCommand -Times $calls -Exactly
             $rows.Count | Should -Be 1
             $rows[0] | Should -Not -BeNullOrEmpty
             $rows[0].Server | Should -Be 'localhost'
