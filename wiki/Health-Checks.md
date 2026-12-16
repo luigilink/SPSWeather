@@ -102,7 +102,8 @@ unreachable instance produces a single red row instead of failing the run. The v
 | Check | Reports | ExclusionRules key |
 |---|---|---|
 | Alias mapping | cliconfg alias → real server\instance, protocol (TCP/NP), port, bitness (32/64); declared-vs-discovered validation | `SQLAliasStatus` |
-| Instances | Edition/version/build, MAXDOP (advisory if ≠ 1), max server memory, TempDB file count vs CPUs | `SQLInstanceStatus` |
+| Instances | Edition/version/build, max server memory, TempDB file count vs CPUs | `SQLInstanceStatus` |
+| MAXDOP | The max degree of parallelism of the instance: a value in use other than 1 is a **failure**, with the date and the values of the last change (message 15457 of the SQL Server error log) and the command that sets it back; a value that waits for `RECONFIGURE`; a `Verified` row when it is 1 | `SQLMaxDopStatus` |
 | Databases | State, recovery model, data/log size, last full backup age, compatibility level, AutoShrink/AutoClose | `SQLDatabaseStatus` |
 | Disk volumes | Free space per volume hosting SQL files (`sys.dm_os_volume_stats`) | `SQLDiskStatus` |
 | Availability | AlwaysOn AG replica sync health and recent failed SQL Agent jobs | `SQLAvailabilityStatus` |
@@ -125,9 +126,24 @@ whole number of 0 or more; a value that cannot be used is reported (transcript, 
 is applied. The footer of the dashboard says which configuration file was used and which values were applied,
 with `(default)` next to a value that the file does not set. Database offline state, a
 missing/old full backup, low volume free space, an unhealthy AG replica, a failed
-backup job, or an unreachable instance raise an alert; best-practice deviations
-(MAXDOP, memory, TempDB, AutoShrink/AutoClose) are shown as orange advisories
+backup job, an unreachable instance, or a MAXDOP other than 1 raise an alert; best-practice deviations
+(memory, TempDB, AutoShrink/AutoClose) are shown as orange advisories
 without raising the global alert.
+
+### SQL MAXDOP
+
+SharePoint supports a **max degree of parallelism of 1** only ([Best practices for SQL Server in a SharePoint Server farm](https://learn.microsoft.com/en-us/sharepoint/administration/best-practices-for-sql-server-in-a-sharepoint-server-farm)). The section **SQL - MAXDOP** reads `sys.configurations` of each SQL server of the farm (read-only) and judges the value in use:
+
+| Check | Severity | Says |
+|---|---|---|
+| `Instance` | failure | The value in use is not 1, with the value, the date of the last change and the values it changed from and to, and the command that sets it back |
+| `Pending` | failure if the value that waits is not 1, otherwise warning | The configured value is not the one in use: the change waits for `RECONFIGURE` |
+| `NotChecked` | warning | The instance could not be read |
+| `Verified` | information | The value in use is 1 |
+
+The **date** comes from the SQL Server error log (`sp_readerrorlog`, message 15457, *Configuration option 'max degree of parallelism' changed from 1 to 4*), from every retained log, newest first. A log that cannot be read (the account needs `sysadmin` or `securityadmin`; the row says which log), or that holds no such message because it was recycled, is said in the row: it is never an empty result taken for "no change". The date is read only when the value in use is not 1. **Who** changed it is not in the error log (no login in the message); it needs a SQL Server audit or an Extended Events session.
+
+A MAXDOP set on a database or in a Resource Governor workload group is not read.
 
 ## Capacity & limits
 

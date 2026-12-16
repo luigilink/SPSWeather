@@ -22,6 +22,9 @@
                          (sys.dm_os_volume_stats).
         - Availability : AlwaysOn AG replica sync health and recent failed SQL
                          Agent jobs.
+        - MaxDop       : the judged rows of the SQL MAXDOP section (Get-SPSSqlMaxDopRow):
+                         the MAXDOP of the instance, with the date of the last change
+                         that the error log keeps. Read-only.
 
         Connectivity uses Integrated Security as the InstallAccount, which therefore
         needs at least VIEW SERVER STATE plus read access to master/msdb. A SQL
@@ -109,11 +112,45 @@
             }
         }
 
+        # The last change of the MAXDOP of the instance that the SQL Server error log keeps (message 15457, "Configuration option 'max degree
+        # of parallelism' changed from 1 to 4"), newest log first. Read-only. State: Read (a change was found, with its date), NotFound (every
+        # retained log was read and holds no such message: it may have been recycled, so it is not a proof of no change) or Unreadable (the list
+        # of the logs or one of them cannot be read, for instance for lack of permission: the reason is given, with the number of the log).
+        function Get-MaxDopLogChange {
+            param($SqlServer)
+            # The logs that SQL Server retains, newest first (0 is the current one). Reading the list needs the permission that reading a log needs
+            try {
+                $archives = @((Invoke-SqlAdo -SqlServer $SqlServer -Query 'EXEC master.sys.xp_enumerrorlogs').Rows | ForEach-Object { [int]$_[0] } | Sort-Object)
+            }
+            catch {
+                return [PSCustomObject]@{ State = 'Unreadable'; When = ''; From = ''; To = ''; Error = $_.Exception.Message }
+            }
+            foreach ($archive in $archives) {
+                try {
+                    $table = Invoke-SqlAdo -SqlServer $SqlServer -Query "EXEC master.dbo.sp_readerrorlog $archive, 1, N'max degree of parallelism', N'changed from'"
+                }
+                catch {
+                    return [PSCustomObject]@{ State = 'Unreadable'; When = ''; From = ''; To = ''; Error = "error log $archive`: $($_.Exception.Message)" }
+                }
+                $best = $null
+                foreach ($entry in $table.Rows) {
+                    if (([string]$entry.Text) -match 'changed from (\d+) to (\d+)' -and $entry.LogDate -is [DateTime]) {
+                        if ($null -eq $best -or [DateTime]$entry.LogDate -gt $best.When) { $best = [PSCustomObject]@{ When = [DateTime]$entry.LogDate; From = $Matches[1]; To = $Matches[2] } }
+                    }
+                }
+                if ($null -ne $best) {
+                    return [PSCustomObject]@{ State = 'Read'; When = $best.When.ToString('yyyy-MM-dd HH:mm'); From = $best.From; To = $best.To; Error = '' }
+                }
+            }
+            return [PSCustomObject]@{ State = 'NotFound'; When = ''; From = ''; To = ''; Error = '' }
+        }
+
         $instances = New-Object System.Collections.ArrayList
         $databases = New-Object System.Collections.ArrayList
         $disks = New-Object System.Collections.ArrayList
         $availability = New-Object System.Collections.ArrayList
         $aliasRows = New-Object System.Collections.ArrayList
+        $maxDopFacts = New-Object System.Collections.ArrayList
 
         # Parse a raw cliconfg alias value ("<provider>,<connection-info>"). Mirrors
         # ConvertFrom-SPSSqlAliasValue, which is not available in the remote session:
@@ -265,6 +302,7 @@
         $sqlServers = $discoveredServers
 
         foreach ($sqlServer in $sqlServers) {
+            $mdFact = $null
             try {
                 # --- Instance ---
                 $instQuery = @"
@@ -285,7 +323,6 @@ SELECT
                 $cpuCount = [int]$row.CpuCount
                 $maxMem = [long]$row.MaxServerMemoryMB
                 $notes = New-Object System.Collections.ArrayList
-                if ($maxDop -ne 1) { [void]$notes.Add("MAXDOP=$maxDop (SharePoint requires 1)") }
                 if ($maxMem -eq 2147483647) { [void]$notes.Add('max server memory is not capped') }
                 if ($tempDbFiles -eq 1 -and $cpuCount -gt 1) { [void]$notes.Add("TempDB has 1 data file for $cpuCount CPUs") }
                 [void]$instances.Add([PSCustomObject]@{
@@ -302,6 +339,19 @@ SELECT
                         Recommendation    = ($notes -join '; ')
                         IsInfo            = $true
                     })
+
+                # --- MAXDOP facts: the judgement is Get-SPSSqlMaxDopRow, run where the module is ---
+                $configuredRow = (Invoke-SqlAdo -SqlServer $sqlServer -Query "SELECT CAST(value AS int) AS Configured FROM sys.configurations WHERE name = 'max degree of parallelism'").Rows[0]
+                $mdFact = [PSCustomObject]@{
+                    SqlServer  = $sqlServer
+                    Error      = ''
+                    Configured = [int]$configuredRow.Configured
+                    InUse      = $maxDop
+                    Log        = $null
+                }
+                [void]$maxDopFacts.Add($mdFact)
+                # The date of the last change is only looked for when the value in use is not 1
+                if ($maxDop -ne 1) { $mdFact.Log = Get-MaxDopLogChange -SqlServer $sqlServer }
 
                 # --- Databases (filtered to SharePoint databases on this server) ---
                 $spNamesHere = @($spDatabases | Where-Object { $_.SqlServer -eq $sqlServer } | Select-Object -ExpandProperty Name)
@@ -421,6 +471,9 @@ ORDER BY h.run_date DESC, h.run_time DESC
             }
             catch {
                 $message = $_.Exception.Message
+                if ($null -eq $mdFact) {
+                    [void]$maxDopFacts.Add([PSCustomObject]@{ SqlServer = $sqlServer; Error = $message; Configured = $null; InUse = $null; Log = $null })
+                }
                 [void]$instances.Add([PSCustomObject]@{
                         Farm              = $farmName
                         SqlServer         = $sqlServer
@@ -444,7 +497,14 @@ ORDER BY h.run_date DESC, h.run_time DESC
             Disks        = @($disks)
             Availability = @($availability)
             Aliases      = @($aliasRows)
+            MaxDopFacts  = @($maxDopFacts)
         }
+    }
+
+    # Judged here, where the module is: the remote session only reads
+    if ($null -ne $result) {
+        $maxDopRows = @(Get-SPSSqlMaxDopRow -Farm "$Farm" -Fact @($result.MaxDopFacts))
+        $result | Add-Member -NotePropertyName MaxDop -NotePropertyValue $maxDopRows -Force
     }
 
     return $result

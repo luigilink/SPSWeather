@@ -160,6 +160,7 @@
     Section_SQLDiskStatus            = 'SQL - Disk Volumes'
     Section_SQLAvailabilityStatus    = 'SQL - Availability Groups'
     Section_SQLAliasStatus           = 'SQL - Alias Mapping'
+    Section_SQLMaxDopStatus          = 'SQL - MAXDOP'
     Section_SPSLimitStatus           = 'Supported limits'
 
 

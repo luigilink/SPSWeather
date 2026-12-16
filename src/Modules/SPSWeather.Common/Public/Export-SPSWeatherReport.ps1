@@ -144,7 +144,7 @@
         [PSCustomObject]@{ Id = 'WebApplications'; Icon = '&#128273;'; Sections = @('KerberosSpnStatus', 'WebApplicationsStatus') }
         [PSCustomObject]@{ Id = 'Versions'; Icon = '&#128230;'; Sections = @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionApplicationStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion') }
         [PSCustomObject]@{ Id = 'System'; Icon = '&#129513;'; Sections = @('SYSDiskUsageStatus', 'SYSLastRebootStatus', 'SYSEventViewerAppErrors') }
-        [PSCustomObject]@{ Id = 'SQL'; Icon = '&#128451;'; Sections = @('SPSContentDBStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus', 'SQLAvailabilityStatus', 'SQLAliasStatus') }
+        [PSCustomObject]@{ Id = 'SQL'; Icon = '&#128451;'; Sections = @('SPSContentDBStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus', 'SQLAvailabilityStatus', 'SQLAliasStatus', 'SQLMaxDopStatus') }
         [PSCustomObject]@{ Id = 'Limits'; Icon = '&#128207;'; Sections = @('SPSLimitStatus') }
     )
 

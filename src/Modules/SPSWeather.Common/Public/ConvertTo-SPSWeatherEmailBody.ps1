@@ -168,6 +168,7 @@
         SQLDiskStatus           = @{ Label = @('SqlServer', 'Volume'); Detail = @('FreePercent') }
         SQLAvailabilityStatus   = @{ Label = @('Name', 'SqlServer'); Detail = @('Detail') }
         SQLAliasStatus          = @{ Label = @('Name'); Detail = @('Note') }
+        SQLMaxDopStatus         = @{ Label = @('SqlServer', 'Check'); Detail = @('Detail') }
         SPSLimitStatus          = @{ Label = @('Limit', 'Object'); Detail = @('Recommendation') }
     }
     $areaOrder = $areaMap.Order

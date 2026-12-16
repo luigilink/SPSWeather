@@ -26,8 +26,14 @@ Describe 'Get-SPSWeatherItemIdentity' {
             @{ Section = 'SPFailedTimerJobs'; Row = [PSCustomObject]@{ farm = 'F'; server = 'APP1'; JobDefinitionTitle = 'Health Analysis'; FailedExecutions = 3; Status = 'Failed'; IsInfo = $false }; Expected = 'APP1 / Health Analysis' }
             @{ Section = 'SYSEventViewerAppErrors'; Row = [PSCustomObject]@{ Farm = 'F'; Server = 'APP1'; ID = 1000; Severity = 'Error'; Name = '.NET Runtime'; Count = 7; IsInfo = $false }; Expected = 'APP1 / 1000 / .NET Runtime' }
             @{ Section = 'SPSContentDBStatus'; Row = [PSCustomObject]@{ farm = 'F'; SQLInstance = 'SQL1'; DatabaseName = 'WSS_Content_1'; DiskSize = '1 GB'; IsInfo = $true }; Expected = 'SQL1 / WSS_Content_1' }
+            @{ Section = 'SQLMaxDopStatus'; Row = [PSCustomObject]@{ Farm = 'F'; SqlServer = 'SQL1'; Check = 'Instance'; Value = 4; Detail = 'MAXDOP is 4.'; Recommendation = 'Set it back.'; IsInfo = $false }; Expected = 'SQL1 / Instance' }
         ) {
             (Get-Identity -Section $Section -Row $Row).Name | Should -Be $Expected
+        }
+
+        It 'gives the detail of a MAXDOP row, not its recommendation' {
+            $identity = Get-Identity -Section 'SQLMaxDopStatus' -Row ([PSCustomObject]@{ Farm = 'F'; SqlServer = 'SQL1'; Check = 'Instance'; Value = 4; Changed = '2026-12-10 14:02'; Detail = 'The MAXDOP of the instance is 4, changed on 2026-12-10 14:02.'; Recommendation = 'Set it back to 1.'; IsInfo = $false })
+            $identity.Detail | Should -Be 'The MAXDOP of the instance is 4, changed on 2026-12-10 14:02.'
         }
 
         It 'does not let the role of an availability group replica, which changes with a failover, change its identity' {

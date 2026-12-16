@@ -48,7 +48,7 @@
     # ExclusionRules : checks to skip. Authorized values: None, APIHttpStatus,
     # SPSiteHttpStatus, EvtViewerStatus, IISW3WPStatus, HealthStatus, WSPStatus,
     # FailedTimerJob, TimerServiceStatus, SQLInstanceStatus, SQLDatabaseStatus,
-    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, WebApplicationsStatus, SearchCrawlStatus, VersionBaselineStatus.
+    # SQLDiskStatus, SQLAvailabilityStatus, SQLAliasStatus, SQLMaxDopStatus, LimitStatus, IISDriftStatus, OfficeOnlineStatus, KerberosSpnStatus, WebApplicationsStatus, SearchCrawlStatus, VersionBaselineStatus.
     ExclusionRules    = @(
         'SPSiteHttpStatus'
         'EvtViewerStatus'

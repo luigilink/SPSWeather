@@ -118,7 +118,7 @@
     $knownExclusions = @(
         'None', 'APIHttpStatus', 'SPSiteHttpStatus', 'EvtViewerStatus', 'IISW3WPStatus', 'HealthStatus', 'WSPStatus',
         'FailedTimerJob', 'TimerServiceStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus',
-        'SQLAvailabilityStatus', 'SQLAliasStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'WebApplicationsStatus', 'SearchCrawlStatus', 'VersionBaselineStatus'
+        'SQLAvailabilityStatus', 'SQLAliasStatus', 'SQLMaxDopStatus', 'LimitStatus', 'IISDriftStatus', 'OfficeOnlineStatus', 'KerberosSpnStatus', 'WebApplicationsStatus', 'SearchCrawlStatus', 'VersionBaselineStatus'
     )
 
     $messages = New-Object -TypeName System.Collections.ArrayList

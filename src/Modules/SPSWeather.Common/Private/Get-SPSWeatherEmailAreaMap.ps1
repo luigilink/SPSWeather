@@ -24,7 +24,7 @@
         VersionWindowsServerStatus = @('&#128230;', 'Versions'); VersionSharePointServerStatus = @('&#128230;', 'Versions'); VersionDotNetFrameworkStatus = @('&#128230;', 'Versions')
         VersionWorkflowManagerStatus = @('&#128230;', 'Versions'); VersionSqlServerStatus = @('&#128230;', 'Versions'); VersionApplicationStatus = @('&#128230;', 'Versions'); VersionBaselineStatus = @('&#128230;', 'Versions')
         SYSDiskUsageStatus = @('&#129513;', 'System'); SYSLastRebootStatus = @('&#129513;', 'System'); SYSEventViewerAppErrors = @('&#129513;', 'System')
-        SPSContentDBStatus = @('&#128451;', 'SQL'); SQLInstanceStatus = @('&#128451;', 'SQL'); SQLDatabaseStatus = @('&#128451;', 'SQL'); SQLDiskStatus = @('&#128451;', 'SQL'); SQLAvailabilityStatus = @('&#128451;', 'SQL'); SQLAliasStatus = @('&#128451;', 'SQL')
+        SPSContentDBStatus = @('&#128451;', 'SQL'); SQLInstanceStatus = @('&#128451;', 'SQL'); SQLDatabaseStatus = @('&#128451;', 'SQL'); SQLDiskStatus = @('&#128451;', 'SQL'); SQLAvailabilityStatus = @('&#128451;', 'SQL'); SQLAliasStatus = @('&#128451;', 'SQL'); SQLMaxDopStatus = @('&#128451;', 'SQL')
         SPSLimitStatus = @('&#128207;', 'Limits')
     }
     $areaOrder = @('FarmUpgrade', 'TrustFarm', 'Search', 'DistributedCache', 'TimerJobs', 'Solutions', 'UserProfiles', 'HealthAnalyzer', 'IIS', 'OfficeOnline', 'WebApplications', 'Versions', 'System', 'SQL', 'Limits')
