@@ -225,7 +225,7 @@
 
     # --- Application pools of each web server ---
     # A server that could not be read has a placeholder row, not a pool: it is neither counted nor said to be fine. The section does not
-    # list every pool (the pools that are not SharePoint's have no row), so the count is the one that its rows carry
+    # list every pool (the pools that are not SharePoint's have no row of their own, a server that has no other row has one that counts them), so the count is the one that its rows carry
     foreach ($group in @($ApplicationPool | Where-Object -FilterScript { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace("$($_.Server)") -and "$($_.ApplicationPool)" -ne 'Unreachable' } | Group-Object -Property Server)) {
         $threshold = & $thresholdOf 'ApplicationPoolsPerServer' "$($group.Name)"
         $carried = @($group.Group | Where-Object -FilterScript { $null -ne $_.PSObject.Properties['Pools'] -and "$($_.Pools)" -match '^\d+$' } | ForEach-Object -Process { [System.Int32]"$($_.Pools)" })

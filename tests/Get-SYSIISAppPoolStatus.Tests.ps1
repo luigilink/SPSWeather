@@ -96,7 +96,7 @@ Describe 'Get-SYSIISAppPoolStatus: the rows of the section' {
     It 'uses the entry point when no server is given' {
         $rows = Invoke-Status -Fact (New-Fact) -Pools @{ 'APP1' = @((New-Pool 'DefaultAppPool')) } -Servers @()
         @($global:PoolStatusTest.Called) | Should -Be @('APP1.contoso.com')
-        $rows.Count | Should -Be 0
+        @($rows | Where-Object { $_.Status -ne 'NotChecked' }).Count | Should -Be 0
     }
 }
 

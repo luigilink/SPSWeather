@@ -133,7 +133,8 @@ Describe 'Get-SPSIisAppPoolRow: the pool of a web application' {
         $present = Get-Rows -Fact (New-Fact) -Read @(New-Read -Server 'SRCH1' -Pools @((New-Pool 'PAMYSITE' 'Stopped')))
         @($present | Where-Object { $_.ApplicationPool -eq 'PAMYSITE' }).Count | Should -Be 0
         $absent = Get-Rows -Fact (New-Fact) -Read @(New-Read -Server 'SRCH1' -Pools @((New-Pool 'DefaultAppPool')))
-        $absent.Count | Should -Be 0
+        @($absent | Where-Object { $_.ApplicationPool -eq 'DefaultAppPool' }).Count | Should -Be 0
+        @($absent | Where-Object { $_.Status -ne 'NotChecked' }).Count | Should -Be 0
     }
 
     It 'matches the name of the pool without regard to case' {
@@ -197,6 +198,7 @@ Describe 'Get-SPSIisAppPoolRow: the pools of the service applications and the ro
         $rows = Get-Rows -Fact (New-Fact) -Read @(New-Read -Server 'WFE1' -Pools $pools)
         $row = (Find-Row -Rows $rows -Server 'WFE1' -Pool 'SharePointServiceApplications')[0]
         $row.Status | Should -Be 'Stopped'
+        $row.Recommendation | Should -BeLike "*Start-WebAppPool -Name '$($script:serviceId.ToUpperInvariant())'*"
     }
 
     It 'is a failure when the root pool of the web services is started, and says nothing while it is stopped' {
@@ -211,6 +213,15 @@ Describe 'Get-SPSIisAppPoolRow: the pools of the service applications and the ro
     It 'does not judge a pool that is not SharePoint''s, whatever its state' {
         $rows = Get-Rows -Fact (New-Fact) -Read @(New-Read -Server 'WFE1' -Pools @((New-Pool 'PAMYSITE'), (New-Pool 'DefaultAppPool' 'Stopped')))
         @($rows | Where-Object { $_.ApplicationPool -eq 'DefaultAppPool' }).Count | Should -Be 0
+    }
+
+    It 'keeps the number of pools of a server that holds no pool of SharePoint''s, in one row that judges nothing' {
+        $pools = 1..11 | ForEach-Object { New-Pool "Other$_" 'Stopped' }
+        $rows = Get-Rows -Fact (New-Fact) -Read @(New-Read -Server 'SRCH1' -Pools $pools)
+        $rows.Count | Should -Be 1
+        $rows[0].Pools | Should -Be 11
+        $rows[0].Status | Should -Be 'NotChecked'
+        $rows[0].IsInfo | Should -BeTrue
     }
 }
 
@@ -243,7 +254,7 @@ Describe 'Get-SPSIisAppPoolRow: what cannot be read is never a pass' {
             [PSCustomObject]@{ Name = 'Intranet'; Pool = ''; Administration = $false }
         )
         $rows = Get-Rows -Fact (New-Fact -WebApplications $apps) -Read @((New-Read -Server 'WFE1' -Pools @((New-Pool 'PAMYSITE'))), (New-Read -Server 'WFE2' -Pools @((New-Pool 'PAMYSITE'))))
-        $notChecked = @($rows | Where-Object { $_.Status -eq 'NotChecked' })
+        $notChecked = @($rows | Where-Object { $_.Status -eq 'NotChecked' -and $_.Server -eq '' })
         $notChecked.Count | Should -Be 1
         $notChecked[0].Server | Should -Be ''
         $notChecked[0].Detail | Should -Match "'Intranet'"

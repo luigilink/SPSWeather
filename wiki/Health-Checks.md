@@ -84,7 +84,7 @@ then the pools that IIS holds are read on each server. The section has a `Kind` 
 | `ServiceApplication` | The pools of the service applications, the Security Token Service pool included | **One row for each server** while they are all started ("3 application pools of service applications are started"). A pool that is not started has its own row, a **failure**, and that server has no summary row. A stopped Security Token Service pool stops every claims sign-in, and a stopped service application pool stops the service applications it hosts. |
 | `IISOnly` | The pool of the *SharePoint Web Services* root site, which SharePoint does not hold and which is stopped on purpose | No row while it is stopped; a failure row when it is started. |
 
-A pool that is none of these (the default pool of IIS, the pool of another product) has **no row**. It is still counted in the *application pools per web
+A pool that is none of these (the default pool of IIS, the pool of another product) has **no row**, unless the server has no other row: one `NotChecked` row (*Other application pools*) then says how many pools IIS holds there. It is still counted in the *application pools per web
 server* limit (see [Limits](Limits)), which counts every pool that IIS holds. A server that cannot be reached is an `Unreachable` row, and when SharePoint
 cannot be read each server has a `NotChecked` row (a warning): the pools are never taken for fine when they could not be told apart. A web application whose pool
 cannot be read has one `NotChecked` row for the farm. Before 3.11.0 every pool had a row, a stopped *SharePoint Web Services Root* pool was shown in the

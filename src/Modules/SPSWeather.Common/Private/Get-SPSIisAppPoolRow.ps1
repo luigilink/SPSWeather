@@ -19,7 +19,8 @@
         server has no summary row.
         IISOnly: the pool of the SharePoint Web Services root site, which no SharePoint object holds and which is stopped on purpose. It
         has no row while it is stopped, and a failure row when it is not.
-        Any other pool (the default pool of IIS, the pool of another product) is not SharePoint's: it has no row.
+        Any other pool (the default pool of IIS, the pool of another product) is not SharePoint's: it has no row, unless the server has no
+        other row, and then one NotChecked row (Other application pools) says how many pools IIS holds there.
 
         What cannot be classified is never a pass: a server whose pools cannot be read is an Unreachable row, a farm whose SharePoint
         objects cannot be read gives a NotChecked row for each server, and a web application whose pool cannot be read gives one
@@ -110,6 +111,7 @@
         $webOnline = ($null -ne $role -and [System.Boolean]$role.WebApplicationOnline)
         $adminOnline = ($null -ne $role -and [System.Boolean]$role.CentralAdministrationOnline)
 
+        $rowsBefore = $rows.Count
         # The pools that this server should hold, one entry for each pool name
         $expected = [ordered]@{}
         foreach ($app in $webApplications) {
@@ -150,7 +152,7 @@
             if ($webPoolNames -contains $name.ToLowerInvariant()) { continue }
             $service = @($servicePools | Where-Object -FilterScript { "$($_.Id)" -ieq $name -or "$($_.Name)" -ieq $name })[0]
             if ($null -ne $service) {
-                [void]$serviceStates.Add([PSCustomObject]@{ Name = $(if ([string]::IsNullOrWhiteSpace("$($service.Name)")) { $name } else { "$($service.Name)" }); State = "$($pool.State)" })
+                [void]$serviceStates.Add([PSCustomObject]@{ Name = $(if ([string]::IsNullOrWhiteSpace("$($service.Name)")) { $name } else { "$($service.Name)" }); IisName = $name; State = "$($pool.State)" })
             }
             elseif ($name -ieq $rootPool -and "$($pool.State)" -ne 'Stopped') {
                 Add-Row -Server $server -Pool $name -Kind 'IISOnly' -Status "$($pool.State)" -PoolCount $count -IsInfo $false `
@@ -160,10 +162,15 @@
         }
         $notStarted = @($serviceStates | Where-Object -FilterScript { $_.State -ne 'Started' })
         foreach ($pool in @($notStarted | Sort-Object -Property Name)) {
-            $quotedPool = $pool.Name.Replace("'", "''")
+            $quotedPool = $pool.IisName.Replace("'", "''")
             Add-Row -Server $server -Pool $pool.Name -Kind 'ServiceApplication' -Status $pool.State -PoolCount $count -IsInfo $false `
                 -Detail 'Application pool of service applications.' `
                 -Recommendation "Start the pool (Start-WebAppPool -Name '$quotedPool'): the service applications that it hosts do not answer, and read the Application event log of this server to see why it stopped."
+        }
+        # A server with pools and nothing to say still carries its pool count, which the limit of pools per server reads
+        if ($rows.Count -eq $rowsBefore -and $serviceStates.Count -eq 0 -and $count -gt 0) {
+            Add-Row -Server $server -Pool 'Other application pools' -Kind 'IISOnly' -Status 'NotChecked' -PoolCount $count -IsInfo $true `
+                -Detail "IIS holds $count application $(if ($count -eq 1) { 'pool' } else { 'pools' }) on this server, and none of them is a pool of SharePoint: they are not judged."
         }
         if ($serviceStates.Count -gt 0 -and $notStarted.Count -eq 0) {
             $noun = if ($serviceStates.Count -eq 1) { 'application pool of service applications is' } else { 'application pools of service applications are' }
