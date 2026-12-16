@@ -34,6 +34,7 @@
     )
 
     $rank = @{ ok = 0; warn = 1; fail = 2 }
+    $sectionOrder = @($script:SPSWeatherSectionArea.Keys)
     $unitOk = 0; $unitWarn = 0; $unitFail = 0
     $rowOk = 0; $rowWarn = 0; $rowFail = 0
     $items = New-Object -TypeName System.Collections.ArrayList
@@ -50,7 +51,7 @@
                 $area = Get-SPSWeatherRowArea -Section $section -Row $row
                 $key = "$area|$section"
                 if ($null -ne $area -and -not $groups.Contains($key)) {
-                    $groups[$key] = [PSCustomObject]@{ Area = $area; Section = $section; Count = 0; Ok = 0; Warn = 0; Fail = 0; Info = 0; Verified = (New-Object -TypeName System.Collections.ArrayList); Rows = (New-Object -TypeName System.Collections.ArrayList) }
+                    $groups[$key] = [PSCustomObject]@{ Area = $area; Section = $section; Index = $sectionOrder.IndexOf($section); Count = 0; Ok = 0; Warn = 0; Fail = 0; Info = 0; Verified = (New-Object -TypeName System.Collections.ArrayList); Rows = (New-Object -TypeName System.Collections.ArrayList) }
                 }
                 $group = if ($null -ne $area) { $groups[$key] } else { $null }
                 if ($null -ne $group) { $group.Count++; [void]$group.Rows.Add($row) }
@@ -82,9 +83,8 @@
     }
 
     $areas = New-Object -TypeName System.Collections.ArrayList
-    $sectionOrder = @($script:SPSWeatherSectionArea.Keys)
     foreach ($definition in $script:SPSWeatherAreaOrder) {
-        $mine = @($groups.Values | Where-Object -FilterScript { $_.Area -eq $definition.Id } | Sort-Object -Property @{ Expression = { $sectionOrder.IndexOf($_.Section) } })
+        $mine = @($groups.Values | Where-Object -FilterScript { $_.Area -eq $definition.Id } | Sort-Object -Property Index)
         if ($mine.Count -eq 0) { continue }
         $status = 'ok'
         foreach ($group in $mine) {

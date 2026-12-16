@@ -170,11 +170,12 @@
         $okw = [math]::Round($unitsOk / $unitsTotal * 100)
         $warw = [math]::Round($unitsWarn / $unitsTotal * 100)
         $faw = 100 - $okw - $warw
-        $first = @($area.Groups | Sort-Object -Property @{ Expression = { if ($_.Fail -gt 0) { 0 } elseif ($_.Warn -gt 0) { 1 } else { 2 } } })[0]
+        # Sorted on the rank and then on the order of the sections: Windows PowerShell 5.1 does not keep the order of equal keys
+        $ordered = @($area.Groups | Sort-Object -Property @{ Expression = { if ($_.Fail -gt 0) { 0 } elseif ($_.Warn -gt 0) { 1 } else { 2 } } }, Index)
+        $first = $ordered[0]
         $anchor = 'd-' + ($first.Section -replace '[^A-Za-z0-9_-]', '')
 
         [void]$cardsHtml.Append("<div class=`"card`"><div class=`"head`"><div class=`"ci $cls`">$($area.Icon)</div><h4>$(_enc (_t "Area_$($area.Id)"))</h4><div class=`"st $cls`">$(_enc $pill)</div></div><div class=`"body`"><div class=`"bar`"><i style=`"width:$okw%;background:#2fae66`"></i><i style=`"width:$warw%;background:#e8923a`"></i><i style=`"width:$faw%;background:#e24a4a`"></i></div>")
-        $ordered = @($area.Groups | Sort-Object -Property @{ Expression = { if ($_.Fail -gt 0) { 0 } elseif ($_.Warn -gt 0) { 1 } else { 2 } } })
         foreach ($st in $ordered) {
             $lbl = _label $st.Section
             $sentence = ''
