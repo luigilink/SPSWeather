@@ -56,9 +56,10 @@
     # Build the rich remoting session option; fall back to a default when a host's
     # New-PSSessionOption does not expose the timeout parameters (e.g. non-Windows).
     try {
-        $sessionOption = New-PSSessionOption -OperationTimeout 0 -IdleTimeout 60000 -OpenTimeout 30000 -ErrorAction Stop
+        $optionArgs = @{ OperationTimeout = 0; IdleTimeout = 60000; OpenTimeout = 30000; ErrorAction = 'Stop' }
         # With a deadline, stopping the job must not wait the 60 seconds that a cancel takes by default on an endpoint that does not answer
-        if ($TimeoutSeconds -gt 0) { $sessionOption = New-PSSessionOption -OperationTimeout 0 -IdleTimeout 60000 -OpenTimeout 30000 -CancelTimeout 15000 -ErrorAction Stop }
+        if ($TimeoutSeconds -gt 0) { $optionArgs['CancelTimeout'] = 15000 }
+        $sessionOption = New-PSSessionOption @optionArgs
     }
     catch {
         $sessionOption = New-PSSessionOption
