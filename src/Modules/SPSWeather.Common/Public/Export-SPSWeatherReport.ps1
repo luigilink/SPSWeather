@@ -164,11 +164,13 @@
         if ($area.Fail -gt 0) { $pill = _t 'PillFailed' $area.Fail }
         elseif ($area.Warn -gt 0) { $pill = _t 'PillWarning' $area.Warn }
         else { $pill = _t 'Healthy' }
-        $unitsOk = @($area.Groups | Where-Object { $_.Fail -eq 0 -and $_.Warn -eq 0 }).Count
-        $unitsWarn = @($area.Groups | Where-Object { $_.Fail -eq 0 -and $_.Warn -gt 0 }).Count
-        $unitsTotal = $area.Groups.Count
-        $okw = [math]::Round($unitsOk / $unitsTotal * 100)
-        $warw = [math]::Round($unitsWarn / $unitsTotal * 100)
+        # The bar counts the sections that have a check: a section that holds only information is neither healthy nor not
+        $checked = @($area.Groups | Where-Object { ($_.Ok + $_.Warn + $_.Fail) -gt 0 })
+        $unitsOk = @($checked | Where-Object { $_.Fail -eq 0 -and $_.Warn -eq 0 }).Count
+        $unitsWarn = @($checked | Where-Object { $_.Fail -eq 0 -and $_.Warn -gt 0 }).Count
+        $unitsTotal = $checked.Count
+        $okw = if ($unitsTotal -gt 0) { [math]::Round($unitsOk / $unitsTotal * 100) } else { 100 }
+        $warw = if ($unitsTotal -gt 0) { [math]::Round($unitsWarn / $unitsTotal * 100) } else { 0 }
         $faw = 100 - $okw - $warw
         # Sorted on the rank and then on the order of the sections: Windows PowerShell 5.1 does not keep the order of equal keys
         $ordered = @($area.Groups | Sort-Object -Property @{ Expression = { if ($_.Fail -gt 0) { 0 } elseif ($_.Warn -gt 0) { 1 } else { 2 } } }, Index)
@@ -178,24 +180,26 @@
         [void]$cardsHtml.Append("<div class=`"card`"><div class=`"head`"><div class=`"ci $cls`">$($area.Icon)</div><h4>$(_enc (_t "Area_$($area.Id)"))</h4><div class=`"st $cls`">$(_enc $pill)</div></div><div class=`"body`"><div class=`"bar`"><i style=`"width:$okw%;background:#2fae66`"></i><i style=`"width:$warw%;background:#e8923a`"></i><i style=`"width:$faw%;background:#e24a4a`"></i></div>")
         foreach ($st in $ordered) {
             $lbl = _label $st.Section
-            $sentence = ''
-            if ($st.Fail -gt 0) { $vcls = 'fail'; $vtxt = _t 'RowAlert' $st.Fail }
-            elseif ($st.Warn -gt 0) { $vcls = 'warn'; $vtxt = _t 'RowWarn' $st.Warn }
-            elseif ($st.Ok -gt 0) {
-                $vcls = 'ok'
-                if ($st.Verified.Count -eq $st.Ok) {
-                    $vtxt = _t 'RowVerified' $st.Ok
-                    if ($st.Verified.Count -eq 1) {
-                        $v = $st.Verified[0]
-                        $vn = $v.PSObject.Properties.Name
-                        $sentence = if ($vn -contains 'Detail' -and "$($v.Detail)".Trim()) { "$($v.Detail)" } elseif ($vn -contains 'Note' -and "$($v.Note)".Trim()) { "$($v.Note)" } else { '' }
-                    }
+            $lines = New-Object -TypeName System.Collections.ArrayList
+            # What needs attention first, then what was verified: each is said on its own line, whatever else the section holds
+            if ($st.Fail -gt 0) { [void]$lines.Add(@('fail', (_t 'RowAlert' $st.Fail), '')) }
+            elseif ($st.Warn -gt 0) { [void]$lines.Add(@('warn', (_t 'RowWarn' $st.Warn), '')) }
+            $plain = $st.Ok - $st.Verified.Count
+            if ($st.Fail -eq 0 -and $st.Warn -eq 0 -and $plain -gt 0) { [void]$lines.Add(@('ok', (_t 'RowOk' $plain), '')) }
+            if ($st.Verified.Count -gt 0) {
+                $sentence = ''
+                if ($st.Verified.Count -eq 1) {
+                    $v = $st.Verified[0]
+                    $vn = $v.PSObject.Properties.Name
+                    $sentence = if ($vn -contains 'Detail' -and "$($v.Detail)".Trim()) { "$($v.Detail)" } elseif ($vn -contains 'Note' -and "$($v.Note)".Trim()) { "$($v.Note)" } else { '' }
                 }
-                else { $vtxt = _t 'RowOk' $st.Ok }
+                [void]$lines.Add(@('ok', (_t 'RowVerified' $st.Verified.Count), $sentence))
             }
-            else { $vcls = 'ok'; $vtxt = _t 'RowInfo' $st.Count }
-            [void]$cardsHtml.Append("<div class=`"rowline`"><span>$(_enc $lbl)</span><span class=`"v $vcls`">$(_enc $vtxt)</span></div>")
-            if ($sentence) { [void]$cardsHtml.Append("<div class=`"vsent`">$(_enc (_short $sentence))</div>") }
+            if ($lines.Count -eq 0) { [void]$lines.Add(@('ok', (_t 'RowInfo' $st.Count), '')) }
+            foreach ($line in $lines) {
+                [void]$cardsHtml.Append("<div class=`"rowline`"><span>$(_enc $lbl)</span><span class=`"v $($line[0])`">$(_enc $line[1])</span></div>")
+                if ($line[2]) { [void]$cardsHtml.Append("<div class=`"vsent`">$(_enc (_short $line[2]))</div>") }
+            }
         }
         [void]$cardsHtml.Append("</div><div class=`"foot`"><a href=`"#$anchor`">$(_enc (_t 'ViewDetail')) &rarr;</a></div></div>")
     }

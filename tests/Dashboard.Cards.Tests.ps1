@@ -95,6 +95,36 @@ Describe 'The cards of the dashboard' {
         (Get-Cards $html)[0].Lines[0].Text | Should -Be '33 OK'
     }
 
+    It 'says what was verified on its own line, after what needs attention, in a section that has both' {
+        $html = Get-Dashboard @{
+            WebApplicationsStatus = @(
+                (New-Row @{ WebApplication = 'Intranet'; Check = 'Verified'; Detail = 'The settings of Intranet are in line.' })
+                (New-Row @{ WebApplication = 'Extranet'; Check = 'Setting'; Detail = 'x' } -IsInfo $false))
+        }
+        $lines = @((Get-Cards $html)[0].Lines)
+        @($lines | ForEach-Object { $_.Text }) | Should -Be @('1 alert', '1 verified')
+        $lines[0].Class | Should -Be 'fail'
+        $lines[1].Sentence | Should -Be 'The settings of Intranet are in line.'
+    }
+
+    It 'says the verified rows apart from the other rows that are fine' {
+        $html = Get-Dashboard @{
+            WebApplicationsStatus = @(
+                (New-Row @{ Check = 'Verified'; Detail = 'a' })
+                (New-Row @{ Check = 'Setting'; Detail = 'b' })
+                (New-Row @{ Check = 'Setting'; Detail = 'c' }))
+        }
+        @((Get-Cards $html)[0].Lines | ForEach-Object { $_.Text }) | Should -Be @('2 OK', '1 verified')
+    }
+
+    It 'leaves a section that holds only information out of the bar of its card' {
+        $html = Get-Dashboard @{
+            SYSDiskUsageStatus  = @(New-Row @{ Server = 'S1'; DriveLetter = 'C' } -IsInfo $false)
+            SYSLastRebootStatus = @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'S1'; LastReboot = '2026-12-01' })
+        }
+        $html | Should -Match 'class="bar"><i style="width:0%;background:#2fae66"></i><i style="width:0%;background:#e8923a"></i><i style="width:100%;background:#e24a4a"></i>'
+    }
+
     It 'cuts a long sentence' {
         $long = ('word ' * 60).Trim()
         $html = Get-Dashboard @{ KerberosSpnStatus = @(New-Row @{ Check = 'Verified'; Detail = $long }) }
