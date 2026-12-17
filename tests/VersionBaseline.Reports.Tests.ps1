@@ -64,22 +64,30 @@ Describe 'The Versions & support card of the dashboard' {
         }
     }
 
-    It 'has one line for each product, with its own state, in the card of the area (<Language>)' -ForEach @(
-        @{ Language = 'en-US'; Card = 'Versions &amp; support'; Lines = @('Versions - Windows Server', 'Versions - SharePoint Server', 'Versions - .NET Framework', 'Versions - Workflow Manager') }
-        @{ Language = 'fr-FR'; Card = 'Versions et support'; Lines = @('Versions - Windows Server', 'Versions - SharePoint Server', 'Versions - .NET Framework', 'Versions - Workflow Manager') }
+    It 'has one line for each product, with its own state, in the card of the area, and the end of support or the CVE of a product in the Security card (<Language>)' -ForEach @(
+        @{ Language = 'en-US'; Card = 'Versions'; Security = 'Security'; Verified = '1 verified' }
+        @{ Language = 'fr-FR'; Card = 'Versions'; Security = 'S&#233;curit&#233;'; Verified = '1 v&#233;rifi&#233;(s)' }
     ) {
         $html = Get-DashboardHtml -Report (New-CardReport) -Language $Language
         $cards = Get-Cards -Html $html
         $versions = @($cards | Where-Object { $_ -match "<h4>$([regex]::Escape($Card))</h4>" })
         $versions.Count | Should -Be 1
-        foreach ($line in $Lines) { $versions[0] | Should -Match ([regex]::Escape($line)) }
+        foreach ($line in 'Versions - Windows Server', 'Versions - SharePoint Server', 'Versions - .NET Framework', 'Versions - Workflow Manager') { $versions[0] | Should -Match ([regex]::Escape($line)) }
         # A line is a row of the card: its title, then its count
         $lines = @([regex]::Matches($versions[0], '<div class="rowline"><span>([^<]+)</span><span class="v (ok|warn|fail)">([^<]+)</span></div>') | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
         $lines.Count | Should -Be 4
-        $lines | Should -Contain 'Versions - Windows Server|ok|1 OK'
-        $lines | Should -Contain 'Versions - SharePoint Server|ok|1 OK'
+        $lines | Should -Contain "Versions - Windows Server|ok|$Verified"
+        $lines | Should -Contain "Versions - SharePoint Server|ok|$Verified"
+        $lines | Should -Contain "Versions - .NET Framework|ok|$Verified"
         @($lines | Where-Object { $_ -like 'Versions - Workflow Manager|warn|1 *' }).Count | Should -Be 1
-        @($lines | Where-Object { $_ -like 'Versions - .NET Framework|fail|1 *' }).Count | Should -Be 1
+        # The verified sentence of a product is under its line
+        $versions[0] | Should -Match '<div class="vsent">Windows Server 2022 is supported until 2031-10-14</div>'
+        # The .NET Framework row that does not carry the fix is a failure of the Security card, not of the Versions card
+        $security = @($cards | Where-Object { $_ -match "<h4>$([regex]::Escape($Security))</h4>" })
+        $security.Count | Should -Be 1
+        $securityLines = @([regex]::Matches($security[0], '<div class="rowline"><span>([^<]+)</span><span class="v (ok|warn|fail)">([^<]+)</span></div>') | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
+        $securityLines.Count | Should -Be 1
+        @($securityLines | Where-Object { $_ -like 'Versions - .NET Framework|fail|1 *' }).Count | Should -Be 1
     }
 
     It 'gives each product its own table, in the detail of the page, with the rows of that product only' {
@@ -94,11 +102,11 @@ Describe 'The Versions & support card of the dashboard' {
         $detail | Should -Not -Match 'Windows Server 2022 is supported'
     }
 
-    It 'does not hold the .NET Framework in the System card any more' {
+    It 'does not hold the .NET Framework in the Servers card' {
         $html = Get-DashboardHtml -Report (New-CardReport)
-        $system = @(Get-Cards -Html $html | Where-Object { $_ -match '<h4>System</h4>' })
-        $system.Count | Should -Be 1
-        $system[0] | Should -Not -Match '\.NET'
+        $servers = @(Get-Cards -Html $html | Where-Object { $_ -match '<h4>Servers</h4>' })
+        $servers.Count | Should -Be 1
+        $servers[0] | Should -Not -Match '\.NET'
     }
 
     It 'puts a row that is about no product in the section of the baseline, and the row of an application of the baseline file in the section of the applications: no row is lost' {
@@ -121,10 +129,83 @@ Describe 'The Versions & support card of the dashboard' {
         $report | Add-Member -MemberType NoteProperty -Name SPAPIHttpStatus -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'https://sp'; HTTPCode = 200; Status = 'OK'; IsInfo = $true })
         $report | Add-Member -MemberType NoteProperty -Name SYSDOTNETVersion -Value @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; NetVersion = '4.8.04161'; NetRequiredVersion = $true })
         $cards = Get-Cards -Html (Get-DashboardHtml -Report $report)
-        $versions = @($cards | Where-Object { $_ -match '<h4>Versions &amp; support</h4>' })
+        $versions = @($cards | Where-Object { $_ -match '<h4>Versions</h4>' })
         $versions.Count | Should -Be 1
         $versions[0] | Should -Match '\.NET Framework installed'
         $versions[0] | Should -Not -Match 'Windows Server'
+    }
+}
+
+Describe 'The Security and Versions areas for the rows of a version section' {
+    BeforeAll {
+        function script:Get-AreaCard {
+            param([string]$Html, [string]$Area)
+            @($Html -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] } | Where-Object { $_ -match "<h4>$([regex]::Escape($Area))</h4>" })
+        }
+        function script:New-CheckRow {
+            param([string]$Check, [string]$Server = 'APP1')
+            $failing = $Check -in 'LifecycleEnded', 'AdvisoryNotFixed', 'BuildOutOfSupport'
+            New-VbRow -Server $Server -Product 'SharePoint Server' -Check $Check -Target "T-$Check" -IsInfo (-not $failing) -Detail "detail of $Check" -Recommendation 'Update'
+        }
+    }
+
+    It 'puts a <Check> row in the Security card and in the Security group of the email, and not in Versions' -ForEach @(
+        @{ Check = 'LifecycleEnded' }, @{ Check = 'AdvisoryNotFixed' }, @{ Check = 'BuildOutOfSupport' }
+    ) {
+        $report = New-ReportWith -Rows @((New-CheckRow -Check $Check))
+        $html = Get-DashboardHtml -Report $report
+        @(Get-AreaCard -Html $html -Area 'Security').Count | Should -Be 1
+        @(Get-AreaCard -Html $html -Area 'Security')[0] | Should -Match 'Versions - SharePoint Server</span><span class="v fail">1 alert'
+        @(Get-AreaCard -Html $html -Area 'Versions').Count | Should -Be 0
+        $mail = ConvertTo-SPSWeatherEmailBody -InputObject $report -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $mail | Should -Match '&#128274; Security &nbsp;&middot;&nbsp; 1 item'
+        $mail | Should -Match "<b>APP1 / SharePoint Server / $Check</b>"
+        $mail | Should -Not -Match '&#128230; Versions'
+    }
+
+    It 'puts a BuildSupportEnding warning in the Security card too' {
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-CheckRow -Check 'BuildSupportEnding')))
+        @(Get-AreaCard -Html $html -Area 'Security').Count | Should -Be 1
+        @(Get-AreaCard -Html $html -Area 'Versions').Count | Should -Be 0
+    }
+
+    It 'keeps a <Check> row in the Versions card and in the Versions group of the email, and not in Security' -ForEach @(
+        @{ Check = 'BelowMinimum' }, @{ Check = 'NotChecked' }
+    ) {
+        $report = New-ReportWith -Rows @((New-CheckRow -Check $Check))
+        $html = Get-DashboardHtml -Report $report
+        @(Get-AreaCard -Html $html -Area 'Versions').Count | Should -Be 1
+        @(Get-AreaCard -Html $html -Area 'Security').Count | Should -Be 0
+        $mail = ConvertTo-SPSWeatherEmailBody -InputObject $report -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $mail | Should -Match '&#128230; Versions &nbsp;&middot;&nbsp; 1 item'
+        $mail | Should -Not -Match '&#128274; Security'
+    }
+
+    It 'keeps a Verified row in the Versions card, with no Security card and nothing in the email' {
+        $report = New-ReportWith -Rows @((New-VerifiedRow))
+        $html = Get-DashboardHtml -Report $report
+        $versions = @(Get-AreaCard -Html $html -Area 'Versions')
+        $versions.Count | Should -Be 1
+        $versions[0] | Should -Match 'Versions - Windows Server</span><span class="v ok">1 verified'
+        @(Get-AreaCard -Html $html -Area 'Security').Count | Should -Be 0
+        $mail = ConvertTo-SPSWeatherEmailBody -InputObject $report -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $mail | Should -Not -Match '&#128274; Security'
+        $mail | Should -Not -Match '&#128230; Versions'
+    }
+
+    It 'splits one section between the two cards by the check of the row, with the section and its table in the detail once' {
+        $rows = @((New-CheckRow -Check 'AdvisoryNotFixed'), (New-CheckRow -Check 'BelowMinimum' -Server 'APP2'))
+        $report = New-ReportWith -Rows $rows
+        $html = Get-DashboardHtml -Report $report
+        @(Get-AreaCard -Html $html -Area 'Security')[0] | Should -Match 'Versions - SharePoint Server</span><span class="v fail">1 alert'
+        @(Get-AreaCard -Html $html -Area 'Versions')[0] | Should -Match 'Versions - SharePoint Server</span><span class="v warn">1 warn'
+        @([regex]::Matches($html, 'id="d-VersionSharePointServerStatus"')).Count | Should -Be 1
+        $mail = ConvertTo-SPSWeatherEmailBody -InputObject $report -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
+        $mail | Should -Match '&#128274; Security &nbsp;&middot;&nbsp; 1 item'
+        $mail | Should -Match '&#128230; Versions &nbsp;&middot;&nbsp; 1 item'
+        # The section is one unit, with its worst status
+        (ConvertTo-SPSWeatherReport -Section ([ordered]@{ VersionSharePointServerStatus = $rows })).Summary.Fail | Should -Be 1
+        (ConvertTo-SPSWeatherReport -Section ([ordered]@{ VersionSharePointServerStatus = $rows })).Summary.Warn | Should -Be 0
     }
 }
 
@@ -139,28 +220,45 @@ Describe 'A version baseline row in the severity model' {
         }
     }
 
-    It 'counts in the summary of the report like any other check, a Verified row as healthy, and a farm with no row is the report of before' {
+    It 'counts in the summary of the report like any other check, one unit for each section with its worst status, a Verified row as healthy, and a farm with no row is the report of before' {
         $sections = [ordered]@{
-            SPAPIHttpStatus       = @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'u'; Status = 'OK'; IsInfo = $true })
-            VersionBaselineStatus = @((New-VbRow), (New-WarnRow), (New-VerifiedRow))
+            SPAPIHttpStatus               = @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'u'; Status = 'OK'; IsInfo = $true })
+            VersionDotNetFrameworkStatus  = @((New-VbRow))
+            VersionSharePointServerStatus = @((New-WarnRow))
+            VersionWindowsServerStatus    = @((New-VerifiedRow))
         }
         $with = ConvertTo-SPSWeatherReport -Section $sections
         $with.Summary.Fail | Should -Be 1
         $with.Summary.Warn | Should -Be 1
         $with.Summary.Ok | Should -Be 2
+        $with.Summary.RowFail | Should -Be 1
+        $with.Summary.RowWarn | Should -Be 1
+        $with.Summary.RowOk | Should -Be 2
         $with.IsAlert | Should -BeTrue
-        $sections.VersionBaselineStatus = @((New-VerifiedRow))
-        $verified = ConvertTo-SPSWeatherReport -Section $sections
+        $verified = ConvertTo-SPSWeatherReport -Section ([ordered]@{ SPAPIHttpStatus = $sections.SPAPIHttpStatus; VersionBaselineStatus = @((New-VerifiedRow)) })
         $verified.Summary.Fail | Should -Be 0
         $verified.Summary.Warn | Should -Be 0
         $verified.Summary.Ok | Should -Be 2
         $verified.IsAlert | Should -BeFalse
-        $sections.VersionBaselineStatus = @()
-        $none = ConvertTo-SPSWeatherReport -Section $sections
+        $none = ConvertTo-SPSWeatherReport -Section ([ordered]@{ SPAPIHttpStatus = $sections.SPAPIHttpStatus; VersionBaselineStatus = @() })
         $none.Summary.Fail | Should -Be 0
         $none.Summary.Warn | Should -Be 0
         $none.Summary.Ok | Should -Be 1
         $none.IsAlert | Should -BeFalse
+    }
+
+    It 'counts the rows of one section as one unit with the worst status, and keeps the count of the rows' {
+        $sections = [ordered]@{
+            SPAPIHttpStatus              = @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'u'; Status = 'OK'; IsInfo = $true })
+            VersionDotNetFrameworkStatus = @((New-VbRow), (New-VbRow -Server 'APP2'), (New-VerifiedRow))
+        }
+        $result = ConvertTo-SPSWeatherReport -Section $sections
+        $result.Summary.Fail | Should -Be 1
+        $result.Summary.Warn | Should -Be 0
+        $result.Summary.Ok | Should -Be 1
+        $result.Summary.RowFail | Should -Be 2
+        $result.Summary.RowOk | Should -Be 2
+        $result.IsAlert | Should -BeTrue
     }
 }
 
@@ -170,7 +268,9 @@ Describe 'Dashboard with version baseline rows' {
         $html | Should -Match 'Versions - \.NET Framework'
         $html | Should -Match 'Versions - SharePoint Server'
         $html | Should -Match 'Versions - Windows Server'
-        $html | Should -Match '<h4>Versions &amp; support</h4>'
+        $html | Should -Match '<h4>Versions</h4>'
+        $html | Should -Match '<h4>Security</h4>'
+        $html | Should -Not -Match 'Versions &amp; support'
         $html | Should -Match 'APP1'
         $html | Should -Match 'AdvisoryNotFixed'
         $html | Should -Match 'CVE-2026-142748'
@@ -196,9 +296,10 @@ Describe 'Dashboard with version baseline rows' {
     }
 
     It 'speaks French when asked, and keeps the values untouched' {
-        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VbRow))) -Language 'fr-FR'
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VbRow), (New-VerifiedRow))) -Language 'fr-FR'
         $html | Should -Match 'Versions - \.NET Framework'
-        $html | Should -Match '<h4>Versions et support</h4>'
+        $html | Should -Match '<h4>Versions</h4>'
+        $html | Should -Match '<h4>S&#233;curit&#233;</h4>'
         $html | Should -Match 'AdvisoryNotFixed'
         $html | Should -Match 'CVE-2026-142748'
         $html | Should -Not -Match 'Versions &amp; support'
@@ -208,7 +309,8 @@ Describe 'Dashboard with version baseline rows' {
         $quiet = Get-DashboardHtml -Report (New-ReportWith -Rows @())
         $absent = Get-DashboardHtml -Report (New-ReportWith -Rows $null)
         $quiet | Should -Not -Match 'Versions - Windows Server'
-        $quiet | Should -Not -Match '<h4>Versions &amp; support</h4>'
+        $quiet | Should -Not -Match '<h4>Versions</h4>'
+        $quiet | Should -Not -Match '<h4>Security</h4>'
         $quiet.Length | Should -Be $absent.Length
     }
 
@@ -222,19 +324,20 @@ Describe 'Dashboard with version baseline rows' {
 }
 
 Describe 'Short alert email with version baseline rows' {
-    It 'lists the row among the alerts, under its own area, with the server, the product, the check and what it reports' {
+    It 'lists the row among the alerts, under its own area (Security for a CVE), with the server, the product, the check and what it reports' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-VbRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '&#128274; Security &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Not -Match '&#128230; Versions'
         $html | Should -Match '<b>APP1 / \.NET Framework / AdvisoryNotFixed</b>'
         $html | Should -Match 'is under 4\.8\.4813\.0'
     }
 
     It 'counts the failure and the warning of the area, and names the area in French' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-VbRow), (New-WarnRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 2 items'
+        $html | Should -Match '&#128274; Security &nbsp;&middot;&nbsp; 2 items'
         $html | Should -Match '<b>APP2 / SharePoint Server / BuildSupportEnding</b>'
         $fr = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-VbRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD' -Language 'fr-FR'
-        $fr | Should -Match '&#128230; Versions et support'
+        $fr | Should -Match '&#128274; S&#233;curit&#233;'
     }
 
     It 'names only the product and the check for a row of the baseline, which has no server' {
@@ -247,7 +350,8 @@ Describe 'Short alert email with version baseline rows' {
     It 'lists the row of a farm whose servers could not be listed as one warning of the area, with no server in its name, and counts it as a warning' {
         $row = New-VbRow -Server '' -Product 'Versions' -Check 'NotChecked' -Target '' -IsInfo $true -Detail 'The list of the servers of the farm could not be read: the versions of the servers were not checked.' -Recommendation 'This is not a finding about the servers. Check that the account of the run can read the servers of the farm (Get-SPServer); the check is done again at the next run.'
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @($row)) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '&#128230; Versions &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Not -Match '&#128274; Security'
         $html | Should -Match '<b>Versions / NotChecked</b>'
         $html | Should -Match 'The list of the servers of the farm could not be read'
         $report = ConvertTo-SPSWeatherReport -Section ([ordered]@{ VersionBaselineStatus = @($row) })
@@ -258,9 +362,11 @@ Describe 'Short alert email with version baseline rows' {
 
     It 'says nothing about it when there is no row, and nothing for a Verified row that has no recommendation' {
         $none = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @()) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $none | Should -Not -Match 'Versions &amp; support'
+        $none | Should -Not -Match '&#128230; Versions'
+        $none | Should -Not -Match '&#128274; Security'
         $info = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-VerifiedRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $info | Should -Not -Match 'Versions &amp; support'
+        $info | Should -Not -Match '&#128230; Versions'
+        $info | Should -Not -Match '&#128274; Security'
         $info | Should -Not -Match 'baseline of 2026-12-09'
     }
 
@@ -286,19 +392,19 @@ Describe 'Consolidated email with version baseline rows' {
     It 'lists the area of the farm with its failures and warnings' {
         $mail = ConvertTo-SPSWeatherConsolidatedEmail -FarmResult @((New-Entry -Rows @((New-VbRow), (New-WarnRow), (New-VerifiedRow)))) -Application 'zebes' -Environment 'PROD' -Version '3.9.0' -ExecutedBy 'DOM\jc' -Duration '00:11:42' -Language 'en-US'
         $text = Get-Text -Mail $mail
-        $text | Should -Match 'Versions & support 1 failure, 1 warning'
+        $text | Should -Match 'Security 1 failure, 1 warning'
         $text | Should -Match 'CONTENT srvcontent ALERT'
     }
 
     It 'lists it under its name in French' {
         $mail = ConvertTo-SPSWeatherConsolidatedEmail -FarmResult @((New-Entry -Rows @((New-VbRow)))) -Application 'zebes' -Environment 'PROD' -Version '3.9.0' -ExecutedBy 'DOM\jc' -Duration '00:11:42' -Language 'fr-FR'
-        (Get-Text -Mail $mail) | Should -Match 'Versions et support'
+        (Get-Text -Mail $mail) | Should -Match 'Sécurité'
     }
 
     It 'says all clear for a farm whose only row is a Verified one, and lists no area' {
         $mail = ConvertTo-SPSWeatherConsolidatedEmail -FarmResult @((New-Entry -Rows @((New-VerifiedRow)))) -Application 'zebes' -Environment 'PROD' -Version '3.9.0' -ExecutedBy 'DOM\jc' -Duration '00:11:42' -Language 'en-US'
         $text = Get-Text -Mail $mail
-        $text | Should -Not -Match 'Versions & support'
+        $text | Should -Not -Match 'Versions|Security'
         $text | Should -Match 'CONTENT srvcontent HEALTHY'
     }
 }
@@ -377,6 +483,9 @@ Describe 'Cockpit dataset with version baseline rows' {
         ($items | Where-Object { $_.name -eq 'APP2 / BuildSupportEnding / 16.0.19127.20100' }).severity | Should -Be 'warn'
         ($items | Where-Object { $_.name -like '*Verified*' }) | Should -BeNullOrEmpty
         ($items | Where-Object { $_.severity -eq 'warn' }).cause | Should -Match 'is supported until'
+        # The area of an item is the one of its row: the end of support and the CVE are about security
+        ($items | Where-Object { $_.severity -eq 'fail' }).area | Should -Be 'Security'
+        ($items | Where-Object { $_.severity -eq 'warn' }).area | Should -Be 'Security'
     }
 
     It 'lists nothing when the farm has no row, or only a Verified one' {
@@ -453,17 +562,17 @@ Describe 'The run journal with the version baseline settings' {
 }
 
 Describe 'Texts of the version baseline check' {
-    It 'exist in both languages, and the French section and area are not the English ones' {
+    It 'exist in both languages, and the French section and the Security area are not the English ones' {
         InModuleScope SPSWeather.Common {
             $en = Get-SPSWeatherResource -Language 'en-US'
             $fr = Get-SPSWeatherResource -Language 'fr-FR'
-            foreach ($key in 'Area_Versions', 'Section_VersionWindowsServerStatus', 'Section_VersionSharePointServerStatus', 'Section_VersionDotNetFrameworkStatus', 'Section_VersionWorkflowManagerStatus', 'Section_VersionSqlServerStatus', 'Section_VersionBaselineStatus') {
+            foreach ($key in 'Area_Versions', 'Area_Security', 'Section_VersionWindowsServerStatus', 'Section_VersionSharePointServerStatus', 'Section_VersionDotNetFrameworkStatus', 'Section_VersionWorkflowManagerStatus', 'Section_VersionSqlServerStatus', 'Section_VersionBaselineStatus') {
                 $en[$key] | Should -Not -BeNullOrEmpty
                 $fr[$key] | Should -Not -BeNullOrEmpty
             }
             # The product names are the same in both languages; what is said about the baseline is not
             $fr['Section_VersionBaselineStatus'] | Should -Not -Be $en['Section_VersionBaselineStatus']
-            $fr['Area_Versions'] | Should -Not -Be $en['Area_Versions']
+            $fr['Area_Security'] | Should -Not -Be $en['Area_Security']
         }
     }
 
@@ -482,16 +591,23 @@ Describe 'SQL Server rows in what a run produces' {
         }
     }
 
-    It 'has a line of its own in the card of the Versions area and a table of its own in the detail, in both languages (<Language>)' -ForEach @(
-        @{ Language = 'en-US'; Card = 'Versions &amp; support' }
-        @{ Language = 'fr-FR'; Card = 'Versions et support' }
+    It 'has a line of its own in the Security card for the update that it lacks, one in the Versions card for what is verified, and a table of its own in the detail, in both languages (<Language>)' -ForEach @(
+        @{ Language = 'en-US'; Security = 'Security'; Card = 'Versions'; Verified = '1 verified' }
+        @{ Language = 'fr-FR'; Security = 'S&#233;curit&#233;'; Card = 'Versions'; Verified = '1 v&#233;rifi&#233;(s)' }
     ) {
         $rows = @((New-SqlRow), (New-SqlRow -Server 'SQL2' -Check 'Verified' -Target '' -Detail 'SQL Server 2022 is supported until 2033-01-11' -Recommendation ''), (New-VerifiedRow))
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows $rows) -Language $Language
-        $card = @($html -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] } | Where-Object { $_ -match "<h4>$([regex]::Escape($Card))</h4>" })
+        $pattern = '<div class="rowline"><span>([^<]+)</span><span class="v (ok|warn|fail)">([^<]+)</span></div>'
+        $cards = @($html -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] })
+        $security = @($cards | Where-Object { $_ -match "<h4>$([regex]::Escape($Security))</h4>" })
+        $security.Count | Should -Be 1
+        $securityLines = @([regex]::Matches($security[0], $pattern) | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
+        @($securityLines | Where-Object { $_ -like 'Versions - SQL Server|warn|*' }).Count | Should -Be 1
+        $card = @($cards | Where-Object { $_ -match "<h4>$([regex]::Escape($Card))</h4>" })
         $card.Count | Should -Be 1
-        $lines = @([regex]::Matches($card[0], '<div class="rowline"><span>([^<]+)</span><span class="v (ok|warn|fail)">([^<]+)</span></div>') | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
-        @($lines | Where-Object { $_ -like 'Versions - SQL Server|warn|*' }).Count | Should -Be 1
+        $lines = @([regex]::Matches($card[0], $pattern) | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
+        $lines | Should -Contain "Versions - SQL Server|ok|$Verified"
+        $card[0] | Should -Match '<div class="vsent">SQL Server 2022 is supported until 2033-01-11</div>'
         $html | Should -Match 'id="d-VersionSqlServerStatus"'
         $detail = [regex]::Match($html, '(?s)id="d-VersionSqlServerStatus".*?</details>').Value
         $detail | Should -Match 'SQL2022-2026-12'
@@ -499,9 +615,9 @@ Describe 'SQL Server rows in what a run produces' {
         $detail | Should -Not -Match 'Windows Server 2022 is supported'
     }
 
-    It 'is listed in the short alert email under the Versions area, with the server, the product and the check' {
+    It 'is listed in the short alert email under the Security area, with the server, the product and the check' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-SqlRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '&#128274; Security &nbsp;&middot;&nbsp; 1 item'
         $html | Should -Match '<b>SQL1 / SQL Server / AdvisoryNotFixed</b>'
         $html | Should -Match 'is on the GDR track'
     }
@@ -556,8 +672,8 @@ Describe 'Application rows in what a run produces' {
     }
 
     It 'has a line of its own in the card of the Versions area and one table in the detail for every application, in both languages (<Language>)' -ForEach @(
-        @{ Language = 'en-US'; Card = 'Versions &amp; support'; Title = 'Versions - Applications' }
-        @{ Language = 'fr-FR'; Card = 'Versions et support'; Title = 'Versions - Applications' }
+        @{ Language = 'en-US'; Card = 'Versions'; Title = 'Versions - Applications' }
+        @{ Language = 'fr-FR'; Card = 'Versions'; Title = 'Versions - Applications' }
     ) {
         $rows = @((New-AppRow), (New-AppRow -Server 'WFE2' -Product 'SQL Server Management Studio' -Check 'Verified' -Target '' -Detail 'version 20.2.30.0 has the fix for CVE-2026-1' -Recommendation ''), (New-VerifiedRow))
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows $rows) -Language $Language
@@ -580,7 +696,7 @@ Describe 'Application rows in what a run produces' {
 
     It 'is listed in the short alert email under the Versions area, with the server, the product and the check' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-AppRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match '&#128230; Versions &amp; support &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '&#128230; Versions &nbsp;&middot;&nbsp; 1 item'
         $html | Should -Match '<b>WFE1 / Notepad\+\+ / BelowMinimum</b>'
         $html | Should -Match 'under the minimum 8\.6\.0'
     }
@@ -621,11 +737,12 @@ Describe 'Application rows in what a run produces' {
         foreach ($item in $items) { $item.severity | Should -Be 'warn' }
     }
 
-    It 'has its title in both languages, which is not its key, and the area of the Versions' {
+    It 'has its title in both languages, which is not its key, and the area of the Versions (or of the Security for a CVE)' {
         $titles = InModuleScope SPSWeather.Common { @{ en = (Get-SPSWeatherResource -Language 'en-US')['Section_VersionApplicationStatus']; fr = (Get-SPSWeatherResource -Language 'fr-FR')['Section_VersionApplicationStatus'] } }
         $titles.en | Should -Be 'Versions - Applications'
         $titles.fr | Should -Be 'Versions - Applications'
-        $map = InModuleScope SPSWeather.Common { (Get-SPSWeatherEmailAreaMap).Map['VersionApplicationStatus'] }
-        $map[1] | Should -Be 'Versions'
+        $map = InModuleScope SPSWeather.Common { @{ Below = (Get-SPSWeatherRowArea -Section 'VersionApplicationStatus' -Row ([PSCustomObject]@{ Check = 'BelowMinimum' })); Advisory = (Get-SPSWeatherRowArea -Section 'VersionApplicationStatus' -Row ([PSCustomObject]@{ Check = 'AdvisoryNotFixed' })) } }
+        $map.Below | Should -Be 'Versions'
+        $map.Advisory | Should -Be 'Security'
     }
 }

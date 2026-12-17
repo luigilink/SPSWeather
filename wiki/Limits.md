@@ -57,8 +57,9 @@ says nothing about the external BLOBs rather than saying that there are none.
 
 ## What a row looks like
 
-Each object at or above a threshold is one row of the section **Supported limits** of the area **Capacity & limits** (*Capacité et
-limites* in French):
+Each object at or above a threshold is one row of the section **Supported limits**. A limit is shown in the card of the object it judges (the pools of a
+web server in **IIS**, the databases in **Databases**, the managed paths and the web applications in **Web applications**, the topology in **Search**, the
+distributed cache in **Farm health**); the table of detail is one:
 
 | Column | Meaning |
 |---|---|
@@ -157,4 +158,4 @@ turned off appear among the excluded names (`Limits.ManagedPaths`).
 
 - [Health Checks](Health-Checks) — all the checks, and how an ALERT is raised
 - [Configuration](Configuration) — the `config.psd1` reference
-- [Dashboard](Dashboard) — the area **Capacity & limits**
+- [Dashboard](Dashboard) — the card of each limit

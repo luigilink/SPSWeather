@@ -45,8 +45,11 @@ Describe 'A Kerberos SPN row in the severity model' {
         }
         $with = ConvertTo-SPSWeatherReport -Section $sections
         $with.Summary.Fail | Should -Be 1
-        $with.Summary.Warn | Should -Be 1
+        $with.Summary.Warn | Should -Be 0
         $with.Summary.Ok | Should -Be 1
+        $with.Summary.RowFail | Should -Be 1
+        $with.Summary.RowWarn | Should -Be 1
+        $with.Summary.RowOk | Should -Be 1
         $with.IsAlert | Should -BeTrue
         $sections.KerberosSpnStatus = @()
         $none = ConvertTo-SPSWeatherReport -Section $sections

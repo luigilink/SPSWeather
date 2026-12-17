@@ -247,33 +247,36 @@ Describe 'Get-SPSVersionBaselineSection: the .NET table of before, kept for the 
 Describe 'Every place that knows a section of the version baseline knows each section of the registry' {
     BeforeAll {
         $script:sectionNames = @(Get-Products | ForEach-Object -Process { $_.Section })
-        $script:reportSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Public/Export-SPSWeatherReport.ps1') -Raw -Encoding UTF8
         $script:emailSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Public/ConvertTo-SPSWeatherEmailBody.ps1') -Raw -Encoding UTF8
-        $script:areaSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherEmailAreaMap.ps1') -Raw -Encoding UTF8
+        # The one table that gives the area of each section: the cards of the dashboard, the groups of the emails and of the cockpit read it
+        $script:areaSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherAreaId.ps1') -Raw -Encoding UTF8
+        $script:rowAreaSource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherRowArea.ps1') -Raw -Encoding UTF8
         $script:identitySource = Get-Content -LiteralPath (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherItemIdentity.ps1') -Raw -Encoding UTF8
         $script:entrySource = Get-Content -LiteralPath (Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1') -Raw -Encoding UTF8
     }
 
-    It 'has the section in the Versions area of the dashboard (<Section>)' -ForEach @(
+    It 'has the section in the Versions area of the dashboard, the emails and the cockpit, which read the same table (<Section>)' -ForEach @(
         @{ Section = 'VersionWindowsServerStatus' }, @{ Section = 'VersionSharePointServerStatus' }, @{ Section = 'VersionDotNetFrameworkStatus' }
         @{ Section = 'VersionWorkflowManagerStatus' }, @{ Section = 'VersionSqlServerStatus' }, @{ Section = 'VersionBaselineStatus' }
     ) {
         $sectionNames | Should -Contain $Section
-        $area = [regex]::Match($reportSource, "Id = 'Versions'; Icon = '[^']+'; Sections = @\(([^)]*)\)").Groups[1].Value
-        $area | Should -Match "'$Section'"
+        $areaSource | Should -Match "(?m)^\s+$Section\s+= 'Versions'\s*$"
     }
 
     It 'has every section in the same order in the area as in the registry, and then the .NET table of before' {
-        $area = [regex]::Match($reportSource, "Id = 'Versions'; Icon = '[^']+'; Sections = @\(([^)]*)\)").Groups[1].Value
-        $found = @([regex]::Matches($area, "'([A-Za-z]+)'") | ForEach-Object { $_.Groups[1].Value })
+        $found = @([regex]::Matches($areaSource, "(?m)^\s+([A-Za-z]+)\s+= 'Versions'\s*$") | ForEach-Object { $_.Groups[1].Value })
         $found | Should -Be (@($sectionNames) + 'SYSDOTNETVersion')
     }
 
-    It 'maps each section to the Versions area of the short alert email, and gives it a label and a detail (<Section>)' -ForEach @(
+    It 'sends the rows of a section that are about the end of support or a CVE to the Security area, and gives each section a label and a detail in the short alert email (<Section>)' -ForEach @(
         @{ Section = 'VersionWindowsServerStatus' }, @{ Section = 'VersionSharePointServerStatus' }, @{ Section = 'VersionDotNetFrameworkStatus' }
         @{ Section = 'VersionWorkflowManagerStatus' }, @{ Section = 'VersionSqlServerStatus' }, @{ Section = 'VersionBaselineStatus' }
     ) {
-        $areaSource | Should -Match "$Section = @\('&#128230;', 'Versions'\)"
+        $rowAreaSource | Should -Match "-like 'Version\*Status'"
+        foreach ($check in 'LifecycleEnded', 'LifecycleEnding', 'AdvisoryNotFixed', 'BuildOutOfSupport', 'BuildSupportEnding') { $areaSource | Should -Match "'$check'" }
+        $row = InModuleScope SPSWeather.Common -Parameters @{ S = $Section } { param($S) @{ Security = (Get-SPSWeatherRowArea -Section $S -Row ([PSCustomObject]@{ Check = 'AdvisoryNotFixed' })); Versions = (Get-SPSWeatherRowArea -Section $S -Row ([PSCustomObject]@{ Check = 'BelowMinimum' })) } }
+        $row.Security | Should -Be 'Security'
+        $row.Versions | Should -Be 'Versions'
         $emailSource | Should -Match "$Section\s+= @\{ Label = @\('Server', 'Product', 'Check'\); Detail = @\('Detail'\) \}"
     }
 

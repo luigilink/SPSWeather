@@ -1126,7 +1126,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $flatLog | Should -Match ([regex]::Escape($oldTable.Fr))
         }
 
-        It 'shows the old .NET table in the Versions & support card, after the sections of the products and not in the System card' {
+        It 'shows the old .NET table in the Versions card, after the sections of the products and not in the Servers card' {
             $rows = @(New-VersionRow -Product 'Windows Server')
             $report = New-SectionReport -Row $rows -Extra @{
                 SYSDOTNETVersion = @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'APP1'; NetVersion = '4.8.04161'; NetRequiredVersion = $true })
@@ -1136,13 +1136,13 @@ Describe 'Documentation of the sections of the version baseline' {
                 $shown = Get-DashboardText -Report $report -Language $language
                 $cards = @($shown -split '<div class="card">' | Select-Object -Skip 1 | ForEach-Object { $_.Split([string[]]@('<div class="foot">'), [System.StringSplitOptions]::None)[0] })
                 $title = if ($language -eq 'en-US') { $oldTable.En } else { $oldTable.Fr }
-                $area = if ($language -eq 'en-US') { 'Versions & support' } else { 'Versions et support' }
-                $versions = @($cards | Where-Object { $_ -match ('<h4>' + [regex]::Escape($area) + '</h4>') })
+                $versions = @($cards | Where-Object { $_ -match '<h4>Versions</h4>' })
                 $versions.Count | Should -Be 1
                 $versions[0].IndexOf($title) | Should -BeGreaterThan $versions[0].IndexOf($productRows[0].Groups['en'].Value)
-                @($cards | Where-Object { $_ -match '<h4>(System|Système)</h4>' -and $_.Contains($title) }).Count | Should -Be 0
+                @($cards | Where-Object { $_ -match '<h4>(Servers|Serveurs)</h4>' }).Count | Should -Be 1
+                @($cards | Where-Object { $_ -match '<h4>(Servers|Serveurs)</h4>' -and $_.Contains($title) }).Count | Should -Be 0
             }
-            $flat | Should -Match 'it sits in the same \*\*Versions & support\*\* area, after the sections of the products'
+            $flat | Should -Match 'it sits in the same \*\*Versions\*\* card, after the sections of the products'
         }
     }
 
@@ -1327,20 +1327,23 @@ Describe 'Documentation of the sections of the version baseline' {
             $flat | Should -Match 'In the five sections of a product the product is the section, so the identity is the \*\*server, the check and the target\*\*'
         }
 
-        It 'lists in the short alert email the rows of every section under the one area Versions, with the server, the product and the check, and never a Verified row' {
+        It 'lists in the short alert email the rows of every section by area (Security for the end of support and the CVE, Versions for the other checks), with the server, the product and the check, and never a Verified row' {
             $rows = @(
+                (New-VersionRow -Product 'Workflow Manager client' -Check 'BelowMinimum' -Server 'APP3' -Target 'WorkflowManagerClient-KB5002799' -IsInfo $true -Detail 'The Workflow Manager client is under the minimum' -Recommendation 'Install the update')
                 (New-VersionRow -Product '.NET Framework' -Check 'AdvisoryNotFixed' -Server 'APP1' -Target 'CVE-2026-142748' -IsInfo $false -Detail 'System.Web.dll 4.8.4806.0 is under 4.8.4813.0' -Recommendation 'Install the update')
                 (New-VersionRow -Product 'Windows Server' -Check 'LifecycleEnded' -Server 'APP2' -Target 'WindowsServer2016' -IsInfo $false -Detail 'Windows Server 2016 is past the end of its support' -Recommendation 'Move the server')
                 (New-VersionRow -Product 'SharePoint Server' -Check 'Verified' -Server 'APP1, APP2' -Detail 'build 16.0.20326.20278 is supported until 2027-11-09')
             )
             $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-SectionReport -Row $rows) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-            ([regex]::Matches($html, 'Versions &amp; support')).Count | Should -Be 1
-            $html | Should -Match 'Versions &amp; support &nbsp;&middot;&nbsp; 2 items'
+            ([regex]::Matches($html, '&#128274; Security &nbsp;&middot;&nbsp; 2 items')).Count | Should -Be 1
+            ([regex]::Matches($html, '&#128230; Versions &nbsp;&middot;&nbsp; 1 item')).Count | Should -Be 1
             $html | Should -Match '<b>APP1 / \.NET Framework / AdvisoryNotFixed</b>'
             $html | Should -Match '<b>APP2 / Windows Server / LifecycleEnded</b>'
+            $html | Should -Match '<b>APP3 / Workflow Manager client / BelowMinimum</b>'
+            $html.IndexOf('APP1 / .NET Framework') | Should -BeLessThan $html.IndexOf('APP3 / Workflow Manager client')
             $html | Should -Not -Match 'supported until 2027-11-09'
             $html | Should -Not -Match 'Verified'
-            $flat | Should -Match 'lists the rows under \*\*Versions\*\*, one area for all the sections, with the server, the product and the check, and the detail'
+            $flat | Should -Match 'lists the rows under \*\*Versions\*\*, one area for all the sections \(the rows about the end of support and a CVE are under \*\*Security\*\*\), with the server, the product and the check, and the detail'
         }
     }
 
@@ -1378,7 +1381,7 @@ Describe 'Documentation of the sections of the version baseline' {
             $sources = @{
                 'Export-SPSWeatherReport'      = 'Public/Export-SPSWeatherReport.ps1'
                 'ConvertTo-SPSWeatherEmailBody' = 'Public/ConvertTo-SPSWeatherEmailBody.ps1'
-                'Get-SPSWeatherEmailAreaMap'   = 'Private/Get-SPSWeatherEmailAreaMap.ps1'
+                'Get-SPSWeatherAreaId'         = 'Private/Get-SPSWeatherAreaId.ps1'
                 'Get-SPSWeatherItemIdentity'   = 'Private/Get-SPSWeatherItemIdentity.ps1'
                 'Get-SPSVersionBaselineFact'   = 'Private/Get-SPSVersionBaselineFact.ps1'
                 'Get-SPSVersionBaselineRow'    = 'Private/Get-SPSVersionBaselineRow.ps1'
@@ -1389,7 +1392,11 @@ Describe 'Documentation of the sections of the version baseline' {
             }
             $addingFlat | Should -Match 'Get-SPSVersionBaselineStatus'
             $addingFlat | Should -Match '`Section_<key>` in the `en-US` and `fr-FR` strings, which start with `Versions - `'
-            foreach ($name in 'Export-SPSWeatherReport', 'ConvertTo-SPSWeatherEmailBody', 'Get-SPSWeatherEmailAreaMap', 'Get-SPSWeatherItemIdentity') {
+            # The dashboard, the emails and the cockpit take the area of a section from the one definition: its table has each section, and the row rule splits them by check
+            $addingFlat | Should -Match 'in the \*\*Versions\*\* area, or \*\*Security\*\* for the end of support and the CVE'
+            $rowArea = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath 'Private/Get-SPSWeatherRowArea.ps1') -Raw -Encoding UTF8
+            $rowArea | Should -Match "-like 'Version\*Status'"
+            foreach ($name in 'ConvertTo-SPSWeatherEmailBody', 'Get-SPSWeatherAreaId', 'Get-SPSWeatherItemIdentity') {
                 $source = Get-Content -Path (Join-Path -Path $moduleRoot -ChildPath $sources[$name]) -Raw -Encoding UTF8
                 foreach ($product in $products) { $source | Should -Match ([regex]::Escape($product.Section)) -Because "$name and $($product.Section)" }
             }
@@ -1446,7 +1453,7 @@ Describe 'Documentation of the sections of the version baseline' {
 
         It 'says in the table of the health checks that each product has its own section, and the .NET version row follows the baseline' {
             $row = [regex]::Match($healthChecks, '(?m)^\| Version baseline \|.*$').Value
-            $row | Should -Match 'each product has its own section in the \*Versions & support\* area'
+            $row | Should -Match 'each product has its own section in the \*Versions\* card'
             $row | Should -Match '\(Version-Baseline\)'
             $dotNet = [regex]::Match($healthChecks, '(?m)^\| \.NET version \|.*$').Value
             $dotNet | Should -Not -BeNullOrEmpty

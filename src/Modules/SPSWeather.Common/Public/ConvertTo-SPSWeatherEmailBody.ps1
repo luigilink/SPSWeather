@@ -129,9 +129,11 @@
         return (_t 'FreePercent' ([double]$p).ToString('0.##', $ci))
     }
 
-    # section -> (icon, area id) and the order of the areas: shared with the consolidated email
-    $areaMap = Get-SPSWeatherEmailAreaMap
-    $areaOf = $areaMap.Map
+    # The areas of the report (the same nine as the dashboard and the cockpit) and the counts: one unit for each kind of check, with its
+    # worst status (Get-SPSWeatherAreaModel). What needs attention stays listed by row.
+    $model = Get-SPSWeatherAreaModel -Report $InputObject
+    $areaIcon = @{}
+    foreach ($modelArea in $model.Areas) { $areaIcon[$modelArea.Id] = $modelArea.Icon }
     # section -> (label fields, detail fields) to compose a one-line alert
     $lineOf = @{
         SPUpgradeStatus         = @{ Label = @('server', 'Server'); Detail = @('UpgradeStatus', 'SPBuildVersion') }
@@ -171,25 +173,19 @@
         SQLMaxDopStatus         = @{ Label = @('SqlServer', 'Check'); Detail = @('Detail') }
         SPSLimitStatus          = @{ Label = @('Limit', 'Object'); Detail = @('Recommendation') }
     }
-    $areaOrder = $areaMap.Order
+    $areaOrder = @($model.Areas | ForEach-Object { $_.Id })
 
     # Collect alerts (non-ok rows), grouped by area.
     $groups = [ordered]@{}
-    $totalFail = 0; $totalWarn = 0; $totalOk = 0
+    $totalFail = $model.Fail; $totalWarn = $model.Warn; $totalOk = $model.Ok
     foreach ($prop in $InputObject.PSObject.Properties) {
         $sk = $prop.Name
         foreach ($row in @($prop.Value | Where-Object { $null -ne $_ })) {
             $sev = _sev $row
-            if ($sev -eq 'ok') {
-                # Count only real checks toward OK (exclude pure info-only rows), matching the
-                # dashboard donut and the report Summary.
-                $n = $row.PSObject.Properties.Name
-                if (($n -contains 'IsInfo') -or ($n -contains 'severity')) { $totalOk++ }
-                continue
-            }
-            if ($sev -eq 'fail') { $totalFail++ } else { $totalWarn++ }
-            if (-not $areaOf.ContainsKey($sk)) { continue }
-            $icon = $areaOf[$sk][0]; $area = $areaOf[$sk][1]
+            if ($sev -eq 'ok') { continue }
+            $area = Get-SPSWeatherRowArea -Section $sk -Row $row
+            if (-not $area) { continue }
+            $icon = $areaIcon[$area]
             if (-not $groups.Contains($area)) { $groups[$area] = [PSCustomObject]@{ Icon = $icon; Items = New-Object System.Collections.ArrayList } }
             $cfg = $lineOf[$sk]
             if ($cfg) {

@@ -36,11 +36,12 @@ Describe 'Get-SPSWeatherWeatherKey' {
         @{ Warn = 1; Fail = 6 }
         @{ Warn = 0; Fail = 30 }
     ) {
-        $rows = @()
-        foreach ($i in 1..$Fail) { if ($Fail -gt 0) { $rows += [PSCustomObject]@{ Farm = 'F'; Server = "S$i"; Status = 'Failed'; IsInfo = $false } } }
-        foreach ($i in 1..$Warn) { if ($Warn -gt 0) { $rows += [PSCustomObject]@{ Farm = 'F'; Server = "W$i"; Status = 'OK'; Recommendation = 'x'; IsInfo = $true } } }
-        $rows += [PSCustomObject]@{ Farm = 'F'; Server = 'OK1'; Status = 'OK'; IsInfo = $true }
-        $report = [PSCustomObject]@{ SPUpgradeStatus = $rows }
+        # The weather counts one unit for each section with its worst status: one section for each failure and each warning
+        $report = [ordered]@{}
+        foreach ($i in 1..$Fail) { if ($Fail -gt 0) { $report["FailSection$i"] = @([PSCustomObject]@{ Farm = 'F'; Server = "S$i"; Status = 'Failed'; IsInfo = $false }) } }
+        foreach ($i in 1..$Warn) { if ($Warn -gt 0) { $report["WarnSection$i"] = @([PSCustomObject]@{ Farm = 'F'; Server = "W$i"; Status = 'OK'; Recommendation = 'x'; IsInfo = $true }) } }
+        $report['OkSection'] = @([PSCustomObject]@{ Farm = 'F'; Server = 'OK1'; Status = 'OK'; IsInfo = $true })
+        $report = [PSCustomObject]$report
         $file = Join-Path -Path $TestDrive -ChildPath ('wx-' + [guid]::NewGuid().ToString('N') + '.html')
         [void](Export-SPSWeatherReport -InputObject $report -OutputFile $file -Farm 'F' -Application 'a' -Environment 'e' -Version 'v' -ExecutedBy 'x' -Duration 'd' -Language 'en-US')
         $html = Get-Content -Path $file -Raw

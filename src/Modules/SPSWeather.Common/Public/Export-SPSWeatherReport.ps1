@@ -132,46 +132,10 @@
         return $s
     }
 
-    $areas = @(
-        [PSCustomObject]@{ Id = 'FarmUpgrade'; Icon = '&#127970;'; Sections = @('SPUpgradeStatus') }
-        [PSCustomObject]@{ Id = 'TrustFarm'; Icon = '&#127760;'; Sections = @('SPAPIHttpStatus', 'SPSSitesHttpStatus') }
-        [PSCustomObject]@{ Id = 'Search'; Icon = '&#128269;'; Sections = @('SPSearchLastCrawlStatus', 'SPSearchCrawlLogs', 'SPSSearchEntTopology', 'SearchCrawlStatus') }
-        [PSCustomObject]@{ Id = 'DistributedCache'; Icon = '&#9889;'; Sections = @('AppFabricStatus') }
-        [PSCustomObject]@{ Id = 'TimerJobsSolutions'; Icon = '&#9201;'; Sections = @('SPTimerServiceStatus', 'SPFailedTimerJobs', 'SPSolutionDeployment', 'USPAudienceStatus') }
-        [PSCustomObject]@{ Id = 'HealthAnalyzer'; Icon = '&#129657;'; Sections = @('SPHealthAnalyzer') }
-        [PSCustomObject]@{ Id = 'IIS'; Icon = '&#128421;'; Sections = @('IISApplicationPoolStatus', 'IISWorkerProcessStatus', 'IISWebSiteCertStatus', 'IISDriftStatus') }
-        [PSCustomObject]@{ Id = 'OfficeOnline'; Icon = '&#128196;'; Sections = @('OfficeOnlineStatus') }
-        [PSCustomObject]@{ Id = 'WebApplications'; Icon = '&#128273;'; Sections = @('KerberosSpnStatus', 'WebApplicationsStatus') }
-        [PSCustomObject]@{ Id = 'Versions'; Icon = '&#128230;'; Sections = @('VersionWindowsServerStatus', 'VersionSharePointServerStatus', 'VersionDotNetFrameworkStatus', 'VersionWorkflowManagerStatus', 'VersionSqlServerStatus', 'VersionApplicationStatus', 'VersionBaselineStatus', 'SYSDOTNETVersion') }
-        [PSCustomObject]@{ Id = 'System'; Icon = '&#129513;'; Sections = @('SYSDiskUsageStatus', 'SYSLastRebootStatus', 'SYSEventViewerAppErrors') }
-        [PSCustomObject]@{ Id = 'SQL'; Icon = '&#128451;'; Sections = @('SPSContentDBStatus', 'SQLInstanceStatus', 'SQLDatabaseStatus', 'SQLDiskStatus', 'SQLAvailabilityStatus', 'SQLAliasStatus', 'SQLMaxDopStatus') }
-        [PSCustomObject]@{ Id = 'Limits'; Icon = '&#128207;'; Sections = @('SPSLimitStatus') }
-    )
-
-    # Per-section and global counts. Only rows that are actual checks (carrying IsInfo or a
-    # severity) count toward OK, so pure info-only rows (reboot time, .NET version) do not
-    # inflate the healthy total - keeping the donut/KPI consistent with the email and the
-    # report Summary.
-    function _isCheck($r) {
-        if ($null -eq $r) { return $false }
-        $n = $r.PSObject.Properties.Name
-        return (($n -contains 'IsInfo') -or ($n -contains 'severity'))
-    }
-    $gOk = 0; $gWarn = 0; $gFail = 0
-    $sectionStats = @{}
-    foreach ($prop in $InputObject.PSObject.Properties) {
-        $rows = @($prop.Value | Where-Object { $null -ne $_ })
-        $o = 0; $w = 0; $f = 0; $info = 0
-        foreach ($r in $rows) {
-            switch (_sev $r) {
-                'warn' { $w++ }
-                'fail' { $f++ }
-                default { if (_isCheck $r) { $o++ } else { $info++ } }
-            }
-        }
-        $sectionStats[$prop.Name] = [PSCustomObject]@{ Count = $rows.Count; Ok = $o; Warn = $w; Fail = $f; Info = $info }
-        $gOk += $o; $gWarn += $w; $gFail += $f
-    }
+    # What the report says, counted and grouped once for every rendering (Get-SPSWeatherAreaModel): the percentage and the weather count
+    # one unit for each kind of check (a section, with its worst status), the lists of what needs attention stay by row.
+    $model = Get-SPSWeatherAreaModel -Report $InputObject
+    $gOk = $model.Ok; $gWarn = $model.Warn; $gFail = $model.Fail
     $gTotal = $gOk + $gWarn + $gFail
     $healthPct = if ($gTotal -gt 0) { [math]::Round(($gOk / $gTotal) * 100) } else { 100 }
 
@@ -179,7 +143,7 @@
     elseif ($gFail -eq 0) { $wx = '&#127780;&#65039;'; $wxLabel = _enc (_t 'WeatherFair') }
     elseif ($gFail -le 5) { $wx = '&#9925;'; $wxLabel = _enc (_t 'WeatherCloudy') }
     else { $wx = '&#9928;&#65039;'; $wxLabel = _enc (_t 'WeatherStormy') }
-    $attention = $gWarn + $gFail
+    $attention = $model.RowWarn + $model.RowFail
 
     $pOk = if ($gTotal -gt 0) { [math]::Round(($gOk / $gTotal) * 100, 1) } else { 100 }
     $pWarn = if ($gTotal -gt 0) { [math]::Round(($gWarn / $gTotal) * 100, 1) } else { 0 }
@@ -187,35 +151,55 @@
     $offWarn = (100 - $pOk + 25) % 100
     $offFail = (100 - $pOk - $pWarn + 25) % 100
 
-    # Cards.
+    # Cards: what needs attention first, then what was verified. A card is an area (who fixes the problem); each line is a section, or the
+    # part of a section that belongs to the area. A section that says one thing was verified shows that sentence.
+    function _short([string]$sentence) {
+        $one = ($sentence -replace '\s+', ' ').Trim()
+        if ($one.Length -gt 150) { return $one.Substring(0, 147).TrimEnd() + '...' }
+        return $one
+    }
     $cardsHtml = New-Object -TypeName System.Text.StringBuilder
-    foreach ($area in $areas) {
-        $aOk = 0; $aWarn = 0; $aFail = 0; $present = @()
-        foreach ($sk in $area.Sections) {
-            if ($sectionStats.ContainsKey($sk) -and $sectionStats[$sk].Count -gt 0) {
-                $present += $sk
-                $aOk += $sectionStats[$sk].Ok; $aWarn += $sectionStats[$sk].Warn; $aFail += $sectionStats[$sk].Fail
-            }
-        }
-        if ($present.Count -eq 0) { continue }
-        if ($aFail -gt 0) { $cls = 'fail'; $pill = _t 'PillFailed' $aFail }
-        elseif ($aWarn -gt 0) { $cls = 'warn'; $pill = _t 'PillWarning' $aWarn }
-        else { $cls = 'ok'; $pill = _t 'Healthy' }
-        $aTot = $aOk + $aWarn + $aFail
-        $okw = if ($aTot) { [math]::Round($aOk / $aTot * 100) } else { 100 }
-        $warw = if ($aTot) { [math]::Round($aWarn / $aTot * 100) } else { 0 }
+    foreach ($area in $model.Areas) {
+        $cls = $area.Status
+        if ($area.Fail -gt 0) { $pill = _t 'PillFailed' $area.Fail }
+        elseif ($area.Warn -gt 0) { $pill = _t 'PillWarning' $area.Warn }
+        else { $pill = _t 'Healthy' }
+        # The bar counts the sections that have a check: a section that holds only information is neither healthy nor not
+        $checked = @($area.Groups | Where-Object { ($_.Ok + $_.Warn + $_.Fail) -gt 0 })
+        $unitsOk = @($checked | Where-Object { $_.Fail -eq 0 -and $_.Warn -eq 0 }).Count
+        $unitsWarn = @($checked | Where-Object { $_.Fail -eq 0 -and $_.Warn -gt 0 }).Count
+        $unitsTotal = $checked.Count
+        $okw = if ($unitsTotal -gt 0) { [math]::Round($unitsOk / $unitsTotal * 100) } else { 100 }
+        $warw = if ($unitsTotal -gt 0) { [math]::Round($unitsWarn / $unitsTotal * 100) } else { 0 }
         $faw = 100 - $okw - $warw
-        $anchor = 'd-' + ($present[0] -replace '[^A-Za-z0-9_-]', '')
+        # Sorted on the rank and then on the order of the sections: Windows PowerShell 5.1 does not keep the order of equal keys
+        $ordered = @($area.Groups | Sort-Object -Property @{ Expression = { if ($_.Fail -gt 0) { 0 } elseif ($_.Warn -gt 0) { 1 } else { 2 } } }, Index)
+        $first = $ordered[0]
+        $anchor = 'd-' + ($first.Section -replace '[^A-Za-z0-9_-]', '')
 
         [void]$cardsHtml.Append("<div class=`"card`"><div class=`"head`"><div class=`"ci $cls`">$($area.Icon)</div><h4>$(_enc (_t "Area_$($area.Id)"))</h4><div class=`"st $cls`">$(_enc $pill)</div></div><div class=`"body`"><div class=`"bar`"><i style=`"width:$okw%;background:#2fae66`"></i><i style=`"width:$warw%;background:#e8923a`"></i><i style=`"width:$faw%;background:#e24a4a`"></i></div>")
-        foreach ($sk in $present) {
-            $st = $sectionStats[$sk]
-            $lbl = _label $sk
-            if ($st.Fail -gt 0) { $vcls = 'fail'; $vtxt = _t 'RowAlert' $st.Fail }
-            elseif ($st.Warn -gt 0) { $vcls = 'warn'; $vtxt = _t 'RowWarn' $st.Warn }
-            elseif ($st.Ok -gt 0) { $vcls = 'ok'; $vtxt = _t 'RowOk' $st.Ok }
-            else { $vcls = 'ok'; $vtxt = _t 'RowInfo' $st.Count }
-            [void]$cardsHtml.Append("<div class=`"rowline`"><span>$(_enc $lbl)</span><span class=`"v $vcls`">$(_enc $vtxt)</span></div>")
+        foreach ($st in $ordered) {
+            $lbl = _label $st.Section
+            $lines = New-Object -TypeName System.Collections.ArrayList
+            # What needs attention first, then what was verified: each is said on its own line, whatever else the section holds
+            if ($st.Fail -gt 0) { [void]$lines.Add(@('fail', (_t 'RowAlert' $st.Fail), '')) }
+            elseif ($st.Warn -gt 0) { [void]$lines.Add(@('warn', (_t 'RowWarn' $st.Warn), '')) }
+            $plain = $st.Ok - $st.Verified.Count
+            if ($st.Fail -eq 0 -and $st.Warn -eq 0 -and $plain -gt 0) { [void]$lines.Add(@('ok', (_t 'RowOk' $plain), '')) }
+            if ($st.Verified.Count -gt 0) {
+                $sentence = ''
+                if ($st.Verified.Count -eq 1) {
+                    $v = $st.Verified[0]
+                    $vn = $v.PSObject.Properties.Name
+                    $sentence = if ($vn -contains 'Detail' -and "$($v.Detail)".Trim()) { "$($v.Detail)" } elseif ($vn -contains 'Note' -and "$($v.Note)".Trim()) { "$($v.Note)" } else { '' }
+                }
+                [void]$lines.Add(@('ok', (_t 'RowVerified' $st.Verified.Count), $sentence))
+            }
+            if ($lines.Count -eq 0) { [void]$lines.Add(@('ok', (_t 'RowInfo' $st.Count), '')) }
+            foreach ($line in $lines) {
+                [void]$cardsHtml.Append("<div class=`"rowline`"><span>$(_enc $lbl)</span><span class=`"v $($line[0])`">$(_enc $line[1])</span></div>")
+                if ($line[2]) { [void]$cardsHtml.Append("<div class=`"vsent`">$(_enc (_short $line[2]))</div>") }
+            }
         }
         [void]$cardsHtml.Append("</div><div class=`"foot`"><a href=`"#$anchor`">$(_enc (_t 'ViewDetail')) &rarr;</a></div></div>")
     }
@@ -251,16 +235,26 @@
     }
     else { $fArrow = ''; $wArrow = '' }
 
-    # Collapsible detail.
+    # Collapsible detail: one block for each section, in the order of the cards (a section that is split between cards has one block)
     $detailHtml = New-Object -TypeName System.Text.StringBuilder
-    foreach ($area in $areas) {
-        foreach ($sk in $area.Sections) {
-            if (-not ($sectionStats.ContainsKey($sk)) -or $sectionStats[$sk].Count -eq 0) { continue }
+    $emitted = @{}
+    foreach ($area in $model.Areas) {
+        foreach ($group in $area.Groups) {
+            $sk = $group.Section
+            if ($emitted.ContainsKey($sk)) { continue }
+            $emitted[$sk] = $true
             $rows = @($InputObject.$sk | Where-Object { $null -ne $_ })
             $cols = @($rows[0].PSObject.Properties.Name | Where-Object { $noiseColumns -notcontains $_ })
             $anchor = 'd-' + ($sk -replace '[^A-Za-z0-9_-]', '')
             $lbl = _label $sk
-            $st = $sectionStats[$sk]
+            $st = [PSCustomObject]@{ Count = $rows.Count; Ok = 0; Warn = 0; Fail = 0 }
+            foreach ($r in $rows) {
+                switch (_sev $r) {
+                    'fail' { $st.Fail++ }
+                    'warn' { $st.Warn++ }
+                    default { $st.Ok++ }
+                }
+            }
             if ($st.Fail -gt 0) { $pc = 'fail'; $pt = _t 'PillFailed' $st.Fail } elseif ($st.Warn -gt 0) { $pc = 'warn'; $pt = _t 'PillWarning' $st.Warn } else { $pc = 'ok'; $pt = _t 'RowOk' $st.Count }
             [void]$detailHtml.Append("<details class=`"sec`" id=`"$anchor`"><summary><span class=`"sg-ico $pc`">&#9679;</span> $(_enc $lbl) <span class=`"pill $pc`">$(_enc $pt)</span><span class=`"chev`">&#9654;</span></summary><div class=`"tw`"><table><thead><tr>")
             foreach ($c in $cols) { [void]$detailHtml.Append("<th>$(_enc $c)</th>") }
@@ -320,7 +314,7 @@ header.top{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#
 .hero{display:grid;grid-template-columns:260px 1fr;gap:20px;margin-bottom:22px}@media(max-width:820px){.hero{grid-template-columns:1fr}}
 .donutcard{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:18px;text-align:center}.donutcard h3{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .donut{position:relative;width:170px;height:170px;margin:0 auto}.donut .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}.donut .center .big{font-size:34px;font-weight:800}.donut .center .small{font-size:11px;color:var(--muted);text-transform:uppercase}
-.legend{display:flex;justify-content:center;gap:14px;margin-top:12px;font-size:12px}.legend span{display:inline-flex;align-items:center;gap:5px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.fail{background:var(--fail)}
+.scope{margin-top:8px;font-size:11px;color:var(--muted)}.legend{display:flex;justify-content:center;gap:14px;margin-top:12px;font-size:12px}.legend span{display:inline-flex;align-items:center;gap:5px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.fail{background:var(--fail)}
 .histcard{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:16px 18px;display:flex;flex-direction:column}
 .histhead{display:flex;align-items:center;gap:14px;margin-bottom:10px;flex-wrap:wrap}.histhead h3{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .histstats{display:flex;gap:16px;margin-left:auto;flex-wrap:wrap}.hs{display:flex;align-items:baseline;gap:6px}.hs .n{font-size:20px;font-weight:800;line-height:1}.hs .t{font-size:11px;color:var(--muted);text-transform:uppercase}.hs.fail .n{color:var(--fail)}.hs.warn .n{color:var(--warn)}.hs.ok .n{color:var(--ok)}.hs .trend{font-size:11px;font-weight:600}.hs .trend.up{color:var(--fail)}.hs .trend.down{color:var(--ok)}
@@ -333,7 +327,7 @@ header.top{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column}.card .head{display:flex;align-items:center;gap:12px;padding:16px 18px 10px}.card .head .ci{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:20px}.card .head h4{margin:0;font-size:15px;font-weight:650}.card .head .st{margin-left:auto;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;text-transform:uppercase}
 .st.ok{background:var(--ok-bg);color:var(--ok)}.st.warn{background:var(--warn-bg);color:var(--warn)}.st.fail{background:var(--fail-bg);color:var(--fail)}.ci.ok{background:var(--ok-bg)}.ci.warn{background:var(--warn-bg)}.ci.fail{background:var(--fail-bg)}
 .card .body{padding:4px 18px 10px}.bar{height:6px;border-radius:4px;background:#eef2f7;overflow:hidden;margin:2px 0 8px}.bar>i{display:block;height:100%;float:left}
-.rowline{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px dashed var(--line);font-size:13px}.rowline:first-child{border-top:none}.rowline .v{font-weight:700}.rowline .v.ok{color:var(--ok)}.rowline .v.warn{color:var(--warn)}.rowline .v.fail{color:var(--fail)}
+.rowline{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px dashed var(--line);font-size:13px}.vsent{font-size:11px;color:var(--muted);margin:-3px 0 6px;line-height:1.35}.rowline:first-child{border-top:none}.rowline .v{font-weight:700}.rowline .v.ok{color:var(--ok)}.rowline .v.warn{color:var(--warn)}.rowline .v.fail{color:var(--fail)}
 .card .foot{margin-top:auto;padding:10px 18px;border-top:1px solid var(--line);background:#fafbfd;font-size:12px}.card .foot a{color:var(--brand);text-decoration:none;font-weight:600}.card .foot a:hover{text-decoration:underline}
 .details{margin-top:12px}details.sec{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);margin:0 0 10px;overflow:hidden}details.sec>summary{list-style:none;cursor:pointer;padding:12px 16px;display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600}details.sec>summary::-webkit-details-marker{display:none}details.sec>summary .chev{margin-left:auto;transition:transform .15s;color:var(--muted)}details.sec[open]>summary .chev{transform:rotate(90deg)}details.sec>summary .pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px}
 .pill.ok{background:var(--ok-bg);color:var(--ok)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.fail{background:var(--fail-bg);color:var(--fail)}.sg-ico{width:16px;text-align:center;font-size:10px}.sg-ico.ok{color:var(--ok)}.sg-ico.warn{color:var(--warn)}.sg-ico.fail{color:var(--fail)}
@@ -356,6 +350,7 @@ footer{max-width:1180px;margin:10px auto 36px;padding:0 20px;color:var(--muted);
         <circle cx="21" cy="21" r="15.9155" fill="none" stroke="#e24a4a" stroke-width="6" stroke-dasharray="$pFail $([math]::Round(100-$pFail,1))" stroke-dashoffset="$offFail"></circle>
       </svg><div class="center"><div class="big">$(_enc (_t 'Percent' $healthPct))</div><div class="small">$(_enc (_t 'Healthy'))</div></div></div>
       <div class="legend"><span><i class="dot ok"></i>$(_enc (_t 'ShortOk')) $gOk</span><span><i class="dot warn"></i>$(_enc (_t 'ShortWarn')) $gWarn</span><span><i class="dot fail"></i>$(_enc (_t 'ShortFail')) $gFail</span></div>
+      <div class="scope">$(_enc (_t 'ChecksScope' ($gOk + $gWarn + $gFail) ($model.RowOk + $model.RowWarn + $model.RowFail)))</div>
     </div>
     <div class="histcard">
       <div class="histhead"><h3>$(_enc (_t 'RunHistory')) &mdash; $(_enc (_count $runs.Count 'LastRuns'))</h3>

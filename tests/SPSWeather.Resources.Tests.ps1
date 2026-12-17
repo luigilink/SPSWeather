@@ -100,7 +100,7 @@ Describe 'Resource keys versus the renderers' {
         $script:dashboard = Get-Content -Path (Join-Path -Path $publicDir -ChildPath 'Export-SPSWeatherReport.ps1') -Raw
         $script:email = Get-Content -Path (Join-Path -Path $publicDir -ChildPath 'ConvertTo-SPSWeatherEmailBody.ps1') -Raw
         $script:consolidated = Get-Content -Path (Join-Path -Path $publicDir -ChildPath 'ConvertTo-SPSWeatherConsolidatedEmail.ps1') -Raw
-        $script:areaMap = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSWeatherEmailAreaMap.ps1') -Raw
+        $script:areaDefinition = Get-Content -Path (Join-Path -Path $repoRoot -ChildPath 'src/Modules/SPSWeather.Common/Private/Get-SPSWeatherAreaId.ps1') -Raw
         $script:both = $script:dashboard + "`n" + $script:email + "`n" + $script:consolidated
 
         # The cockpit page reads its labels in its script: t('Key'), hasKey('Key'), or a key kept in a table of the script
@@ -114,11 +114,10 @@ Describe 'Resource keys versus the renderers' {
         # Counted nouns: _count $n 'Base' uses BaseOne and BaseMany.
         $counted = @([regex]::Matches($script:both, "\b_count\s+\S+\s+'(\w+)'") | ForEach-Object -Process { $_.Groups[1].Value + 'One'; $_.Groups[1].Value + 'Many' })
         # Families built from an identifier: Area_<id> and Section_<section>.
-        $areaIds = @(@([regex]::Matches($script:dashboard, "Id = '(\w+)'")) | ForEach-Object -Process { $_.Groups[1].Value })
-        $areaOrder = [regex]::Match($script:areaMap, '\$areaOrder = @\(([^)]*)\)').Groups[1].Value
-        $areaIds += @([regex]::Matches($areaOrder, "'(\w+)'") | ForEach-Object -Process { $_.Groups[1].Value })
-        $sectionLists = @([regex]::Matches($script:dashboard, 'Sections = @\(([^)]*)\)') | ForEach-Object -Process { $_.Groups[1].Value })
-        $sections = @($sectionLists | ForEach-Object -Process { [regex]::Matches($_, "'(\w+)'") | ForEach-Object -Process { $_.Groups[1].Value } })
+        # Both come from the one definition of the areas: the identifiers of the areas, and the sections that each one lists
+        $areaIds = @([regex]::Matches($script:areaDefinition, "@\{ Id = '(\w+)'") | ForEach-Object -Process { $_.Groups[1].Value })
+        $sectionBlock = [regex]::Match($script:areaDefinition, '(?s)\$script:SPSWeatherSectionArea = \[ordered\]@\{(.*?)\r?\n\}').Groups[1].Value
+        $sections = @([regex]::Matches($sectionBlock, "(?m)^\s+(\w+)\s+= '\w+'") | ForEach-Object -Process { $_.Groups[1].Value })
 
         # Keys read directly from the table (not through _t): $text['Key'].
         $direct = @([regex]::Matches($script:both, '\$text\[''(\w+)''\]') | ForEach-Object -Process { $_.Groups[1].Value })
@@ -134,7 +133,7 @@ Describe 'Resource keys versus the renderers' {
 
     It 'finds the keys the renderers use' {
         $script:literalKeys.Count | Should -BeGreaterThan 40
-        $script:areaIds.Count | Should -BeGreaterOrEqual 12
+        $script:areaIds.Count | Should -Be 9
         $script:sections.Count | Should -Be 39
     }
 

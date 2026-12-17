@@ -40,15 +40,18 @@ Describe 'An Office Online Server row in the severity model' {
         }
     }
 
-    It 'counts in the summary of the report like any other check, and a farm with no row is the report of before' {
+    It 'counts in the summary of the report as one check for the section with its worst status, and a farm with no row is the report of before' {
         $sections = [ordered]@{
             SPAPIHttpStatus    = @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'Root'; Url = 'u'; Status = 'OK'; IsInfo = $true })
             OfficeOnlineStatus = @((New-OosRow), (New-OosRow -Check 'ZoneMismatch' -IsInfo $true -Server ''))
         }
         $with = ConvertTo-SPSWeatherReport -Section $sections
         $with.Summary.Fail | Should -Be 1
-        $with.Summary.Warn | Should -Be 1
+        $with.Summary.Warn | Should -Be 0
         $with.Summary.Ok | Should -Be 1
+        $with.Summary.RowFail | Should -Be 1
+        $with.Summary.RowWarn | Should -Be 1
+        $with.Summary.RowOk | Should -Be 1
         $with.IsAlert | Should -BeTrue
         $sections.OfficeOnlineStatus = @()
         $none = ConvertTo-SPSWeatherReport -Section $sections
@@ -67,17 +70,27 @@ Describe 'A healthy Office Online Server in what a run produces (#165)' {
         $report = ConvertTo-SPSWeatherReport -Section $sections
         $report.Summary.Fail | Should -Be 0
         $report.Summary.Warn | Should -Be 0
-        $report.Summary.Ok | Should -Be 3
+        $report.Summary.Ok | Should -Be 2
+        $report.Summary.RowOk | Should -Be 3
         $report.IsAlert | Should -BeFalse
     }
 
     It 'shows the area and the section in the dashboard, with what was verified' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VerifiedRow)))
         $html | Should -Match 'Office Online Server - Link with SharePoint'
-        $html | Should -Match '<h4>Office Online Server</h4>'
+        $html | Should -Match '<h4>Web applications</h4>'
+        $html | Should -Not -Match '<h4>Office Online Server</h4>'
+        $html | Should -Match '1 verified'
+        $html | Should -Match '<div class="vsent">The discovery was reached from 2 servers'
         $html | Should -Match 'Verified'
         $html | Should -Match 'discovery was reached from 2 servers'
         $html | Should -Match 'proof key matches'
+    }
+
+    It 'says how many rows were verified without a sentence when there are several, since a sentence would speak for one only' {
+        $html = Get-DashboardHtml -Report (New-ReportWith -Rows @((New-VerifiedRow), (New-VerifiedRow -Target 'SharePoint' -Detail 'AllowOAuthOverHttp is off.')))
+        $html | Should -Match '2 verified'
+        $html | Should -Not -Match '<div class="vsent">'
     }
 
     It 'speaks French in the dashboard and keeps the values untouched' {
@@ -89,13 +102,14 @@ Describe 'A healthy Office Online Server in what a run produces (#165)' {
     It 'does not put a Verified row in the short alert email: nothing is wrong' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @((New-VerifiedRow))) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
         $html | Should -Not -Match 'Office Online Server'
+        $html | Should -Not -Match 'Web applications'
         $html | Should -Not -Match 'Verified'
     }
 
     It 'lists a failure next to Verified rows in the email, and only the failure' {
         $rows = @((New-OosRow), (New-VerifiedRow))
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows $rows) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match 'Office Online Server &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match 'Web applications &nbsp;&middot;&nbsp; 1 item'
         $html | Should -Not -Match 'Verified'
     }
 
@@ -120,7 +134,8 @@ Describe 'Dashboard with Office Online Server rows' {
     It 'shows the area and the section with their names, and the rows' {
         $html = Get-DashboardHtml -Report (New-ReportWith -Rows @(New-OosRow))
         $html | Should -Match 'Office Online Server - Link with SharePoint'
-        $html | Should -Match '<h4>Office Online Server</h4>'
+        $html | Should -Match '<h4>Web applications</h4>'
+        $html | Should -Not -Match '<h4>Office Online Server</h4>'
         $html | Should -Match 'SRVWFE2'
         $html | Should -Match 'DiscoveryUnreachable'
         $html | Should -Match 'oos\.contoso\.com'
@@ -146,7 +161,7 @@ Describe 'Dashboard with Office Online Server rows' {
         $quiet = Get-DashboardHtml -Report (New-ReportWith -Rows @())
         $absent = Get-DashboardHtml -Report (New-ReportWith -Rows $null)
         $quiet | Should -Not -Match 'Link with SharePoint'
-        $quiet | Should -Not -Match '<h4>Office Online Server</h4>'
+        $quiet | Should -Not -Match '<h4>Web applications</h4>'
         $quiet.Length | Should -Be $absent.Length
     }
 
@@ -160,9 +175,9 @@ Describe 'Dashboard with Office Online Server rows' {
 }
 
 Describe 'Short alert email with Office Online Server rows' {
-    It 'lists the row among the alerts, under its own area, with the server, the target and what it reports' {
+    It 'lists the row among the alerts, under the Web applications area, with the server, the target and what it reports' {
         $html = ConvertTo-SPSWeatherEmailBody -InputObject (New-ReportWith -Rows @(New-OosRow)) -Farm 'CONTENT' -Application 'zebes' -Environment 'PROD'
-        $html | Should -Match '&#128196; Office Online Server &nbsp;&middot;&nbsp; 1 item'
+        $html | Should -Match '&#128273; Web applications &nbsp;&middot;&nbsp; 1 item'
         $html | Should -Match '<b>SRVWFE2 / oos\.contoso\.com</b>'
         $html | Should -Match 'HTTP 503'
     }
@@ -236,6 +251,7 @@ Describe 'Cockpit dataset with Office Online Server rows' {
         $data = Get-OosData -Snapshot (New-ReportWith -Rows @((New-OosRow), (New-OosRow -Server '' -Check 'ZoneMismatch' -IsInfo $true -Detail 'SharePoint uses the WOPI zone internal-https; the Office Online Server answers for external-https.')))
         $items = @(@($data.farms)[0].attention | Where-Object { $_.section -eq 'OfficeOnlineStatus' })
         $items.Count | Should -Be 2
+        @($items | Where-Object { $_.area -eq 'WebApplications' }).Count | Should -Be 2
         ($items | Where-Object { $_.name -eq 'SRVWFE2 / DiscoveryUnreachable / oos.contoso.com' }).severity | Should -Be 'fail'
         ($items | Where-Object { $_.name -eq 'ZoneMismatch / oos.contoso.com' }).severity | Should -Be 'warn'
         ($items | Where-Object { $_.name -eq 'ZoneMismatch / oos.contoso.com' }).cause | Should -Match 'WOPI zone'
@@ -264,7 +280,7 @@ Describe 'Texts of the Office Online Server check' {
         InModuleScope SPSWeather.Common {
             $en = Get-SPSWeatherResource -Language 'en-US'
             $fr = Get-SPSWeatherResource -Language 'fr-FR'
-            foreach ($key in 'Area_OfficeOnline', 'Section_OfficeOnlineStatus') {
+            foreach ($key in 'Area_WebApplications', 'Section_OfficeOnlineStatus') {
                 $en[$key] | Should -Not -BeNullOrEmpty
                 $fr[$key] | Should -Not -BeNullOrEmpty
             }

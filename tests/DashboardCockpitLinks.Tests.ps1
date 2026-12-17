@@ -12,14 +12,15 @@ BeforeAll {
     $script:entryPath = Join-Path -Path $repoRoot -ChildPath 'src/SPSWeather.ps1'
     $script:nodePath = (Get-Command -Name node -ErrorAction SilentlyContinue).Source
 
-    # SHA-256 of the dashboard that 3.5.0 produces for the fixture below: the page must not change by a byte when no link is asked for.
+    # SHA-256 of the dashboard that the nine-area cards produce for the fixture below (it was the page of 3.5.0 before the cards became the
+    # nine areas of #189): the page must not change by a byte when no link is asked for, so this is to be updated only with the cards.
     # Only what depends on the machine or on the day is masked (see Get-Hash): the time of the run in the header and the footer, the date
     # of the current run on the chart (its tooltip and its label on the axis, and nothing else: the dates of the fixture are fixed), the
     # number of the donut offsets (the runtimes print the same double differently) and the line endings and the end of the file (they
     # follow the source file and the host).
     $script:reference = @{
-        'en-US' = '00d7217e2461708c158a5f00095f1b9987a3125bbd1d2edfe67b97e82fa95d90'
-        'fr-FR' = '6433f32d158384fec67d4851c3846bb0c98c0b219db86449906d3f5cc66aa438'
+        'en-US' = '51e9a8df6196d8041e6faecd4976f97091b2b41a36625de130a40bd43467390a'
+        'fr-FR' = '8bfa14fc31ca674a578e1ea93affd165e9c33afce85f6fa960422a735b41dc36'
     }
 
     function script:Get-DashboardHtml {

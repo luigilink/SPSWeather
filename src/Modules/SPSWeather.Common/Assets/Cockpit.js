@@ -154,6 +154,9 @@
   function farmOf(a) { return farms.filter(function (f) { return f.name === a.farm; })[0]; }
   function isNew(a) { const f = farmOf(a); return !a.sinceIsLowerBound && !!f && a.since === latestDay(f); }
   function sectionLabel(id) { return hasKey('Section_' + id) ? t('Section_' + id) : id; }
+  // The nine areas of the report (the cards of the dashboard): an item carries its area, an older page its section only
+  function areaOf(a) { return a.area || a.section; }
+  function areaLabel(a) { return a.area && hasKey('Area_' + a.area) ? t('Area_' + a.area) : sectionLabel(a.section); }
   function weatherKey(c) { return c && c.weather ? c.weather : 'sunny'; }
   function weatherOf(states) {
     const order = ['sunny', 'fair', 'cloudy', 'stormy'];
@@ -283,7 +286,7 @@
       head = diff <= -1 ? say('bad', 'CockpitInsightHealthDown', pts(Math.abs(diff))) : diff >= 1 ? say('good', 'CockpitInsightHealthUp', pts(diff)) : say('', 'CockpitInsightHealthStable');
     } else head = ctx.now.fail > 0 ? say('bad', 'CockpitInsightHealthFail', ctx.now.fail) : ctx.now.warn > 0 ? say('warn', 'CockpitInsightHealthWarn', ctx.now.warn) : say('good', 'CockpitInsightClear');
     const failing = ctx.open.filter(function (a) { return a.severity === 'fail'; });
-    const top = ctx.complete && failing.length >= 2 ? topGroup(failing, function (a) { return a.section; }, function (a) { return sectionLabel(a.section); }) : null;
+    const top = ctx.complete && failing.length >= 2 ? topGroup(failing, areaOf, areaLabel) : null;
     if (top && top.items * 2 > failing.length) return { tone: head.tone, text: head.text + ' ' + t('CockpitInsightTopSection', top.label) };
     return head;
   }
@@ -336,7 +339,7 @@
   /* ---------- Direction ---------- */
   function attentionRow(a) {
     const f = farmOf(a), age = !a.sinceIsLowerBound && f ? daysBetween(a.since, latestDay(f)) : null;
-    return h`<tr><td><span class="badge b-${a.severity}">${t(a.severity === 'fail' ? 'ShortFail' : 'ShortWarn')}</span></td><td class="wrap-cell"><b>${a.name}</b>${a.count > 1 ? h` <span class="muted">\u00d7${a.count}</span>` : ''}${isNew(a) ? h` <span class="badge b-new">${t('CockpitNew')}</span>` : ''}</td><td>${a.farm}</td><td>${sectionLabel(a.section)}</td><td class="wrap-cell">${a.detail || a.cause}</td><td class="num">${sinceText(a)}${age ? ' \u00b7 ' + dayCount(age) : ''}</td></tr>`;
+    return h`<tr><td><span class="badge b-${a.severity}">${t(a.severity === 'fail' ? 'ShortFail' : 'ShortWarn')}</span></td><td class="wrap-cell"><b>${a.name}</b>${a.count > 1 ? h` <span class="muted">\u00d7${a.count}</span>` : ''}${isNew(a) ? h` <span class="badge b-new">${t('CockpitNew')}</span>` : ''}</td><td>${a.farm}</td><td>${areaLabel(a)}</td><td class="wrap-cell">${a.detail || a.cause}</td><td class="num">${sinceText(a)}${age ? ' \u00b7 ' + dayCount(age) : ''}</td></tr>`;
   }
   function attentionHead() {
     return [{ label: t('CockpitSeverity') }, { label: t('CockpitItem') }, { label: t('FarmLabel') }, { label: t('CockpitSection') }, { label: t('CockpitDetail') }, { label: t('CockpitSinceCol') }];
@@ -403,24 +406,24 @@
     const groups = {};
     open.forEach(function (a) {
       const key = a.section + '|' + a.cause;
-      const g = groups[key] || (groups[key] = { section: a.section, cause: a.cause, count: 0, items: 0, farms: {}, since: a.since, lower: a.sinceIsLowerBound, severity: 'warn' });
+      const g = groups[key] || (groups[key] = { section: a.section, area: a.area, cause: a.cause, count: 0, items: 0, farms: {}, since: a.since, lower: a.sinceIsLowerBound, severity: 'warn' });
       g.items++; g.count += a.count; g.farms[a.farm] = true;
       if (a.severity === 'fail') g.severity = 'fail';
       if (a.since < g.since) { g.since = a.since; g.lower = a.sinceIsLowerBound; }
     });
     const causeRows = Object.keys(groups).map(function (k) { return groups[k]; }).sort(function (a, b) { return (a.severity === b.severity ? 0 : a.severity === 'fail' ? -1 : 1) || b.items - a.items; });
     const causes = h`<div class="card"><h3>${t('CockpitSecCauses')}<small>${t('CockpitCausesHint')}</small></h3>${open.length ? table([{ label: t('CockpitSeverity') }, { label: t('CockpitSection') }, { label: t('CockpitCause') }, { label: t('CockpitItems'), r: true }, { label: t('CockpitFarms') }, { label: t('CockpitSinceCol') }], causeRows.map(function (g) {
-      return h`<tr><td><span class="badge b-${g.severity}">${t(g.severity === 'fail' ? 'ShortFail' : 'ShortWarn')}</span></td><td>${sectionLabel(g.section)}</td><td class="wrap-cell">${g.cause}</td><td class="r num">${g.items}</td><td>${Object.keys(g.farms).join(', ')}</td><td class="num">${sinceText({ since: g.since, sinceIsLowerBound: g.lower })}</td></tr>`;
+      return h`<tr><td><span class="badge b-${g.severity}">${t(g.severity === 'fail' ? 'ShortFail' : 'ShortWarn')}</span></td><td>${areaLabel(g)}</td><td class="wrap-cell">${g.cause}</td><td class="r num">${g.items}</td><td>${Object.keys(g.farms).join(', ')}</td><td class="num">${sinceText({ since: g.since, sinceIsLowerBound: g.lower })}</td></tr>`;
     })) : h`<div class="empty">${t('CockpitNothingOpen')}</div>`}</div>`;
 
     const sections = {};
-    open.forEach(function (a) { sections[a.section] = (sections[a.section] || 0) + 1; });
+    open.forEach(function (a) { sections[areaOf(a)] = (sections[areaOf(a)] || 0) + 1; });
     const ids = Object.keys(sections).sort(function (a, b) { return sections[b] - sections[a] || compare(a, b); });
     const cell = function (f, id) {
-      const items = f.attention.filter(function (a) { return a.section === id; }), failing = items.filter(function (a) { return a.severity === 'fail'; }).length;
+      const items = f.attention.filter(function (a) { return areaOf(a) === id; }), failing = items.filter(function (a) { return a.severity === 'fail'; }).length;
       return !items.length ? h`<span class="cell none">\u2013</span>` : failing ? h`<span class="cell fail">${failing} ${t('ShortFail')}</span>` : h`<span class="cell warn">${items.length} ${t('ShortWarn')}</span>`;
     };
-    const matrix = h`<div class="card"><h3>${t('CockpitSecMatrix')}</h3>${ids.length ? h`<div class="scroll" style="max-height:none"><table class="t matrix"><thead><tr><th>${t('FarmLabel')}</th>${ids.map(function (id) { return h`<th>${sectionLabel(id)}</th>`; })}</tr></thead><tbody>${farms.map(function (f) { return h`<tr><td style="text-align:left"><b>${f.name}</b></td>${ids.map(function (id) { return h`<td>${cell(f, id)}</td>`; })}</tr>`; })}</tbody></table></div>` : h`<div class="empty">${t('CockpitNothingOpen')}</div>`}</div>`;
+    const matrix = h`<div class="card"><h3>${t('CockpitSecMatrix')}</h3>${ids.length ? h`<div class="scroll" style="max-height:none"><table class="t matrix"><thead><tr><th>${t('FarmLabel')}</th>${ids.map(function (id) { return h`<th>${areaLabel({ area: id, section: id })}</th>`; })}</tr></thead><tbody>${farms.map(function (f) { return h`<tr><td style="text-align:left"><b>${f.name}</b></td>${ids.map(function (id) { return h`<td>${cell(f, id)}</td>`; })}</tr>`; })}</tbody></table></div>` : h`<div class="empty">${t('CockpitNothingOpen')}</div>`}</div>`;
 
     const cw = Math.max(8, Math.min(22, Math.floor(900 / r.len)));
     const strips = farms.map(function (f) {
@@ -444,7 +447,7 @@
     const details = farms.map(function (f) {
       const l = latest(f), st = l ? cellState(l.c) : 'down';
       return h`<details class="fold"${f.attention.length && st === 'fail' ? raw(' open') : ''}><summary><span>${f.name} ${badge(st)}</span><span class="muted small">${t('CockpitListed', f.attention.length, f.attentionTotal)}</span></summary><div class="in">${dashboardLink(f)}${f.attention.length ? table([{ label: t('CockpitItem') }, { label: t('CockpitSection') }, { label: t('CockpitDetail') }, { label: t('CockpitSinceCol') }], f.attention.map(function (a) {
-        return h`<tr><td class="wrap-cell"><b>${a.name}</b></td><td>${sectionLabel(a.section)}</td><td class="wrap-cell">${a.detail}</td><td class="num">${sinceText(a)}</td></tr>`;
+        return h`<tr><td class="wrap-cell"><b>${a.name}</b></td><td>${areaLabel(a)}</td><td class="wrap-cell">${a.detail}</td><td class="num">${sinceText(a)}</td></tr>`;
       })) : h`<div class="empty">${t('CockpitNothingOpen')}</div>`}</div></details>`;
     });
     return h`${causes}<div style="margin-top:16px">${matrix}</div><div style="margin-top:16px">${stability}</div><div class="sec-title">${t('CockpitSecFarmDetail')}</div><div class="grid">${details}</div>`;

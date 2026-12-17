@@ -50,12 +50,17 @@ Describe 'An event row in the severity model' {
         }
     }
 
-    It 'counts in the summary: an alert is a failure and a watched warning is a warning' {
-        $sections = [ordered]@{ SYSEventViewerAppErrors = @((New-ListedRow -Severity 'Error'), (New-ListedRow -Id 6398 -Severity 'Warning' -Detail 'a' -FindingKey '')) }
-        $summary = ConvertTo-SPSWeatherReport -Section $sections
+    It 'counts in the summary: an alert is a failure and a watched warning is a warning, one unit for the section with its worst status' {
+        $rows = @((New-ListedRow -Severity 'Error'), (New-ListedRow -Id 6398 -Severity 'Warning' -Detail 'a' -FindingKey ''))
+        $summary = ConvertTo-SPSWeatherReport -Section ([ordered]@{ SYSEventViewerAppErrors = $rows })
         $summary.Summary.Fail | Should -Be 1
-        $summary.Summary.Warn | Should -Be 1
+        $summary.Summary.Warn | Should -Be 0
+        $summary.Summary.RowFail | Should -Be 1
+        $summary.Summary.RowWarn | Should -Be 1
         $summary.IsAlert | Should -BeTrue
+        $warnOnly = ConvertTo-SPSWeatherReport -Section ([ordered]@{ SYSEventViewerAppErrors = @($rows[1]) })
+        $warnOnly.Summary.Fail | Should -Be 0
+        $warnOnly.Summary.Warn | Should -Be 1
     }
 }
 

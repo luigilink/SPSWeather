@@ -52,7 +52,7 @@
     }
 
     $default = (Resolve-SPSWeatherLanguage -Language $Language).Culture
-    $embedded = '^(Cockpit|Section_|Weather|Short|Legend|FarmCount|FarmStatus|FarmHealth|FarmLabel|AllClear|BarTip|CountsSummary|Percent|Generated)'
+    $embedded = '^(Cockpit|Section_|Area_|Weather|Short|Legend|FarmCount|FarmStatus|FarmHealth|FarmLabel|AllClear|BarTip|CountsSummary|Percent|Generated)'
     $resourceFile = 'SPSWeather.Common.Strings.psd1'
     $cultures = [ordered]@{}
     foreach ($folder in @(Get-ChildItem -Path $script:ModuleRoot -Directory | Where-Object -FilterScript { Test-Path -Path (Join-Path -Path $_.FullName -ChildPath $resourceFile) } | Sort-Object -Property Name)) {

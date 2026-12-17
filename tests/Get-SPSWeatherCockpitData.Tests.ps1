@@ -14,7 +14,8 @@ BeforeAll {
         $root
     }
 
-    # A snapshot with a number of failures, warnings and OK checks, each failure a database of its own.
+    # A snapshot with a number of failures, warnings and OK checks, each failure a database of its own: they are the rows of ONE section,
+    # that is one unit for the counts (one failure, one warning, one OK) and as many items as rows for what needs attention.
     function script:New-Snap {
         param([int]$Fail = 0, [int]$Warn = 0, [int]$Ok = 0, [string]$Cause = 'last full backup 4.5 d ago')
         $rows = @()
@@ -26,6 +27,17 @@ BeforeAll {
         foreach ($i in 1..$Ok) { if ($Ok -gt 0) { $oks += [PSCustomObject]@{ Farm = 'F'; Server = "S$i"; Status = 'OK'; IsInfo = $true } } }
         if ($oks.Count -gt 0) { $snap | Add-Member -MemberType NoteProperty -Name SPUpgradeStatus -Value $oks }
         $snap
+    }
+
+    # A snapshot with a number of failing, warning and OK units: the counts of a day are units, one for each section with its worst status,
+    # so each one is a section of its own (one failing row, one warning row, one OK row).
+    function script:New-UnitSnap {
+        param([int]$Fail = 0, [int]$Warn = 0, [int]$Ok = 0)
+        $sections = [ordered]@{}
+        foreach ($i in 1..$Fail) { if ($Fail -gt 0) { $sections["UnitFail$i"] = @([PSCustomObject]@{ Farm = 'F'; Server = "S$i"; Status = 'Failed'; IsInfo = $false }) } }
+        foreach ($i in 1..$Warn) { if ($Warn -gt 0) { $sections["UnitWarn$i"] = @([PSCustomObject]@{ Farm = 'F'; Server = "W$i"; Recommendation = 'MAXDOP should be 1'; IsInfo = $true }) } }
+        foreach ($i in 1..$Ok) { if ($Ok -gt 0) { $sections["UnitOk$i"] = @([PSCustomObject]@{ Farm = 'F'; Server = "S$i"; Status = 'OK'; IsInfo = $true }) } }
+        [PSCustomObject]$sections
     }
 
     # Writes a snapshot where a run leaves it: the history folder, or Results for the last run.
@@ -116,8 +128,8 @@ Describe 'Get-SPSWeatherCockpitData' {
 
         It 'does not read the history beyond the longest period offered' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-20) -Snapshot (New-Snap -Fail 1))
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-5) -Snapshot (New-Snap -Fail 2))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-20) -Snapshot (New-UnitSnap -Fail 1))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-5) -Snapshot (New-UnitSnap -Fail 2))
             $r = (Get-Data -Results $res -Farm 'CONTENT' -Retention 7).Data
             @($r.days).Count | Should -Be 6
             $r.days[0] | Should -Be '2026-11-21'
@@ -135,11 +147,11 @@ Describe 'Get-SPSWeatherCockpitData' {
     Context 'the days and the counts of a farm' {
         BeforeAll {
             $script:res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-4).AddHours(-1) -Snapshot (New-Snap -Ok 10))
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-3).AddHours(-1) -Snapshot (New-Snap -Ok 10 -Warn 2))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-4).AddHours(-1) -Snapshot (New-UnitSnap -Ok 10))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-3).AddHours(-1) -Snapshot (New-UnitSnap -Ok 10 -Warn 2))
             # day -2: nothing (a gap)
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-1).AddHours(-1) -Snapshot (New-Snap -Ok 10 -Fail 3))
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-Snap -Ok 10 -Fail 8) -Current)
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-1).AddHours(-1) -Snapshot (New-UnitSnap -Ok 10 -Fail 3))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-UnitSnap -Ok 10 -Fail 8) -Current)
             $script:data = (Get-Data -Results $res -Farm 'CONTENT').Data
             $script:farm = Get-Farm $data 'CONTENT'
         }
@@ -199,7 +211,7 @@ Describe 'Get-SPSWeatherCockpitData' {
 
         It 'still describes a day with its last usable snapshot when the newest one is corrupt, and reports the corrupt one' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-3) -Snapshot (New-Snap -Fail 2))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-3) -Snapshot (New-UnitSnap -Fail 2))
             $bad = Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Raw '{ not json' -Current
             $r = Get-Data -Results $res -Farm 'CONTENT'
             $entry = (Get-Farm $r.Data 'CONTENT').daily[0]
@@ -211,7 +223,7 @@ Describe 'Get-SPSWeatherCockpitData' {
 
         It 'caps the snapshots read for a farm, keeps the most recent ones, flags it and says so' {
             $res = New-Results
-            foreach ($i in 1..10) { [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-$i) -Snapshot (New-Snap -Fail $i)) }
+            foreach ($i in 1..10) { [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-$i) -Snapshot (New-UnitSnap -Fail $i)) }
             $r = Get-Data -Results $res -Farm 'CONTENT' -MaxSnapshots 3
             $farm = Get-Farm $r.Data 'CONTENT'
             $farm.snapshotsTruncated | Should -BeTrue
@@ -224,9 +236,9 @@ Describe 'Get-SPSWeatherCockpitData' {
     Context 'a day with several runs' {
         It 'uses the last snapshot of the day and says how many there were' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-6) -Snapshot (New-Snap -Fail 9))
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-3) -Snapshot (New-Snap -Fail 2))
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-Snap -Fail 1) -Current)
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-6) -Snapshot (New-UnitSnap -Fail 9))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-3) -Snapshot (New-UnitSnap -Fail 2))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-UnitSnap -Fail 1) -Current)
             $entry = (Get-Farm (Get-Data -Results $res -Farm 'CONTENT').Data 'CONTENT').daily[0]
             $entry.fail | Should -Be 1
             $entry.snapshots | Should -Be 3
@@ -267,9 +279,9 @@ Describe 'Get-SPSWeatherCockpitData' {
             $prod = Join-Path -Path $folder -ChildPath 'zebes-PROD-CONTENT-20261126-0900.json'
             $test = Join-Path -Path $folder -ChildPath 'zebes-TEST-CONTENT-20261126-1100.json'
             $other = Join-Path -Path $folder -ChildPath 'other-PROD-CONTENT-20261126-1200.json'
-            [System.IO.File]::WriteAllText($prod, (ConvertTo-Json -InputObject (New-Snap -Ok 5) -Depth 6))
-            [System.IO.File]::WriteAllText($test, (ConvertTo-Json -InputObject (New-Snap -Fail 4) -Depth 6))
-            [System.IO.File]::WriteAllText($other, (ConvertTo-Json -InputObject (New-Snap -Fail 9) -Depth 6))
+            [System.IO.File]::WriteAllText($prod, (ConvertTo-Json -InputObject (New-UnitSnap -Ok 5) -Depth 6))
+            [System.IO.File]::WriteAllText($test, (ConvertTo-Json -InputObject (New-UnitSnap -Fail 4) -Depth 6))
+            [System.IO.File]::WriteAllText($other, (ConvertTo-Json -InputObject (New-UnitSnap -Fail 9) -Depth 6))
             (Get-Item $prod).LastWriteTime = $now.AddHours(-3)
             (Get-Item $test).LastWriteTime = $now.AddHours(-2)
             (Get-Item $other).LastWriteTime = $now.AddHours(-1)
@@ -303,7 +315,7 @@ Describe 'Get-SPSWeatherCockpitData' {
             $folder = Join-Path -Path $res -ChildPath 'history/CONTENT'
             New-Item -Path $folder -ItemType Directory -Force | Out-Null
             $file = Join-Path -Path $folder -ChildPath 'ZEBES-prod-content-20261126-0900.json'
-            [System.IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject (New-Snap -Ok 3) -Depth 6))
+            [System.IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject (New-UnitSnap -Ok 3) -Depth 6))
             (Get-Item $file).LastWriteTime = $now.AddHours(-1)
             (Get-Farm (Get-Data -Results $res -Farm 'CONTENT').Data 'CONTENT').daily[0].ok | Should -Be 3
         }
@@ -326,7 +338,7 @@ Describe 'Get-SPSWeatherCockpitData' {
 
         It 'keeps what happened later today' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(6) -Snapshot (New-Snap -Ok 2) -Current)
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(6) -Snapshot (New-UnitSnap -Ok 2) -Current)
             (Get-Farm (Get-Data -Results $res -Farm 'CONTENT').Data 'CONTENT').daily[0].ok | Should -Be 2
         }
     }
@@ -345,7 +357,7 @@ Describe 'Get-SPSWeatherCockpitData' {
 
         It 'counts the unreachable runs of a day on which the farm also has a snapshot' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'SERVICES' -When $now.AddHours(-5) -Snapshot (New-Snap -Ok 4))
+            [void](Add-Snap -Results $res -Farm 'SERVICES' -When $now.AddHours(-5) -Snapshot (New-UnitSnap -Ok 4))
             Add-Run -Results $res -Started $now.AddHours(-1) -Farm @([PSCustomObject]@{ Name = 'SERVICES'; Outcome = 'unreachable' })
             $entry = (Get-Farm (Get-Data -Results $res -Farm 'SERVICES').Data 'SERVICES').daily[0]
             $entry.ok | Should -Be 4
@@ -362,9 +374,9 @@ Describe 'Get-SPSWeatherCockpitData' {
     Context 'since when a farm has failed at every snapshot' {
         It 'starts the series at the snapshot after the last clean one, whatever the last snapshot of the other days says' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-1).AddHours(-1) -Snapshot (New-Snap -Fail 2 -Ok 3))
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-3) -Snapshot (New-Snap -Ok 5))
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-Snap -Fail 2 -Ok 3) -Current)
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-1).AddHours(-1) -Snapshot (New-UnitSnap -Fail 2 -Ok 3))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-3) -Snapshot (New-UnitSnap -Ok 5))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-UnitSnap -Fail 2 -Ok 3) -Current)
             $farm = Get-Farm (Get-Data -Results $res -Farm 'CONTENT').Data 'CONTENT'
             # the last snapshot of yesterday and of today both have failures, the one between them does not
             $farm.daily[-2].fail | Should -Be 2
@@ -457,6 +469,7 @@ Describe 'Get-SPSWeatherCockpitData' {
             $items.Count | Should -Be 1
             $items[0].since | Should -Be '2026-11-24'
             $items[0].name | Should -Be 'APP1 / 1000 / .NET Runtime'
+            $items[0].area | Should -Be 'Servers'
         }
 
         It 'does not let a day without snapshot (farm not reached) break the series' {
@@ -492,6 +505,7 @@ Describe 'Get-SPSWeatherCockpitData' {
             $items[0].cause | Should -Be 'last full backup # d ago'
             $items[2].detail | Should -Be 'MAXDOP should be 1'
             $items[0].section | Should -Be 'SQLDatabaseStatus'
+            $items[0].area | Should -Be 'Databases'
             $items[0].farm | Should -Be 'CONTENT'
         }
 
@@ -538,9 +552,9 @@ Describe 'Get-SPSWeatherCockpitData' {
     Context 'files that cannot be used' {
         It 'skips a snapshot that is not valid JSON, says so, and keeps the others' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-2).AddHours(-1) -Snapshot (New-Snap -Fail 1))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-2).AddHours(-1) -Snapshot (New-UnitSnap -Fail 1))
             $bad = Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddDays(-1).AddHours(-1) -Raw '{ not json'
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-Snap -Fail 2) -Current)
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-UnitSnap -Fail 2) -Current)
             $r = Get-Data -Results $res -Farm 'CONTENT'
             $farm = Get-Farm $r.Data 'CONTENT'
             $farm.daily[0].fail | Should -Be 1
@@ -577,7 +591,7 @@ Describe 'Get-SPSWeatherCockpitData' {
 
         It 'accepts a snapshot that starts with a byte order mark or blank lines' {
             $res = New-Results
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Raw ([string][char]0xFEFF + "`r`n  " + (ConvertTo-Json -InputObject (New-Snap -Ok 2) -Depth 6)))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Raw ([string][char]0xFEFF + "`r`n  " + (ConvertTo-Json -InputObject (New-UnitSnap -Ok 2) -Depth 6)))
             (Get-Farm (Get-Data -Results $res -Farm 'CONTENT').Data 'CONTENT').daily[0].ok | Should -Be 2
         }
 
@@ -592,7 +606,7 @@ Describe 'Get-SPSWeatherCockpitData' {
         It 'ignores a run journal that cannot be read, says so, and still builds the dataset' {
             $res = New-Results
             [System.IO.File]::WriteAllText((Join-Path -Path $res -ChildPath 'zebes-PROD.runs.json'), '{ not json')
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-Snap -Ok 2) -Current)
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-1) -Snapshot (New-UnitSnap -Ok 2) -Current)
             $r = Get-Data -Results $res -Farm 'CONTENT'
             @($r.Data.runs).Count | Should -Be 0
             (Get-Farm $r.Data 'CONTENT').daily[0].ok | Should -Be 2
@@ -700,6 +714,7 @@ Describe 'Get-SPSWeatherCockpitData' {
                 SPAPIHttpStatus  = @([PSCustomObject]@{ Farm = 'CONTENT'; Title = 'A'; Url = 'u'; Status = 'OK'; IsInfo = $true }, [PSCustomObject]@{ Farm = 'CONTENT'; Title = 'B'; Url = 'v'; Status = 'Failed'; IsInfo = $false })
                 SPHealthAnalyzer = @([PSCustomObject]@{ farm = 'CONTENT'; title = 'T1'; severity = '2 - Warning'; category = 'Configuration' }, [PSCustomObject]@{ farm = 'CONTENT'; title = 'T2'; severity = '1 - Error'; category = 'Availability' })
                 SYSLastRebootStatus = @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'S1'; LastRebootTime = 'x' })
+                SPUpgradeStatus = @([PSCustomObject]@{ Farm = 'CONTENT'; Server = 'S1'; Status = 'OK'; IsInfo = $true })
                 SQLDatabaseStatus = @([PSCustomObject]@{ Farm = 'CONTENT'; SqlServer = 'SQL1'; Name = 'DB1'; Recommendation = 'AutoShrink ON'; IsInfo = $true }, [PSCustomObject]@{ Farm = 'CONTENT'; SqlServer = 'SQL1'; Name = 'DB2'; Recommendation = ''; IsInfo = $true })
             }
             $result = ConvertTo-SPSWeatherReport -Section $sections
@@ -716,7 +731,7 @@ Describe 'Get-SPSWeatherCockpitData' {
         It 'counts exactly like the bars of the dashboard (Get-SPSWeatherHistory)' {
             $res = New-Results
             $folder = Join-Path -Path $res -ChildPath 'history/CONTENT'
-            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-2) -Snapshot (New-Snap -Ok 7 -Warn 2 -Fail 3))
+            [void](Add-Snap -Results $res -Farm 'CONTENT' -When $now.AddHours(-2) -Snapshot (New-UnitSnap -Ok 7 -Warn 2 -Fail 3))
             $bars = @(Get-SPSWeatherHistory -HistoryFolder $folder)
             $entry = (Get-Farm (Get-Data -Results $res -Farm 'CONTENT').Data 'CONTENT').daily[0]
             $entry.ok | Should -Be $bars[0].Ok

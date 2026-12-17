@@ -116,9 +116,10 @@
     function _has($o, [string]$name) { return ($null -ne $o) -and ($o.PSObject.Properties.Name -contains $name) }
     function _text($o, [string]$name) { if (_has $o $name) { return "$($o.$name)" } else { return '' } }
 
-    $areaMap = Get-SPSWeatherEmailAreaMap
+    # The nine areas of the report, in order: the same as the dashboard and the cockpit
+    $areaOrder = @(Get-SPSWeatherAreaId)
     $areaIndex = @{}
-    for ($i = 0; $i -lt $areaMap.Order.Count; $i++) { $areaIndex[$areaMap.Order[$i]] = $i }
+    for ($i = 0; $i -lt $areaOrder.Count; $i++) { $areaIndex[$areaOrder[$i]] = $i }
 
     # The look of each status: accent, tint, dark text, border.
     $look = @{
@@ -137,22 +138,11 @@
         $fail = 0; $warn = 0; $ok = 0
         $areas = @{}
         if ($reachable -and (_has $item 'Report') -and $null -ne $item.Report) {
-            $computedOk = 0
-            foreach ($prop in $item.Report.PSObject.Properties) {
-                foreach ($row in @($prop.Value | Where-Object { $null -ne $_ })) {
-                    $sev = Get-SPSWeatherRowSeverity -Row $row
-                    if ($sev -eq 'ok') {
-                        # Only real checks count toward OK, like the per-farm email and the dashboard.
-                        $n = $row.PSObject.Properties.Name
-                        if (($n -contains 'IsInfo') -or ($n -contains 'severity')) { $computedOk++ }
-                        continue
-                    }
-                    if ($sev -eq 'fail') { $fail++ } else { $warn++ }
-                    if (-not $areaMap.Map.ContainsKey($prop.Name)) { continue }
-                    $areaId = $areaMap.Map[$prop.Name][1]
-                    if (-not $areas.ContainsKey($areaId)) { $areas[$areaId] = [PSCustomObject]@{ Id = $areaId; Fail = 0; Warn = 0 } }
-                    if ($sev -eq 'fail') { $areas[$areaId].Fail++ } else { $areas[$areaId].Warn++ }
-                }
+            # One unit for each kind of check, with its worst status (Get-SPSWeatherAreaModel); the areas count the rows that need attention
+            $model = Get-SPSWeatherAreaModel -Report $item.Report
+            $fail = $model.Fail; $warn = $model.Warn; $computedOk = $model.Ok
+            foreach ($modelArea in $model.Areas) {
+                if ($modelArea.Fail -gt 0 -or $modelArea.Warn -gt 0) { $areas[$modelArea.Id] = [PSCustomObject]@{ Id = $modelArea.Id; Fail = [int]$modelArea.Fail; Warn = [int]$modelArea.Warn } }
             }
             $ok = $computedOk
             if ((_has $item 'Summary') -and ($null -ne $item.Summary)) {

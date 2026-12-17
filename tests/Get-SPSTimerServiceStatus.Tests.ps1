@@ -172,21 +172,26 @@ Describe 'Timer service instances in the report, the dashboard and the emails' {
         $script:frMail = ConvertTo-SPSWeatherEmailBody -InputObject $broken -Farm 'CONTENT' -Application 'a' -Environment 'e' -Language 'fr-FR'
     }
 
-    It 'counts the instances as checks and a failing one as a failure in the report summary' {
+    It 'counts the section as one check with its worst status, and each instance as a row, in the report summary' {
         $good = ConvertTo-SPSWeatherReport -Section ([ordered]@{ SPTimerServiceStatus = $healthy.SPTimerServiceStatus })
-        $good.Summary.Ok | Should -Be 2
+        $good.Summary.Ok | Should -Be 1
         $good.Summary.Fail | Should -Be 0
+        $good.Summary.RowOk | Should -Be 2
+        $good.Summary.RowFail | Should -Be 0
         $good.IsAlert | Should -BeFalse
         $bad = ConvertTo-SPSWeatherReport -Section ([ordered]@{ SPTimerServiceStatus = $broken.SPTimerServiceStatus })
-        $bad.Summary.Ok | Should -Be 1
+        $bad.Summary.Ok | Should -Be 0
         $bad.Summary.Fail | Should -Be 1
+        $bad.Summary.RowOk | Should -Be 1
+        $bad.Summary.RowFail | Should -Be 1
         $bad.IsAlert | Should -BeTrue
     }
 
-    It 'shows a section named after the check, in the Timer Jobs card of the dashboard' {
+    It 'shows a section named after the check, in the Farm health card of the dashboard' {
         $html = Get-Dashboard -Report $broken
         $html | Should -Match 'Timer Service - Instances'
-        $html | Should -Match 'Timer Jobs &amp; Solutions'
+        $html | Should -Match 'Farm health'
+        $html | Should -Not -Match 'Timer Jobs &amp; Solutions'
         $html | Should -Match 'WFE2'
         $html | Should -Match 'Disabled'
     }
@@ -201,30 +206,30 @@ Describe 'Timer service instances in the report, the dashboard and the emails' {
         $html | Should -Not -Match 'class="pill f"'
     }
 
-    It 'lists a failing instance under Timer Jobs in the per-farm alert email, with its status' {
+    It 'lists a failing instance under Farm health in the per-farm alert email, with its status' {
         $t = Get-Text -Html $enMail
-        $t | Should -Match 'Timer Jobs · 1 item'
+        $t | Should -Match 'Farm health · 1 item'
         $t | Should -Match 'WFE2 — Disabled'
         $t | Should -Not -Match 'WFE1 — Online'
     }
 
     It 'says nothing about the instances in the alert email when every one is Online' {
         $mail = ConvertTo-SPSWeatherEmailBody -InputObject $healthy -Farm 'CONTENT' -Application 'a' -Environment 'e'
-        (Get-Text -Html $mail) | Should -Not -Match 'Timer Jobs'
+        (Get-Text -Html $mail) | Should -Not -Match 'Farm health'
         (Get-Text -Html $mail) | Should -Match 'No item needs attention'
     }
 
     It 'lists it under the French area name too' {
-        (Get-Text -Html $frMail) | Should -Match 'Travaux du minuteur · 1 élément'
+        (Get-Text -Html $frMail) | Should -Match 'Santé de la ferme · 1 élément'
         (Get-Text -Html $frMail) | Should -Match 'WFE2 — Disabled'
     }
 
-    It 'counts it under Timer Jobs on the farm card of the consolidated email' {
+    It 'counts it under Farm health on the farm card of the consolidated email' {
         $result = ConvertTo-SPSWeatherReport -Section ([ordered]@{ SPTimerServiceStatus = $broken.SPTimerServiceStatus })
         $farm = [PSCustomObject]@{ Name = 'CONTENT'; Server = 'srvcontent'; Reachable = $true; Report = $result.Report; Summary = $result.Summary; DashboardUrl = '' }
         $mail = ConvertTo-SPSWeatherConsolidatedEmail -FarmResult @($farm) -Application 'a' -Environment 'e'
         $mail.Alert | Should -Be 'ALERT'
-        (Get-Text -Html $mail.Body) | Should -Match 'Timer Jobs 1 failure'
+        (Get-Text -Html $mail.Body) | Should -Match 'Farm health 1 failure'
     }
 }
 
