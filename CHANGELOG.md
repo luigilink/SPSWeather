@@ -5,6 +5,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-17
+
 ### Added
 
 - **A remote read that never answers no longer blocks the whole run (#167).** `Invoke-SPSCommand` had no execution deadline: a SharePoint call or a property that never answered held the run for ever, whatever time limit a collector advertised (the limit is checked between two reads, so it cannot interrupt a call). It now has an optional `-TimeoutSeconds`: the command runs as a job, and when the deadline passes the job is stopped (the wait for a cancel is cut to 15 seconds instead of 60 on that session), the session is removed and the call fails with a clear error that each reader already turns into the error of its read, never an empty result. **The default is unchanged (no deadline)**; a collector opts in. The two collectors that advertise a time limit do: the Search crawl read (`Get-SPSSearchCrawlFact`, 120 seconds, a `NotChecked` row) and the Kerberos SPN directory read (`Get-SPSKerberosSpnDirectory`, 120 seconds, an error of the read), each stopped 60 seconds after its own limit, so that the limit of the collector, which keeps what was read, still comes first. Tested with a command that never answers, and read on a Windows PowerShell 5.1 server (a job stops and its session is removed at once). New sentence in the wiki page *Search crawl settings*.
